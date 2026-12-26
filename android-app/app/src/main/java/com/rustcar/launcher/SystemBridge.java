@@ -69,6 +69,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
@@ -2300,7 +2301,7 @@ public final class SystemBridge {
             try {
                 String urlStr = String.format(
                         Locale.US,
-                        "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,weather_code&timezone=auto",
+                        "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m,wind_gusts_10m,relative_humidity_2m&timezone=auto",
                         lastLat, lastLon);
                 conn = (HttpURLConnection) new URL(urlStr).openConnection();
                 activeWeatherConn = conn;
@@ -2318,17 +2319,33 @@ public final class SystemBridge {
                     }
                     String json = sb.toString();
 
-                    int currentIdx = json.indexOf("\"current\"");
+                    int currentIdx = json.indexOf("\"current\":");
+                    if (currentIdx < 0) currentIdx = json.indexOf("\"current\"");
                     String sub = currentIdx >= 0 ? json.substring(currentIdx) : json;
                     double temp = extractJsonNumber(sub, "\"temperature_2m\":", 28.0);
+                    double feels = extractJsonNumber(sub, "\"apparent_temperature\":", temp);
                     int wmo = (int) Math.round(extractJsonNumber(sub, "\"weather_code\":", 0.0));
-                    int cond = mapWmoCode(wmo);
+                    int localHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+                    double defaultIsDay = (localHour >= 6 && localHour < 18) ? 1.0 : 0.0;
+                    boolean isDay = extractJsonNumber(sub, "\"is_day\":", defaultIsDay) >= 0.5;
+                    int windKmh = (int) Math.round(extractJsonNumber(sub, "\"wind_speed_10m\":", 0.0));
+                    int gustKmh = (int) Math.round(extractJsonNumber(sub, "\"wind_gusts_10m\":", windKmh));
+                    int humidity = (int) Math.round(extractJsonNumber(sub, "\"relative_humidity_2m\":", -1.0));
 
                     String city = resolveCityName(lastLat, lastLon);
                     if (fetchedWithGps) {
                         weatherFetchedWithRealGps = true;
                     }
-                    NativeBridge.nativeUpdateWeather((int) Math.round(temp), cond, city, true);
+                    NativeBridge.nativeUpdateWeather(
+                            (int) Math.round(temp),
+                            (int) Math.round(feels),
+                            wmo,
+                            isDay,
+                            windKmh,
+                            gustKmh,
+                            humidity,
+                            city,
+                            true);
                     mainHandler.post(listener::onSystemStateUpdated);
                 }
             } catch (Throwable ignored) {
@@ -2374,14 +2391,6 @@ public final class SystemBridge {
         } catch (Throwable ignored) {
             return fallback;
         }
-    }
-
-    private static int mapWmoCode(int wmo) {
-        if (wmo == 0) return 0; // Clear
-        if (wmo <= 2) return 1; // Partly Cloudy
-        if (wmo <= 48) return 2; // Cloudy/Fog
-        if (wmo <= 82) return 3; // Rain
-        return 4; // Storm
     }
 
     // -------------------------------------------------------------------------

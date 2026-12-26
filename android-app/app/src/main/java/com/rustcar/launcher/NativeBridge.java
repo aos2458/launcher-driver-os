@@ -79,7 +79,12 @@ public final class NativeBridge {
 
     public static native void nativeUpdateWeather(
             int tempC,
-            int condCode,
+            int feelsLikeC,
+            int wmoCode,
+            boolean isDay,
+            int windKmh,
+            int gustKmh,
+            int humidityPct,
             String location,
             boolean hasData);
 

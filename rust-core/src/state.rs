@@ -117,11 +117,32 @@ impl Default for MediaState {
     }
 }
 
+pub mod weather_cond {
+    pub const CLEAR_DAY: i32 = 0;
+    pub const CLEAR_NIGHT: i32 = 1;
+    pub const PARTLY_CLOUDY: i32 = 2;
+    pub const OVERCAST: i32 = 3;
+    pub const FOG: i32 = 4;
+    pub const DRIZZLE: i32 = 5;
+    pub const RAIN: i32 = 6;
+    pub const THUNDERSTORM: i32 = 7;
+    pub const SNOW: i32 = 8;
+    pub const HOT: i32 = 9;
+    pub const COLD: i32 = 10;
+    pub const WINDY: i32 = 11;
+}
+
 #[derive(Debug, Clone)]
 pub struct WeatherState {
     pub temp_c: i32,
+    pub feels_like_c: i32,
+    pub wmo_code: i32,
+    pub is_day: bool,
+    pub wind_kmh: i32,
+    pub gust_kmh: i32,
+    pub humidity_pct: i32, // -1 if unknown, 0..=100
     pub has_data: bool,
-    pub condition_code: i32, // 0=Clear/Sun, 1=PartlyCloudy, 2=Cloudy, 3=Rain, 4=Storm, 5=Night
+    pub condition_code: i32, // weather_cond::0..=11
     pub location: String,
 }
 
@@ -129,9 +150,57 @@ impl Default for WeatherState {
     fn default() -> Self {
         Self {
             temp_c: 28,
+            feels_like_c: 28,
+            wmo_code: 0,
+            is_day: true,
+            wind_kmh: 0,
+            gust_kmh: 0,
+            humidity_pct: -1,
             has_data: false,
-            condition_code: 0,
+            condition_code: weather_cond::CLEAR_DAY,
             location: "Tap to update".to_string(),
+        }
+    }
+}
+
+impl WeatherState {
+    pub fn classify_condition(
+        temp_c: i32,
+        feels_like_c: i32,
+        wmo_code: i32,
+        is_day: bool,
+        wind_kmh: i32,
+        gust_kmh: i32,
+    ) -> i32 {
+        match wmo_code {
+            // Thunderstorms & Lightning (highest priority)
+            95 | 96 | 99 => weather_cond::THUNDERSTORM,
+            // Snow, Ice Grains & Snow Showers
+            71 | 73 | 75 | 77 | 85 | 86 => weather_cond::SNOW,
+            // Rain, Freezing Rain & Rain Showers
+            61 | 63 | 65 | 66 | 67 | 80 | 81 | 82 => weather_cond::RAIN,
+            // Drizzle & Freezing Drizzle
+            51 | 53 | 55 | 56 | 57 => weather_cond::DRIZZLE,
+            // Fog & Depositing Rime Fog
+            45 | 48 => weather_cond::FOG,
+            // Dry sky conditions: check Strong Wind, Hot, Cold, then sky cover
+            _ => {
+                if wind_kmh >= 28 || gust_kmh >= 42 {
+                    weather_cond::WINDY
+                } else if temp_c >= 34 || feels_like_c >= 37 {
+                    weather_cond::HOT
+                } else if temp_c <= 18 || feels_like_c <= 17 {
+                    weather_cond::COLD
+                } else if wmo_code >= 3 {
+                    weather_cond::OVERCAST
+                } else if wmo_code == 1 || wmo_code == 2 {
+                    weather_cond::PARTLY_CLOUDY
+                } else if is_day {
+                    weather_cond::CLEAR_DAY
+                } else {
+                    weather_cond::CLEAR_NIGHT
+                }
+            }
         }
     }
 }
@@ -1591,11 +1660,56 @@ impl LauncherEngine {
         };
     }
 
+    pub fn update_weather(
+        &mut self,
+        temp_c: i32,
+        feels_like_c: i32,
+        wmo_code: i32,
+        is_day: bool,
+        wind_kmh: i32,
+        gust_kmh: i32,
+        humidity_pct: i32,
+        location: String,
+        has_data: bool,
+    ) {
+        self.weather.temp_c = temp_c.clamp(-60, 65);
+        self.weather.feels_like_c = feels_like_c.clamp(-70, 75);
+        self.weather.wmo_code = wmo_code.clamp(0, 99);
+        self.weather.is_day = is_day;
+        self.weather.wind_kmh = wind_kmh.clamp(0, 250);
+        self.weather.gust_kmh = gust_kmh.clamp(0, 300);
+        self.weather.humidity_pct = if humidity_pct < 0 {
+            -1
+        } else {
+            humidity_pct.clamp(0, 100)
+        };
+        self.weather.condition_code = WeatherState::classify_condition(
+            self.weather.temp_c,
+            self.weather.feels_like_c,
+            self.weather.wmo_code,
+            self.weather.is_day,
+            self.weather.wind_kmh,
+            self.weather.gust_kmh,
+        );
+        if !location.is_empty() {
+            self.weather.location = location;
+        }
+        self.weather.has_data = has_data;
+    }
+
     pub fn display_temp(&self) -> i32 {
         if self.config.use_celsius {
             self.weather.temp_c
         } else {
             ((self.weather.temp_c as f32 * 9.0 / 5.0) + 32.0).round() as i32
+        }
+    }
+
+    pub fn display_feels_like(&self) -> i32 {
+        if self.config.use_celsius {
+            self.weather.feels_like_c
+        } else {
+            ((self.weather.feels_like_c as f32 * 9.0 / 5.0) + 32.0).round() as i32
         }
     }
 

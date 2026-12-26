@@ -194,18 +194,28 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeUpdateWeat
     env: *mut JNIEnv,
     _class: jclass,
     temp_c: jint,
-    cond_code: jint,
+    feels_like_c: jint,
+    wmo_code: jint,
+    is_day: jboolean,
+    wind_kmh: jint,
+    gust_kmh: jint,
+    humidity_pct: jint,
     location: jstring,
     has_data: jboolean,
 ) {
     let loc = jstring_to_string(env, location);
     with_engine(|e| {
-        e.weather.temp_c = temp_c;
-        e.weather.condition_code = cond_code;
-        if !loc.is_empty() {
-            e.weather.location = loc;
-        }
-        e.weather.has_data = has_data != JNI_FALSE;
+        e.update_weather(
+            temp_c,
+            feels_like_c,
+            wmo_code,
+            is_day != JNI_FALSE,
+            wind_kmh,
+            gust_kmh,
+            humidity_pct,
+            loc,
+            has_data != JNI_FALSE,
+        );
     });
 }
 
@@ -578,6 +588,13 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetFrameSt
             if e.eq_save_mode { 1 } else { 0 },
             e.bluetooth.signal_bars,
             e.wifi.level,
+            // Extended real-time weather telemetry [52..58]
+            if e.weather.is_day { 1 } else { 0 },
+            e.weather.wind_kmh,
+            e.weather.humidity_pct,
+            e.display_feels_like(),
+            e.weather.wmo_code,
+            if e.weather.has_data { 1 } else { 0 },
         ];
         (f, i)
     });
@@ -1549,5 +1566,68 @@ mod tests {
         engine.on_touch(2, wf.cx(), wf.cy(), 140);
         let act = engine.pop_action().expect("Expected OPEN_WIFI action");
         assert_eq!(act.kind, state::action_kind::OPEN_WIFI);
+    }
+
+    #[test]
+    fn test_weather_rich_condition_classification_and_telemetry() {
+        let mut engine = LauncherEngine::new(String::new());
+
+        // Clear daytime mild -> CLEAR_DAY (0)
+        engine.update_weather(27, 28, 0, true, 10, 15, 55, "Bangkok".to_string(), true);
+        assert_eq!(engine.weather.condition_code, state::weather_cond::CLEAR_DAY);
+        assert!(engine.weather.is_day);
+        assert_eq!(engine.weather.wind_kmh, 10);
+        assert_eq!(engine.weather.humidity_pct, 55);
+        assert_eq!(engine.display_feels_like(), 28);
+
+        // Clear night mild (like 20C at 21:36) -> CLEAR_NIGHT (1)
+        engine.update_weather(20, 20, 0, false, 6, 10, 68, "Tambon Han Huai Sai".to_string(), true);
+        assert_eq!(engine.weather.condition_code, state::weather_cond::CLEAR_NIGHT);
+        assert!(!engine.weather.is_day);
+
+        // Hot / heatwave (36C sunny or feels like 38C) -> HOT (9)
+        engine.update_weather(36, 40, 0, true, 12, 18, 60, "Bangkok".to_string(), true);
+        assert_eq!(engine.weather.condition_code, state::weather_cond::HOT);
+
+        // Cold / chilly (14C clear) -> COLD (10)
+        engine.update_weather(14, 13, 0, true, 8, 12, 50, "Chiang Mai".to_string(), true);
+        assert_eq!(engine.weather.condition_code, state::weather_cond::COLD);
+
+        // Strong wind / gale (34 km/h or gusts 48 km/h) -> WINDY (11)
+        engine.update_weather(29, 29, 2, true, 34, 48, 62, "Phuket".to_string(), true);
+        assert_eq!(engine.weather.condition_code, state::weather_cond::WINDY);
+
+        // Fog / Mist (WMO 45) -> FOG (4)
+        engine.update_weather(22, 22, 45, true, 5, 8, 92, "Mae Hong Son".to_string(), true);
+        assert_eq!(engine.weather.condition_code, state::weather_cond::FOG);
+
+        // Drizzle (WMO 53) -> DRIZZLE (5)
+        engine.update_weather(25, 25, 53, true, 14, 20, 86, "Pattaya".to_string(), true);
+        assert_eq!(engine.weather.condition_code, state::weather_cond::DRIZZLE);
+
+        // Rain / heavy showers (WMO 65) -> RAIN (6), preserving wind speed for slanting drops
+        engine.update_weather(26, 27, 65, true, 26, 38, 90, "Bangkok".to_string(), true);
+        assert_eq!(engine.weather.condition_code, state::weather_cond::RAIN);
+        assert_eq!(engine.weather.wind_kmh, 26);
+
+        // Thunderstorm / lightning (WMO 95, 99) always takes highest priority -> THUNDERSTORM (7)
+        engine.update_weather(35, 39, 95, false, 45, 70, 95, "Bangkok".to_string(), true);
+        assert_eq!(engine.weather.condition_code, state::weather_cond::THUNDERSTORM);
+
+        // Snow / ice (WMO 73) -> SNOW (8)
+        engine.update_weather(-2, -6, 73, true, 16, 22, 80, "Sapporo".to_string(), true);
+        assert_eq!(engine.weather.condition_code, state::weather_cond::SNOW);
+
+        // Partly Cloudy (WMO 2) and Overcast (WMO 3)
+        engine.update_weather(25, 25, 2, true, 10, 14, 60, "Bangkok".to_string(), true);
+        assert_eq!(engine.weather.condition_code, state::weather_cond::PARTLY_CLOUDY);
+        engine.update_weather(25, 25, 3, true, 10, 14, 65, "Bangkok".to_string(), true);
+        assert_eq!(engine.weather.condition_code, state::weather_cond::OVERCAST);
+
+        // Fahrenheit unit conversion applies to both temp and feels_like
+        engine.config.use_celsius = false;
+        engine.update_weather(30, 35, 0, true, 8, 12, 50, "Bangkok".to_string(), true);
+        assert_eq!(engine.display_temp(), 86);
+        assert_eq!(engine.display_feels_like(), 95);
     }
 }

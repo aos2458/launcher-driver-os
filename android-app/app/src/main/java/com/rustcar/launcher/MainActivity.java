@@ -103,6 +103,7 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         handler.removeCallbacks(clockTicker);
         handler.post(clockTicker);
         if (launcherView != null) {
+            launcherView.setHostResumed(true);
             launcherView.drainRustActions();
             launcherView.syncFromRust();
             launcherView.invalidate();
@@ -113,6 +114,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
     protected void onPause() {
         super.onPause();
         handler.removeCallbacks(clockTicker);
+        if (launcherView != null) {
+            launcherView.setHostResumed(false);
+        }
         if (systemBridge != null) {
             systemBridge.pause();
         }
@@ -372,6 +376,7 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             systemBridge.onDisplayBlackoutChanged(off);
         }
         if (launcherView != null) {
+            launcherView.setHostResumed(!off);
             launcherView.syncFromRust();
             launcherView.invalidate();
         }
