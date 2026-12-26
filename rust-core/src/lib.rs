@@ -1398,4 +1398,61 @@ mod tests {
         assert!(items.iter().any(|it| it.id == state::settings_id::TOGGLE_AUTO_DSP));
         assert!(items.iter().any(|it| it.id == state::settings_id::TOGGLE_AUTO_MAP));
     }
+
+    #[test]
+    fn test_settings_layout_proportional_and_non_overlapping() {
+        for &(w, h, d) in &[
+            (1024.0_f32, 600.0_f32, 1.0_f32),
+            (1280.0, 720.0, 1.5),
+            (1575.0, 836.0, 2.0),
+            (1920.0, 1080.0, 2.0),
+            (2000.0, 1200.0, 2.0),
+            (2400.0, 1080.0, 2.5),
+        ] {
+            let mut engine = LauncherEngine::new(String::new());
+            engine.resize(w, h, d);
+            let c = engine.layout.modal_content;
+            let (items, total_h) = engine.compute_settings_layout();
+            assert_eq!(items.len(), 24, "{}x{}: expected 24 settings controls", w, h);
+
+            // Must fill modal_content cleanly (~88%-100% of modal height) with zero giant bottom dead void!
+            let fill_ratio = total_h / c.h;
+            assert!(
+                (0.88..=1.02).contains(&fill_ratio),
+                "{}x{}: settings fill_ratio={} should fill modal cleanly (total_h={}, c.h={})",
+                w,
+                h,
+                fill_ratio,
+                total_h,
+                c.h
+            );
+
+            // Generous clearance above Section 1, Section 2, and Section 3 for section headers (zero overlap!)
+            let bg0 = items.iter().find(|i| i.id == state::settings_id::BG_BLACK).unwrap().rect;
+            let sw0 = items.iter().find(|i| i.id == state::settings_id::SWATCH_BASE).unwrap().rect;
+            let auto_dsp = items.iter().find(|i| i.id == state::settings_id::TOGGLE_AUTO_DSP).unwrap().rect;
+            let auto_map = items.iter().find(|i| i.id == state::settings_id::TOGGLE_AUTO_MAP).unwrap().rect;
+            let edit_home = items.iter().find(|i| i.id == state::settings_id::EDIT_HOME_GRID).unwrap().rect;
+
+            assert!(bg0.y - c.y >= c.h * 0.05, "{}x{}: section 1 header gap too tight", w, h);
+            assert!(auto_dsp.y - sw0.bottom() >= c.h * 0.075, "{}x{}: section 2 header gap too tight", w, h);
+            assert!(edit_home.y - auto_map.bottom() >= c.h * 0.075, "{}x{}: section 3 header gap too tight", w, h);
+            assert!(bg0.h >= c.h * 0.16, "{}x{}: theme card height {} crushed on high-res", w, h, bg0.h);
+            assert!(auto_dsp.h >= c.h * 0.085, "{}x{}: action row height {} crushed on high-res", w, h, auto_dsp.h);
+
+            // Pairwise zero-overlap check across all 24 controls
+            for i in 0..items.len() {
+                let a = items[i].rect;
+                assert!(a.x >= c.x - 0.5 && a.right() <= c.right() + 0.5);
+                for j in (i + 1)..items.len() {
+                    let b = items[j].rect;
+                    let overlap = a.x < b.right() - 0.5
+                        && a.right() > b.x + 0.5
+                        && a.y < b.bottom() - 0.5
+                        && a.bottom() > b.y + 0.5;
+                    assert!(!overlap, "{}x{}: settings items {} and {} overlap", w, h, items[i].id, items[j].id);
+                }
+            }
+        }
+    }
 }

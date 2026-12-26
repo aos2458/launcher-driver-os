@@ -1130,16 +1130,22 @@ impl LauncherEngine {
     }
 
     /// Compute touch rectangles for all Settings controls (in unscrolled modal_content coordinates).
+    /// 100% proportional across all car screen sizes (600p to 2K/Ultrawide) with zero raw-pixel clamps.
     /// Returns (items, total_content_height).
     pub fn compute_settings_layout(&self) -> (Vec<SettingsHitItem>, f32) {
         let c = self.layout.modal_content;
-        let mut items = Vec::with_capacity(24);
-        let mut y = c.y + 34.0; // Space for "Background Theme" section label
-        let gap = 10.0;
+        let h = c.h.max(320.0);
+        let gap_x = (c.w * 0.011).max(8.0);
+        let gap_y = (h * 0.020).max(6.0);
+        let sec_hdr_h = (h * 0.060).max(20.0);
+        let sec_gap = (h * 0.032).max(10.0);
 
-        // Row 1: 6 background theme cards (Pure Black, Midnight Blue, Carbon, Crimson, Emerald, Gallery Image)
-        let card_w = (c.w - gap * 5.0) / 6.0;
-        let card_h = (c.h * 0.22).clamp(66.0, 96.0);
+        let mut items = Vec::with_capacity(24);
+        let mut y = c.y + sec_hdr_h;
+
+        // Section 1: 6 Background Theme Preview Cards (18.2% height)
+        let card_w = (c.w - gap_x * 5.0) / 6.0;
+        let card_h = h * 0.182;
         let bg_ids = [
             settings_id::BG_BLACK,
             settings_id::BG_MIDNIGHT,
@@ -1151,34 +1157,34 @@ impl LauncherEngine {
         for (i, &id) in bg_ids.iter().enumerate() {
             items.push(SettingsHitItem {
                 id,
-                rect: Rect::new(c.x + i as f32 * (card_w + gap), y, card_w, card_h),
+                rect: Rect::new(c.x + i as f32 * (card_w + gap_x), y, card_w, card_h),
             });
         }
-        y += card_h + 14.0;
+        y += card_h + gap_y;
 
-        // Solid Color Swatches row
-        let sw_h = (c.h * 0.10).clamp(34.0, 46.0);
-        let sw_w = (c.w - gap * 5.0) / 6.0;
+        // Solid Color Tint Chips row (8.8% height)
+        let sw_h = h * 0.088;
+        let sw_w = (c.w - gap_x * 5.0) / 6.0;
         for i in 0..6 {
             items.push(SettingsHitItem {
                 id: settings_id::SWATCH_BASE + i as i32,
-                rect: Rect::new(c.x + i as f32 * (sw_w + gap), y, sw_w, sw_h),
+                rect: Rect::new(c.x + i as f32 * (sw_w + gap_x), y, sw_w, sw_h),
             });
         }
-        y += sw_h + 38.0; // Space for "Page 2 (EQ/DSP) & Page 3 (Map)" section label
+        y += sw_h + sec_gap + sec_hdr_h;
 
-        // 2x2 grid for DSP & Map settings
-        let row_h = (c.h * 0.145).clamp(48.0, 64.0);
-        let half_w = (c.w - gap) * 0.5;
+        // Section 2: 2x2 grid for Page 2 (DSP/EQ) & Page 3 (Navigation) Automation & Apps
+        let row_h = h * 0.098;
+        let half_w = (c.w - gap_x) * 0.5;
         items.push(SettingsHitItem {
             id: settings_id::TOGGLE_AUTO_DSP,
             rect: Rect::new(c.x, y, half_w, row_h),
         });
         items.push(SettingsHitItem {
             id: settings_id::PICK_DSP_APP,
-            rect: Rect::new(c.x + half_w + gap, y, half_w, row_h),
+            rect: Rect::new(c.x + half_w + gap_x, y, half_w, row_h),
         });
-        y += row_h + gap;
+        y += row_h + gap_y;
 
         items.push(SettingsHitItem {
             id: settings_id::TOGGLE_AUTO_MAP,
@@ -1186,11 +1192,11 @@ impl LauncherEngine {
         });
         items.push(SettingsHitItem {
             id: settings_id::PICK_MAP_APP,
-            rect: Rect::new(c.x + half_w + gap, y, half_w, row_h),
+            rect: Rect::new(c.x + half_w + gap_x, y, half_w, row_h),
         });
-        y += row_h + 38.0; // Space for "Grid & System" section label
+        y += row_h + sec_gap + sec_hdr_h;
 
-        // 4x2 grid of system & grid controls
+        // Section 3: 4x2 grid of Display, Dock & System controls
         let sys_ids = [
             settings_id::EDIT_HOME_GRID,
             settings_id::EDIT_PAGE3_GRID,
@@ -1201,21 +1207,21 @@ impl LauncherEngine {
             settings_id::SYSTEM_SETTINGS,
             settings_id::RESET_GRIDS,
         ];
-        let q_w = (c.w - gap * 3.0) / 4.0;
+        let q_w = (c.w - gap_x * 3.0) / 4.0;
         for (idx, &id) in sys_ids.iter().enumerate() {
             let col = idx % 4;
             let row = idx / 4;
             items.push(SettingsHitItem {
                 id,
                 rect: Rect::new(
-                    c.x + col as f32 * (q_w + gap),
-                    y + row as f32 * (row_h + gap),
+                    c.x + col as f32 * (q_w + gap_x),
+                    y + row as f32 * (row_h + gap_y),
                     q_w,
                     row_h,
                 ),
             });
         }
-        y += 2.0 * (row_h + gap) + 28.0;
+        y += 2.0 * row_h + gap_y;
 
         (items, y - c.y)
     }
