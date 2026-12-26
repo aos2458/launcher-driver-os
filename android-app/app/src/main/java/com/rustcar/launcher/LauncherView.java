@@ -562,12 +562,12 @@ public final class LauncherView extends View {
     private void drawTopBar(Canvas canvas) {
         float topH = rects[39];
 
-        // 1. Crisp Driver-os Wordmark Logo aligned flush-left to Album Art edge
+        // 1. Crisp Driver-os Emblem Logo aligned flush-left to Album Art edge
         setRect(rTmp, 40);
         if (brandLogoBitmap != null && !brandLogoBitmap.isRecycled()) {
             float aspect = (float) brandLogoBitmap.getWidth() / Math.max(1f, (float) brandLogoBitmap.getHeight());
             float maxW = Math.max(40f, rTmp.width());
-            float drawH = Math.min(topH * 0.365f, maxW / aspect);
+            float drawH = Math.min(topH * 0.78f, maxW / aspect);
             float drawW = drawH * aspect;
             float cy = rTmp.centerY();
             rTmp2.set(rTmp.left, cy - drawH * 0.5f, rTmp.left + drawW, cy + drawH * 0.5f);

@@ -224,7 +224,7 @@ impl Layout {
 
         // Top Bar elements: Driver-os brand logo aligned to Album Art left, header clock flush far right,
         // and top-right 6-dot menu removed.
-        let brand_h = top_h * 0.56;
+        let brand_h = top_h * 0.80;
         let brand_w = (content_w * 0.36).min(w * 0.34);
         let brand_rect = Rect::new(
             album_art.x,
