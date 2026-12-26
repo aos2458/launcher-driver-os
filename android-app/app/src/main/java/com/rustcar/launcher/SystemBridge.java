@@ -38,6 +38,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.CallLog;
 import android.provider.Settings;
@@ -195,12 +196,53 @@ public final class SystemBridge {
         }
     };
 
-    // GPS & Weather
+    // GPS & Automotive Power-Aware Weather Sync
+    // Syncs on startup / ACC ON / Screen ON + every 50 minutes (within 45-60 min target),
+    // and STOPS immediately on ACC OFF / Screen OFF / Shutdown / Display Blackout.
+    private static final long WEATHER_SYNC_INTERVAL_MS = 50L * 60L * 1000L;
+    private static final long WEATHER_WAKE_DEBOUNCE_MS = 60L * 1000L;
     private LocationManager locationManager;
     private double lastLat = 13.7563; // Default Bangkok fallback if GPS unavailable
     private double lastLon = 100.5018;
     private boolean hasGpsCoords = false;
+    private volatile boolean weatherFetchedWithRealGps = false;
+    private volatile boolean weatherSyncAllowed = true;
+    private volatile boolean displayBlackout = false;
+    private volatile boolean powerReceiverRegistered = false;
+    private volatile HttpURLConnection activeWeatherConn;
     private long lastWeatherFetchMs = 0L;
+
+    private final Runnable weatherSyncRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!weatherSyncAllowed || displayBlackout || !isDeviceScreenInteractive()) {
+                stopWeatherSync();
+                return;
+            }
+            refreshWeatherAsync(false);
+            scheduleNextWeatherSync();
+        }
+    };
+
+    private final BroadcastReceiver powerAndAccReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null || intent.getAction() == null) return;
+            String act = intent.getAction();
+            if (Intent.ACTION_SCREEN_OFF.equals(act)
+                    || Intent.ACTION_SHUTDOWN.equals(act)
+                    || act.endsWith("QUICKBOOT_POWEROFF")
+                    || act.toLowerCase(Locale.US).contains("acc_off")
+                    || act.toLowerCase(Locale.US).contains("acc.off")) {
+                onPowerOrScreenOff();
+            } else if (Intent.ACTION_SCREEN_ON.equals(act)
+                    || act.toLowerCase(Locale.US).contains("acc_on")
+                    || act.toLowerCase(Locale.US).contains("acc.on")) {
+                onPowerOrScreenOn();
+            }
+        }
+    };
+
     private final LocationListener locationListener = new LocationListener() {
         @Override
         public void onLocationChanged(Location loc) {
@@ -214,8 +256,12 @@ public final class SystemBridge {
             String coords = String.format(Locale.US, "%.4f, %.4f", lastLat, lastLon);
             NativeBridge.nativeUpdateGps(speedKmh, bearing, true, coords);
             listener.onSystemStateUpdated();
-            if (System.currentTimeMillis() - lastWeatherFetchMs > 30 * 60 * 1000L) {
-                refreshWeatherAsync(false);
+            if (weatherSyncAllowed && !displayBlackout && isDeviceScreenInteractive()) {
+                long elapsed = System.currentTimeMillis() - lastWeatherFetchMs;
+                if (!weatherFetchedWithRealGps || elapsed >= WEATHER_SYNC_INTERVAL_MS) {
+                    refreshWeatherAsync(!weatherFetchedWithRealGps);
+                    scheduleNextWeatherSync();
+                }
             }
         }
 
@@ -239,39 +285,68 @@ public final class SystemBridge {
 
     public void start() {
         isResumed = true;
+        displayBlackout = false;
         loadInstalledAppsAsync();
         initAudioEffects();
+        registerPowerAndAccReceiver();
         registerMediaBroadcastReceiver();
         ensureSessionsListenerRegistered();
         refreshMediaController();
         refreshBluetoothAsync();
         refreshLastCallAsync();
         startLocationUpdates();
-        refreshWeatherAsync(false);
+        startWeatherSync(true);
         syncVolumeToRust(false);
     }
 
     public void resume() {
         isResumed = true;
+        displayBlackout = false;
         ensureSessionsListenerRegistered();
         refreshMediaController();
         refreshBluetoothAsync();
         refreshLastCallAsync();
+        if (isDeviceScreenInteractive()) {
+            weatherSyncAllowed = true;
+            startLocationUpdates();
+            scheduleNextWeatherSync();
+            if (lastWeatherFetchMs == 0L || (System.currentTimeMillis() - lastWeatherFetchMs) >= WEATHER_SYNC_INTERVAL_MS) {
+                refreshWeatherAsync(false);
+            }
+        }
     }
 
     public void pause() {
         isResumed = false;
         mainHandler.removeCallbacks(mediaProgressTicker);
+        if (!isDeviceScreenInteractive()) {
+            onPowerOrScreenOff();
+        }
+    }
+
+    public void onDisplayBlackoutChanged(boolean blackout) {
+        displayBlackout = blackout;
+        if (blackout) {
+            mainHandler.removeCallbacks(mediaProgressTicker);
+            stopWeatherSync();
+            pauseLocationUpdates();
+        } else if (isDeviceScreenInteractive()) {
+            weatherSyncAllowed = true;
+            startLocationUpdates();
+            scheduleNextWeatherSync();
+            if (lastWeatherFetchMs == 0L || (System.currentTimeMillis() - lastWeatherFetchMs) >= WEATHER_SYNC_INTERVAL_MS) {
+                refreshWeatherAsync(false);
+            }
+            pushCurrentMediaState();
+        }
     }
 
     public void destroy() {
         isResumed = false;
         mainHandler.removeCallbacks(mediaProgressTicker);
-        try {
-            if (locationManager != null) {
-                locationManager.removeUpdates(locationListener);
-            }
-        } catch (Throwable ignored) {}
+        stopWeatherSync();
+        pauseLocationUpdates();
+        unregisterPowerAndAccReceiver();
         unregisterMediaBroadcastReceiver();
         unregisterSessionsListener();
         detachAllMediaControllers();
@@ -1304,12 +1379,123 @@ public final class SystemBridge {
     }
 
     // -------------------------------------------------------------------------
-    // GPS & Lightweight Weather (Open-Meteo, zero API key, 30-min cache)
+    // GPS & Automotive Power-Aware Weather Sync (Open-Meteo, 50-min interval, ACC/Screen aware)
     // -------------------------------------------------------------------------
+
+    private void registerPowerAndAccReceiver() {
+        if (powerReceiverRegistered) return;
+        try {
+            IntentFilter f = new IntentFilter();
+            f.addAction(Intent.ACTION_SCREEN_OFF);
+            f.addAction(Intent.ACTION_SCREEN_ON);
+            f.addAction(Intent.ACTION_SHUTDOWN);
+            f.addAction("android.intent.action.QUICKBOOT_POWEROFF");
+            // Common OEM Android Car Head Unit ACC ON / ACC OFF broadcasts
+            f.addAction("android.intent.action.ACC_OFF");
+            f.addAction("android.intent.action.ACC_ON");
+            f.addAction("com.syu.ms.acc_off");
+            f.addAction("com.syu.ms.acc_on");
+            f.addAction("com.car.acc.off");
+            f.addAction("com.car.acc.on");
+            f.addAction("com.tw.acc.off");
+            f.addAction("com.tw.acc.on");
+            f.addAction("com.hct.acc.off");
+            f.addAction("com.hct.acc.on");
+            f.addAction("com.xyauto.acc.off");
+            f.addAction("com.xyauto.acc.on");
+            f.addAction("com.android.ecar.recv.action.ACC_OFF");
+            f.addAction("com.android.ecar.recv.action.ACC_ON");
+            if (Build.VERSION.SDK_INT >= 33) {
+                appCtx.registerReceiver(powerAndAccReceiver, f, Context.RECEIVER_EXPORTED);
+            } else {
+                appCtx.registerReceiver(powerAndAccReceiver, f);
+            }
+            powerReceiverRegistered = true;
+        } catch (Throwable ignored) {}
+    }
+
+    private void unregisterPowerAndAccReceiver() {
+        if (!powerReceiverRegistered) return;
+        try {
+            appCtx.unregisterReceiver(powerAndAccReceiver);
+        } catch (Throwable ignored) {}
+        powerReceiverRegistered = false;
+    }
+
+    private boolean isDeviceScreenInteractive() {
+        try {
+            PowerManager pm = (PowerManager) appCtx.getSystemService(Context.POWER_SERVICE);
+            return pm == null || pm.isInteractive();
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    private void onPowerOrScreenOff() {
+        mainHandler.removeCallbacks(mediaProgressTicker);
+        stopWeatherSync();
+        pauseLocationUpdates();
+    }
+
+    private void onPowerOrScreenOn() {
+        displayBlackout = false;
+        weatherSyncAllowed = true;
+        startLocationUpdates();
+        // Sync weather on ignition/screen wake (with 60s anti-bounce guard) + schedule every 50 min
+        long elapsed = System.currentTimeMillis() - lastWeatherFetchMs;
+        if (lastWeatherFetchMs == 0L || elapsed >= WEATHER_WAKE_DEBOUNCE_MS) {
+            refreshWeatherAsync(true);
+        }
+        scheduleNextWeatherSync();
+        if (isResumed) {
+            refreshMediaController();
+        }
+    }
+
+    private void startWeatherSync(boolean syncNow) {
+        if (!isDeviceScreenInteractive() || displayBlackout) {
+            stopWeatherSync();
+            return;
+        }
+        weatherSyncAllowed = true;
+        if (syncNow) {
+            refreshWeatherAsync(false);
+        }
+        scheduleNextWeatherSync();
+    }
+
+    private void scheduleNextWeatherSync() {
+        mainHandler.removeCallbacks(weatherSyncRunnable);
+        if (weatherSyncAllowed && !displayBlackout && isDeviceScreenInteractive()) {
+            mainHandler.postDelayed(weatherSyncRunnable, WEATHER_SYNC_INTERVAL_MS);
+        }
+    }
+
+    private void stopWeatherSync() {
+        weatherSyncAllowed = false;
+        mainHandler.removeCallbacks(weatherSyncRunnable);
+        final HttpURLConnection conn = activeWeatherConn;
+        if (conn != null) {
+            // Disconnect off main thread to avoid NetworkOnMainThreadException on Android
+            new Thread(() -> {
+                try {
+                    conn.disconnect();
+                } catch (Throwable ignored) {}
+            }).start();
+        }
+    }
+
+    private void pauseLocationUpdates() {
+        try {
+            if (locationManager != null) {
+                locationManager.removeUpdates(locationListener);
+            }
+        } catch (Throwable ignored) {}
+    }
 
     @SuppressLint("MissingPermission")
     public void startLocationUpdates() {
-        if (locationManager == null) return;
+        if (locationManager == null || !weatherSyncAllowed || displayBlackout) return;
         boolean fine = appCtx.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
                 == PackageManager.PERMISSION_GRANTED;
         boolean coarse = appCtx.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -1333,12 +1519,19 @@ public final class SystemBridge {
     }
 
     public void refreshWeatherAsync(final boolean force) {
+        if (!force && (!weatherSyncAllowed || displayBlackout || !isDeviceScreenInteractive())) {
+            return;
+        }
         long now = System.currentTimeMillis();
-        if (!force && lastWeatherFetchMs > 0 && (now - lastWeatherFetchMs) < 15 * 60 * 1000L) {
+        if (!force && lastWeatherFetchMs > 0 && (now - lastWeatherFetchMs) < WEATHER_SYNC_INTERVAL_MS) {
             return;
         }
         lastWeatherFetchMs = now;
+        final boolean fetchedWithGps = hasGpsCoords;
         bgExec.execute(() -> {
+            if (!force && (!weatherSyncAllowed || displayBlackout || !isDeviceScreenInteractive())) {
+                return;
+            }
             HttpURLConnection conn = null;
             try {
                 String urlStr = String.format(
@@ -1346,6 +1539,7 @@ public final class SystemBridge {
                         "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,weather_code&timezone=auto",
                         lastLat, lastLon);
                 conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                activeWeatherConn = conn;
                 conn.setConnectTimeout(5000);
                 conn.setReadTimeout(5000);
                 conn.setRequestMethod("GET");
@@ -1355,6 +1549,9 @@ public final class SystemBridge {
                     String line;
                     while ((line = br.readLine()) != null) sb.append(line);
                     br.close();
+                    if (!force && (!weatherSyncAllowed || displayBlackout)) {
+                        return;
+                    }
                     String json = sb.toString();
 
                     int currentIdx = json.indexOf("\"current\"");
@@ -1364,12 +1561,18 @@ public final class SystemBridge {
                     int cond = mapWmoCode(wmo);
 
                     String city = resolveCityName(lastLat, lastLon);
+                    if (fetchedWithGps) {
+                        weatherFetchedWithRealGps = true;
+                    }
                     NativeBridge.nativeUpdateWeather((int) Math.round(temp), cond, city, true);
                     mainHandler.post(listener::onSystemStateUpdated);
                 }
             } catch (Throwable ignored) {
-                // Offline head unit: fail silently with zero crash
+                // Offline head unit or aborted on ACC OFF / Screen OFF: fail silently
             } finally {
+                if (activeWeatherConn == conn) {
+                    activeWeatherConn = null;
+                }
                 if (conn != null) conn.disconnect();
             }
         });
