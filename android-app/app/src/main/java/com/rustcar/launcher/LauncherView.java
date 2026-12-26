@@ -666,35 +666,26 @@ public final class LauncherView extends View {
         canvas.drawRect(rTmp2, strokePaint);
 
         // Track Title (with filled curved Eighth-Note glyph), Artist, Album
+        // Reclaims full right-side card width + auto-fits font size + wraps ultra-long titles to 2 lines cleanly
         float tx = rects[96];
-        float maxTw = rects[98];
-        float titleSz = cardH * 0.112f;
-        float subSz = cardH * 0.072f;
-        float topY = rTmp.top + cardH * 0.298f;
-
-        float noteH = cardH * 0.118f;
-        drawMusicNoteGlyph(canvas, tx + noteH * 0.34f, topY - titleSz * 0.33f, noteH * 0.52f, 0xF8FFFFFF);
-
-        float titleX = tx + cardH * 0.135f;
-        float textMaxW = Math.max(40f, maxTw - (titleX - tx));
+        float titleX = tx + cardH * 0.115f;
+        float textRight = rTmp.right - cardH * 0.060f;
+        float textMaxW = Math.max(80f, textRight - titleX);
+        float noteH = cardH * 0.112f;
 
         textPaint.setTextAlign(Paint.Align.LEFT);
         textPaint.setTypeface(tfRegular);
         textPaint.setColor(0xFFFFFFFF);
-        textPaint.setTextSize(titleSz);
         String title = strSnap[1].isEmpty() ? "No Media Playing" : strSnap[1];
-        CharSequence ellTitle = TextUtils.ellipsize(title, textPaint, textMaxW, TextUtils.TruncateAt.END);
-        canvas.drawText(ellTitle, 0, ellTitle.length(), titleX, topY, textPaint);
+        float noteCy = drawAutoFitMediaTitle(canvas, title, titleX, rTmp.top, cardH, textMaxW);
+        drawMusicNoteGlyph(canvas, tx + noteH * 0.34f, noteCy, noteH * 0.48f, 0xF8FFFFFF);
 
         textPaint.setTypeface(tfLight);
-        textPaint.setTextSize(subSz);
         textPaint.setColor(0xE0DCE4EC);
-        CharSequence ellArtist = TextUtils.ellipsize(strSnap[2], textPaint, textMaxW, TextUtils.TruncateAt.END);
-        canvas.drawText(ellArtist, 0, ellArtist.length(), titleX, rTmp.top + cardH * 0.415f, textPaint);
+        drawAutoFitMediaLine(canvas, strSnap[2], titleX, rTmp.top + cardH * 0.420f, textMaxW, cardH * 0.068f, cardH * 0.044f);
 
         textPaint.setColor(0xC0C4CED8);
-        CharSequence ellAlbum = TextUtils.ellipsize(strSnap[3], textPaint, textMaxW, TextUtils.TruncateAt.END);
-        canvas.drawText(ellAlbum, 0, ellAlbum.length(), titleX, rTmp.top + cardH * 0.522f, textPaint);
+        drawAutoFitMediaLine(canvas, strSnap[3], titleX, rTmp.top + cardH * 0.520f, textMaxW, cardH * 0.063f, cardH * 0.042f);
         textPaint.setTypeface(tfRegular);
 
         // Proportional Interactive Scrub Bar + Elapsed/Total Timestamps
@@ -771,6 +762,89 @@ public final class LauncherView extends View {
 
         setRect(rTmp2, 108);
         drawNextIcon(canvas, rTmp2.centerX(), rTmp2.centerY(), skipW, skipH);
+    }
+
+    private float drawAutoFitMediaTitle(Canvas c, String title, float x, float cardTop, float cardH, float maxW) {
+        float maxSz = cardH * 0.106f;
+        float minSingleSz = cardH * 0.068f;
+        float singleBaseY = cardTop + cardH * 0.295f;
+
+        textPaint.setTextSize(maxSz);
+        float w = textPaint.measureText(title);
+        if (w <= maxW || w <= 1f) {
+            c.drawText(title, x, singleBaseY, textPaint);
+            return singleBaseY - maxSz * 0.33f;
+        }
+
+        float fittedSingle = maxSz * (maxW / w);
+        if (fittedSingle >= minSingleSz) {
+            textPaint.setTextSize(fittedSingle);
+            c.drawText(title, x, singleBaseY, textPaint);
+            return singleBaseY - fittedSingle * 0.33f;
+        }
+
+        // Ultra-long title: auto-fit onto 2 clean lines using top headroom (zero substring allocs)
+        float twoSz = cardH * 0.068f;
+        float minTwoSz = cardH * 0.050f;
+        textPaint.setTextSize(twoSz);
+        float wTwo = textPaint.measureText(title);
+        if (wTwo > maxW * 1.90f && wTwo > 1f) {
+            twoSz = Math.max(minTwoSz, twoSz * ((maxW * 1.90f) / wTwo));
+            textPaint.setTextSize(twoSz);
+        }
+
+        int len = title.length();
+        int split = textPaint.breakText(title, 0, len, true, maxW, null);
+        if (split <= 0) split = len;
+        if (split < len) {
+            int minBack = Math.max(1, (int) (split * 0.65f));
+            for (int k = split; k >= minBack; k--) {
+                char ch = title.charAt(k - 1);
+                if (ch == ' ' || ch == '-' || ch == '/' || ch == '|' || ch == '(') {
+                    split = (ch == '(') ? k - 1 : k;
+                    break;
+                }
+            }
+        }
+
+        int end1 = split;
+        while (end1 > 0 && title.charAt(end1 - 1) == ' ') end1--;
+        int start2 = split;
+        while (start2 < len && title.charAt(start2) == ' ') start2++;
+
+        float y1 = cardTop + cardH * 0.212f;
+        float y2 = cardTop + cardH * 0.304f;
+        if (end1 > 0) {
+            c.drawText(title, 0, end1, x, y1, textPaint);
+        }
+        if (start2 < len) {
+            float w2 = textPaint.measureText(title, start2, len);
+            if (w2 <= maxW) {
+                c.drawText(title, start2, len, x, y2, textPaint);
+            } else {
+                CharSequence ell2 = TextUtils.ellipsize(title.subSequence(start2, len), textPaint, maxW, TextUtils.TruncateAt.END);
+                c.drawText(ell2, 0, ell2.length(), x, y2, textPaint);
+            }
+        }
+        return (y1 + y2) * 0.5f - twoSz * 0.34f;
+    }
+
+    private void drawAutoFitMediaLine(Canvas c, String text, float x, float baseY, float maxW, float maxSz, float minSz) {
+        if (text == null || text.isEmpty()) return;
+        textPaint.setTextSize(maxSz);
+        float w = textPaint.measureText(text);
+        if (w <= maxW || w <= 1f) {
+            c.drawText(text, x, baseY, textPaint);
+            return;
+        }
+        float fitted = Math.max(minSz, maxSz * (maxW / w));
+        textPaint.setTextSize(fitted);
+        if (textPaint.measureText(text) <= maxW) {
+            c.drawText(text, x, baseY, textPaint);
+        } else {
+            CharSequence ell = TextUtils.ellipsize(text, textPaint, maxW, TextUtils.TruncateAt.END);
+            c.drawText(ell, 0, ell.length(), x, baseY, textPaint);
+        }
     }
 
     private void drawMusicNoteGlyph(Canvas c, float cx, float cy, float r, int color) {
