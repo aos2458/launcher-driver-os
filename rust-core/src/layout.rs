@@ -387,20 +387,14 @@ impl Layout {
         let m_right_x = map_speedo_area.right() + map_pad * 1.35;
         let m_right_w = (map_hero_card.right() - m_right_x - map_pad * 1.15).max(160.0);
         let m_btn_h = pv_h * 0.160;
-        let m_gap = h * 0.022;
-        let half_btn_w = (m_right_w - m_gap) * 0.50;
         let map_launch_btn = Rect::new(
             m_right_x,
             map_hero_card.bottom() - m_btn_h - map_pad,
-            half_btn_w,
+            m_right_w,
             m_btn_h,
         );
-        let map_pick_btn = Rect::new(
-            map_launch_btn.right() + m_gap,
-            map_launch_btn.y,
-            half_btn_w,
-            m_btn_h,
-        );
+        // Change Map App & Auto-Open Map moved exclusively to Settings
+        let map_pick_btn = Rect::default();
         let map_auto_toggle = Rect::default();
 
         let page3_dock_bg = Rect::default();

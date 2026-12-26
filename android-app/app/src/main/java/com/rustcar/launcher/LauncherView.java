@@ -2438,7 +2438,7 @@ public final class LauncherView extends View {
 
         // Right: Navigation App Header (Auto moved to Settings) + Telemetry Strip + Launch/Change Controls
         float rx = rects[272];
-        float rRight = rects[276] + rects[278];
+        float rRight = rects[272] + rects[274];
         float iconSz = cardH * 0.20f;
         float headerTop = rTmp.top + cardH * 0.062f;
         rTmp2.set(rx, headerTop, rx + iconSz, headerTop + iconSz);
@@ -2509,9 +2509,6 @@ public final class LauncherView extends View {
 
         setRect(rTmp2, 272);
         drawGlassButton(canvas, rTmp2, "Launch Map", true, true);
-
-        setRect(rTmp2, 276);
-        drawGlassButton(canvas, rTmp2, "Change Map App", false, false);
     }
 
     // -------------------------------------------------------------------------
@@ -2875,9 +2872,9 @@ public final class LauncherView extends View {
             return;
         }
 
-        // 2. App Selector Rows (DSP App & Navigation App) with key-value + chevron
+        // 2. App Selector Rows (DSP App & Change Map App) with key-value + chevron
         if (id == 201 || id == 203) {
-            String key = (id == 201) ? "DSP / EQ App" : "Navigation App";
+            String key = (id == 201) ? "DSP / EQ App" : "Change Map App";
             String val = (id == 201) ? strSnap[9] : strSnap[11];
 
             fillPaint.setShader(null);

@@ -1169,10 +1169,6 @@ impl LauncherEngine {
             self.push_action(action_kind::LAUNCH_MAP, self.config.map_package.clone());
             return;
         }
-        if self.layout.map_pick_btn.contains(x, y) {
-            self.open_overlay(Overlay::AppPicker(PickerTarget::MapApp));
-            return;
-        }
     }
 
     pub fn open_overlay(&mut self, ov: Overlay) {

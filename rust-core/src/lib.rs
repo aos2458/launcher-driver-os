@@ -975,14 +975,16 @@ mod tests {
             l.map_hero_card.h,
             l.page_viewport.h
         );
-        // Page 2 & Page 3 Auto buttons removed from main pages (moved exclusively to Settings)
+        // Page 2 & Page 3 Auto buttons + Page 3 Change Map App button moved exclusively to Settings
         assert_eq!(l.eq_auto_toggle.w, 0.0);
         assert_eq!(l.eq_auto_toggle.h, 0.0);
         assert_eq!(l.map_auto_toggle.w, 0.0);
         assert_eq!(l.map_auto_toggle.h, 0.0);
+        assert_eq!(l.map_pick_btn.w, 0.0);
+        assert_eq!(l.map_pick_btn.h, 0.0);
         assert_eq!(l.eq_sliders.len(), 13);
         assert_eq!(l.eq_presets.len(), 8);
-        assert!(l.map_launch_btn.right() < l.map_pick_btn.x);
+        assert!(l.map_launch_btn.w > l.map_hero_card.w * 0.40);
     }
 
     #[test]
@@ -1629,5 +1631,44 @@ mod tests {
         engine.update_weather(30, 35, 0, true, 8, 12, 50, "Bangkok".to_string(), true);
         assert_eq!(engine.display_temp(), 86);
         assert_eq!(engine.display_feels_like(), 95);
+    }
+
+    #[test]
+    fn test_change_map_app_moved_from_page3_to_settings() {
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1575.0, 836.0, 2.0);
+        engine.pager.snap_to(2);
+        engine.pager.scroll_x = 2.0;
+        while engine.pop_action().is_some() {}
+
+        // 1. Page 3 no longer exposes Change Map App (map_pick_btn zeroed, Launch Map spans full right column)
+        assert_eq!(engine.layout.map_pick_btn.w, 0.0);
+        assert_eq!(engine.layout.map_pick_btn.h, 0.0);
+        let btn = engine.layout.map_launch_btn;
+        assert!(btn.w > engine.layout.map_hero_card.w * 0.40);
+        assert!(btn.right() <= engine.layout.map_hero_card.right());
+
+        // Tapping right half of Launch Map emits LAUNCH_MAP (not MapApp picker)
+        let tap_x = btn.x + btn.w * 0.80;
+        let tap_y = btn.cy();
+        engine.on_touch(0, tap_x, tap_y, 100);
+        engine.on_touch(2, tap_x, tap_y, 140);
+        assert_eq!(engine.overlay, state::Overlay::None);
+        let act = engine.pop_action().expect("Expected LAUNCH_MAP action");
+        assert_eq!(act.kind, state::action_kind::LAUNCH_MAP);
+
+        // 2. Inside Settings overlay, tapping PICK_MAP_APP opens AppPicker(MapApp)
+        engine.open_overlay(state::Overlay::Settings);
+        let (items, _) = engine.compute_settings_layout();
+        let pick_item = items
+            .iter()
+            .find(|it| it.id == state::settings_id::PICK_MAP_APP)
+            .expect("Expected PICK_MAP_APP in Settings");
+        engine.on_touch(0, pick_item.rect.cx(), pick_item.rect.cy(), 200);
+        engine.on_touch(2, pick_item.rect.cx(), pick_item.rect.cy(), 240);
+        assert_eq!(
+            engine.overlay,
+            state::Overlay::AppPicker(state::PickerTarget::MapApp)
+        );
     }
 }
