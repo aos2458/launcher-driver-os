@@ -883,7 +883,7 @@ public final class SystemBridge {
                 best = mc;
             }
         }
-        return best != null ? best : list.get(0);
+        return best;
     }
 
     private void pushCurrentMediaState() {

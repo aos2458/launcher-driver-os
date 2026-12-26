@@ -179,14 +179,12 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeUpdateMedi
         e.media.is_playing = is_playing != JNI_FALSE;
         let dur = duration_ms.max(0);
         e.media.duration_ms = dur;
-        // Do not overwrite live user scrub thumb while finger is dragging on the seek bar
-        if !e.is_media_seeking() {
+        // Hide/cancel seek when no active seekable track exists; otherwise preserve live scrub thumb
+        if !e.can_seek_media() {
+            e.cancel_media_seek();
+        } else if !e.is_media_seeking() {
             e.media.progress = progress.clamp(0.0, 1.0);
-            e.media.position_ms = if dur > 0 {
-                position_ms.clamp(0, dur)
-            } else {
-                position_ms.max(0)
-            };
+            e.media.position_ms = position_ms.clamp(0, dur);
         }
     });
 }
@@ -494,6 +492,14 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetFrameSt
             Overlay::AppPicker(PickerTarget::DspApp) => (5, -1),
             Overlay::AppPicker(PickerTarget::MapApp) => (6, -1),
         };
+        let (pos_sec, dur_sec) = if e.can_seek_media() {
+            (
+                (e.media.position_ms / 1000).clamp(0, i32::MAX as i64) as i32,
+                (e.media.duration_ms / 1000).clamp(1, i32::MAX as i64) as i32,
+            )
+        } else {
+            (0, 0)
+        };
         let i = [
             e.pager.target_page as i32,
             ov_code,
@@ -529,8 +535,8 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetFrameSt
             e.config.page3_slot_count() as i32,
             if e.screen_off { 1 } else { 0 },
             if e.is_media_seeking() { 1 } else { 0 },
-            (e.media.position_ms / 1000).clamp(0, i32::MAX as i64) as i32,
-            (e.media.duration_ms / 1000).clamp(0, i32::MAX as i64) as i32,
+            pos_sec,
+            dur_sec,
         ];
         (f, i)
     });
@@ -1159,5 +1165,65 @@ mod tests {
             engine.on_touch(2, next.cx(), next.cy(), 740);
             assert_eq!(engine.pop_action().unwrap().kind, state::action_kind::MEDIA_NEXT);
         }
+    }
+
+    #[test]
+    fn test_media_seek_disabled_when_no_media_playing() {
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1575.0, 836.0, 2.0);
+        while engine.pop_action().is_some() {}
+
+        let bar = engine.layout.media_progress;
+        let x75 = bar.x + bar.w * 0.75;
+
+        // 1. Idle state (No Media Playing, duration_ms == 0): touching seek bar must do nothing
+        engine.on_touch(0, x75, bar.cy(), 100);
+        assert!(
+            !engine.is_media_seeking(),
+            "Idle media card must not capture MediaSeek touch"
+        );
+        assert_eq!(
+            engine.media.progress, 0.0,
+            "Idle media progress must remain 0.0 when seek area is tapped"
+        );
+        engine.on_touch(2, x75, bar.cy(), 140);
+        assert!(engine.pop_action().is_none());
+
+        // 2. Swiping horizontally across the hidden idle seek bar must swipe pages normally
+        engine.on_touch(0, x75, bar.cy(), 200);
+        engine.on_touch(1, x75 - 120.0, bar.cy(), 240);
+        assert!(
+            engine.pager.scroll_x > 0.0,
+            "Horizontal swipe across idle media bar should drag pager, got scroll_x={}",
+            engine.pager.scroll_x
+        );
+        engine.on_touch(3, x75 - 120.0, bar.cy(), 260);
+        engine.pager.snap_to(0);
+        for _ in 0..40 {
+            engine.tick(0.016, 400);
+        }
+
+        // 3. Live / unknown-duration audio (is_playing = true, duration_ms = 0): cannot seek
+        engine.media.is_playing = true;
+        engine.media.duration_ms = 0;
+        engine.media.progress = 0.0;
+        engine.on_touch(0, x75, bar.cy(), 500);
+        assert!(!engine.is_media_seeking(), "Unknown-duration media must not capture MediaSeek");
+        assert_eq!(engine.media.progress, 0.0);
+        engine.on_touch(2, x75, bar.cy(), 540);
+        assert!(engine.pop_action().is_none());
+
+        // 4. Active paused track with real duration (e.g. Spotify paused at 1:24 / 3:45) CAN still seek/replay
+        engine.media.is_playing = false;
+        engine.media.package_name = "com.spotify.music".to_string();
+        engine.media.duration_ms = 225_000;
+        engine.media.position_ms = 84_000;
+        engine.media.progress = 84.0 / 225.0;
+        engine.on_touch(0, bar.x, bar.cy(), 600);
+        assert!(engine.is_media_seeking(), "Paused track with duration should allow replay seek");
+        engine.on_touch(2, bar.x, bar.cy(), 640);
+        let replay = engine.pop_action().expect("Expected MEDIA_SEEK replay action");
+        assert_eq!(replay.kind, state::action_kind::MEDIA_SEEK);
+        assert_eq!(replay.arg, "0");
     }
 }

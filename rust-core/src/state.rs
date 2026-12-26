@@ -513,6 +513,19 @@ impl LauncherEngine {
         self.drag_mode == DragMode::MediaSeek
     }
 
+    pub fn can_seek_media(&self) -> bool {
+        self.media.duration_ms > 0
+            && (self.media.is_playing || !self.media.package_name.is_empty())
+    }
+
+    pub fn cancel_media_seek(&mut self) {
+        if self.drag_mode == DragMode::MediaSeek {
+            self.drag_mode = DragMode::None;
+        }
+        self.media.progress = 0.0;
+        self.media.position_ms = 0;
+    }
+
     fn media_seek_hit_rect(&self) -> Rect {
         let bar = self.layout.media_progress;
         let pad_x = (14.0 * self.layout.density).max(14.0);
@@ -564,10 +577,11 @@ impl LauncherEngine {
                 self.drag_mode = DragMode::Pending;
                 self.pressed_sidebar = self.hit_sidebar(x, y);
 
-                // Immediate Media Progress Bar scrub/tap capture on Page 1 (prevents accidental page swipe!)
+                // Immediate Media Progress Bar scrub/tap capture on Page 1 (only when active seekable media exists)
                 if self.overlay == Overlay::None
                     && self.pager.is_settled()
                     && self.pager.target_page == 0
+                    && self.can_seek_media()
                     && self.media_seek_hit_rect().contains(x, y)
                 {
                     self.drag_mode = DragMode::MediaSeek;
@@ -666,8 +680,8 @@ impl LauncherEngine {
                         self.overlay_scroll.release();
                     }
                     DragMode::MediaSeek => {
-                        self.update_media_seek_from_x(x);
-                        if self.media.duration_ms > 0 {
+                        if self.can_seek_media() {
+                            self.update_media_seek_from_x(x);
                             let target_ms = self.media.position_ms.clamp(0, self.media.duration_ms);
                             self.push_action(action_kind::MEDIA_SEEK, target_ms.to_string());
                         }

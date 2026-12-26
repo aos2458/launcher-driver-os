@@ -668,50 +668,53 @@ public final class LauncherView extends View {
         canvas.drawText(ellAlbum, 0, ellAlbum.length(), titleX, rTmp.top + cardH * 0.522f, textPaint);
         textPaint.setTypeface(tfRegular);
 
-        // Proportional Interactive Scrub Bar with Glowing Optical Tip Flare + Elapsed/Total Timestamps
-        setRect(rTmp2, 96);
-        boolean isSeeking = iState[33] == 1;
-        float barCy = rTmp2.centerY();
-        float halfH = Math.max(1.8f, rTmp2.height() * (isSeeking ? 0.65f : 0.50f));
-        fillPaint.setShader(null);
-        fillPaint.setColor(isSeeking ? 0x5EFFFFFF : 0x48FFFFFF);
-        canvas.drawRoundRect(rTmp2.left, barCy - halfH, rTmp2.right, barCy + halfH, halfH, halfH, fillPaint);
-
-        float prog = Math.max(0f, Math.min(1f, fState[2]));
-        float fillRight = rTmp2.left + rTmp2.width() * prog;
-        fillPaint.setColor(0xFF52C6F0);
-        if (fillRight > rTmp2.left + 0.5f) {
-            canvas.drawRoundRect(rTmp2.left, barCy - halfH, fillRight, barCy + halfH, halfH, halfH, fillPaint);
-        }
-
-        // Layered soft white-cyan horizontal optical flare at tip (expands slightly when scrubbing)
-        float flareMul = isSeeking ? 1.35f : 1.0f;
-        fillPaint.setColor(isSeeking ? 0x4C52C6F0 : 0x3652C6F0);
-        canvas.drawOval(fillRight - halfH * 9.5f * flareMul, barCy - halfH * 2.8f * flareMul,
-                fillRight + halfH * 9.5f * flareMul, barCy + halfH * 2.8f * flareMul, fillPaint);
-        fillPaint.setColor(0x90B8ECFF);
-        canvas.drawOval(fillRight - halfH * 5.2f * flareMul, barCy - halfH * 1.7f * flareMul,
-                fillRight + halfH * 5.2f * flareMul, barCy + halfH * 1.7f * flareMul, fillPaint);
-        fillPaint.setColor(0xFFFFFFFF);
-        canvas.drawOval(fillRight - halfH * 2.4f * flareMul, barCy - halfH * 1.15f * flareMul,
-                fillRight + halfH * 2.4f * flareMul, barCy + halfH * 1.15f * flareMul, fillPaint);
-
-        // Elapsed time (left corner) and Total duration (right corner) directly beneath scrub bar
-        int posSec = Math.max(0, iState[34]);
+        // Proportional Interactive Scrub Bar + Elapsed/Total Timestamps
+        // Hidden completely when no active seekable media track is loaded (durSec == 0)
         int durSec = Math.max(0, iState[35]);
-        float timeY = barCy + cardH * 0.058f;
-        textPaint.setTypeface(tfRegular);
-        textPaint.setTextSize(cardH * 0.047f);
+        if (durSec > 0) {
+            setRect(rTmp2, 96);
+            boolean isSeeking = iState[33] == 1;
+            float barCy = rTmp2.centerY();
+            float halfH = Math.max(1.8f, rTmp2.height() * (isSeeking ? 0.65f : 0.50f));
+            fillPaint.setShader(null);
+            fillPaint.setColor(isSeeking ? 0x5EFFFFFF : 0x48FFFFFF);
+            canvas.drawRoundRect(rTmp2.left, barCy - halfH, rTmp2.right, barCy + halfH, halfH, halfH, fillPaint);
 
-        textPaint.setTextAlign(Paint.Align.LEFT);
-        textPaint.setColor(isSeeking ? 0xFF52C6F0 : 0xDCDCE6F0);
-        formatTimeSeconds(posSec, false);
-        canvas.drawText(timeSb, 0, timeSb.length(), rTmp2.left, timeY, textPaint);
+            float prog = Math.max(0f, Math.min(1f, fState[2]));
+            float fillRight = rTmp2.left + rTmp2.width() * prog;
+            fillPaint.setColor(0xFF52C6F0);
+            if (fillRight > rTmp2.left + 0.5f) {
+                canvas.drawRoundRect(rTmp2.left, barCy - halfH, fillRight, barCy + halfH, halfH, halfH, fillPaint);
+            }
 
-        textPaint.setTextAlign(Paint.Align.RIGHT);
-        textPaint.setColor(0xB4B0BCC8);
-        formatTimeSeconds(durSec, durSec <= 0);
-        canvas.drawText(timeSb, 0, timeSb.length(), rTmp2.right, timeY, textPaint);
+            // Layered soft white-cyan horizontal optical flare at tip (expands slightly when scrubbing)
+            float flareMul = isSeeking ? 1.35f : 1.0f;
+            fillPaint.setColor(isSeeking ? 0x4C52C6F0 : 0x3652C6F0);
+            canvas.drawOval(fillRight - halfH * 9.5f * flareMul, barCy - halfH * 2.8f * flareMul,
+                    fillRight + halfH * 9.5f * flareMul, barCy + halfH * 2.8f * flareMul, fillPaint);
+            fillPaint.setColor(0x90B8ECFF);
+            canvas.drawOval(fillRight - halfH * 5.2f * flareMul, barCy - halfH * 1.7f * flareMul,
+                    fillRight + halfH * 5.2f * flareMul, barCy + halfH * 1.7f * flareMul, fillPaint);
+            fillPaint.setColor(0xFFFFFFFF);
+            canvas.drawOval(fillRight - halfH * 2.4f * flareMul, barCy - halfH * 1.15f * flareMul,
+                    fillRight + halfH * 2.4f * flareMul, barCy + halfH * 1.15f * flareMul, fillPaint);
+
+            // Elapsed time (left corner) and Total duration (right corner) directly beneath scrub bar
+            int posSec = Math.max(0, iState[34]);
+            float timeY = barCy + cardH * 0.058f;
+            textPaint.setTypeface(tfRegular);
+            textPaint.setTextSize(cardH * 0.047f);
+
+            textPaint.setTextAlign(Paint.Align.LEFT);
+            textPaint.setColor(isSeeking ? 0xFF52C6F0 : 0xDCDCE6F0);
+            formatTimeSeconds(posSec, false);
+            canvas.drawText(timeSb, 0, timeSb.length(), rTmp2.left, timeY, textPaint);
+
+            textPaint.setTextAlign(Paint.Align.RIGHT);
+            textPaint.setColor(0xB4B0BCC8);
+            formatTimeSeconds(durSec, false);
+            canvas.drawText(timeSb, 0, timeSb.length(), rTmp2.right, timeY, textPaint);
+        }
 
         // Transport Buttons: Solid White Prev | Glowing White-Ring Play/Pause | Solid White Next
         float skipW = cardH * 0.044f;
