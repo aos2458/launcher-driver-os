@@ -34,6 +34,7 @@ public final class NativeBridge {
     public static final int ACTION_APPLY_EQ = 18;
     public static final int ACTION_REBUILD_BG = 19;
     public static final int ACTION_OPEN_SYSTEM_SETTINGS = 20;
+    public static final int ACTION_SET_SCREEN_OFF = 21;
 
     public static final String INTERNAL_CARPLAY_PKG = "internal://carplay";
     public static final String INTERNAL_ANDROID_AUTO_PKG = "internal://android_auto";
@@ -58,6 +59,8 @@ public final class NativeBridge {
     public static native void nativeOnHomePressed();
 
     public static native boolean nativeOnBackPressed();
+
+    public static native void nativeWakeScreen();
 
     public static native void nativeSetCustomBgImage(String filePath);
 

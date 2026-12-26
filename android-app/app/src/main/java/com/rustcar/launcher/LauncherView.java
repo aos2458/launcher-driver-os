@@ -52,7 +52,7 @@ public final class LauncherView extends View {
     // Pre-allocated JNI transfer buffers (0 allocations per frame)
     private final float[] rects = new float[364];
     private final float[] fState = new float[16];
-    private final int[] iState = new int[32];
+    private final int[] iState = new int[36];
     private final float[] settingsItems = new float[160];
     private int settingsItemCount = 0;
 
@@ -357,6 +357,12 @@ public final class LauncherView extends View {
         int h = getHeight();
         if (w <= 0 || h <= 0) return;
 
+        // Display Blackout / Screen Off mode: pure #000000 with zero UI overdraw (tap anywhere to wake)
+        if (iState[32] == 1) {
+            canvas.drawColor(Color.BLACK);
+            return;
+        }
+
         // 1. Background Layer (Pure Black #000000 by default on first launch)
         int bgMode = iState[5];
         if (bgMode == 0) {
@@ -413,7 +419,7 @@ public final class LauncherView extends View {
     }
 
     // -------------------------------------------------------------------------
-    // 5-Button Icon-Only Left Capacitive Rail (Mic, Pages, App Grid, Vol+, Vol-)
+    // 5-Button Icon-Only Left Capacitive Rail (Screen Off, Pages, App Grid, Vol+, Vol-)
     // -------------------------------------------------------------------------
 
     private void drawLeftRail(Canvas canvas) {
@@ -460,26 +466,15 @@ public final class LauncherView extends View {
         strokePaint.setStrokeJoin(Paint.Join.ROUND);
 
         switch (idx) {
-            case 0: { // Voice Microphone
-                float mh = screenH * 0.053f;
-                float capW = mh * 0.31f;
-                float capH = mh * 0.56f;
-                float capTop = cy - mh * 0.49f;
-                rTmp3.set(cx - capW * 0.5f, capTop, cx + capW * 0.5f, capTop + capH);
-                c.drawRoundRect(rTmp3, capW * 0.5f, capW * 0.5f, fillPaint);
-                // U-shaped cradle around bottom of capsule
-                float sw = Math.max(2.0f, screenH * 0.0038f);
+            case 0: { // Screen Off / Display Blackout (Automotive Power icon)
+                float pr = screenH * 0.0215f;
+                float sw = Math.max(2.2f, screenH * 0.0044f);
                 strokePaint.setStrokeWidth(sw);
-                float cradleR = mh * 0.265f;
-                float cradleCy = capTop + capH - capW * 0.50f;
-                rTmp3.set(cx - cradleR, cradleCy - cradleR, cx + cradleR, cradleCy + cradleR);
-                c.drawArc(rTmp3, 0f, 180f, false, strokePaint);
-                c.drawLine(cx - cradleR, cradleCy - mh * 0.08f, cx - cradleR, cradleCy, strokePaint);
-                c.drawLine(cx + cradleR, cradleCy - mh * 0.08f, cx + cradleR, cradleCy, strokePaint);
-                // Vertical stem & flat base bar
-                float baseY = cy + mh * 0.45f;
-                c.drawLine(cx, cradleCy + cradleR, cx, baseY, strokePaint);
-                c.drawLine(cx - mh * 0.22f, baseY, cx + mh * 0.22f, baseY, strokePaint);
+                strokePaint.setStrokeCap(Paint.Cap.ROUND);
+                float arcCy = cy + pr * 0.08f;
+                rTmp3.set(cx - pr, arcCy - pr, cx + pr, arcCy + pr);
+                c.drawArc(rTmp3, -52f, 284f, false, strokePaint);
+                c.drawLine(cx, cy - pr * 1.12f, cx, cy - pr * 0.08f, strokePaint);
                 break;
             }
             case 1: { // Overlapping Tilted Cards (Page Switch, clean occlusion)

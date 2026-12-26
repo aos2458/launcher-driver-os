@@ -78,6 +78,7 @@ pub mod action_kind {
     pub const APPLY_EQ: i32 = 18;
     pub const REBUILD_BG: i32 = 19;
     pub const OPEN_SYSTEM_SETTINGS: i32 = 20;
+    pub const SET_SCREEN_OFF: i32 = 21;
 }
 
 #[derive(Debug, Clone)]
@@ -226,6 +227,8 @@ pub struct LauncherEngine {
     pub overlay_scroll: ListScroller,
     pub overlay: Overlay,
     pub edit_mode: bool,
+    pub screen_off: bool,
+    swallow_wake_gesture: bool,
 
     pub installed_apps: Vec<InstalledApp>,
     pub media: MediaState,
@@ -271,6 +274,8 @@ impl LauncherEngine {
             overlay_scroll: ListScroller::default(),
             overlay: Overlay::None,
             edit_mode: false,
+            screen_off: false,
+            swallow_wake_gesture: false,
             installed_apps: Vec::new(),
             media: MediaState::default(),
             weather: WeatherState::default(),
@@ -374,13 +379,32 @@ impl LauncherEngine {
         }
     }
 
+    pub fn set_screen_off(&mut self, off: bool) {
+        if self.screen_off != off {
+            self.screen_off = off;
+            self.pressed_sidebar = -1;
+            self.drag_mode = DragMode::None;
+            self.push_action(
+                action_kind::SET_SCREEN_OFF,
+                if off { "1".to_string() } else { "0".to_string() },
+            );
+        }
+    }
+
     pub fn on_home_pressed(&mut self) {
+        if self.screen_off {
+            self.set_screen_off(false);
+        }
         self.overlay = Overlay::None;
         self.edit_mode = false;
         self.pager.snap_to(0);
     }
 
     pub fn on_back_pressed(&mut self) -> bool {
+        if self.screen_off {
+            self.set_screen_off(false);
+            return true;
+        }
         if self.overlay != Overlay::None {
             self.overlay = Overlay::None;
             return true;
@@ -400,6 +424,11 @@ impl LauncherEngine {
     /// Advance animation & timers by `dt` seconds. Returns `true` if another frame should be rendered.
     /// Returns `false` when completely idle (0% CPU!).
     pub fn tick(&mut self, dt: f32, now_ms: i64) -> bool {
+        if self.screen_off {
+            self.dsp_settle_timer = 0.0;
+            self.map_settle_timer = 0.0;
+            return false;
+        }
         let mut active = false;
 
         if self.pager.tick(dt) {
@@ -476,6 +505,22 @@ impl LauncherEngine {
 
     /// Touch event entry point: action 0=DOWN, 1=MOVE, 2=UP, 3=CANCEL.
     pub fn on_touch(&mut self, action: i32, x: f32, y: f32, now_ms: i64) {
+        // Any touch while Display Blackout is active wakes the screen cleanly
+        // and swallows the entire gesture so underlying buttons are never triggered accidentally.
+        if self.screen_off {
+            if action == 0 {
+                self.swallow_wake_gesture = true;
+                self.set_screen_off(false);
+            }
+            return;
+        }
+        if self.swallow_wake_gesture {
+            if action == 2 || action == 3 {
+                self.swallow_wake_gesture = false;
+            }
+            return;
+        }
+
         let slop = (12.0 * self.layout.density).max(12.0);
         match action {
             0 => {
@@ -710,9 +755,10 @@ impl LauncherEngine {
     fn handle_sidebar_tap(&mut self, index: usize) {
         match index {
             0 => {
-                // Microphone / Voice Assistant
+                // Screen Off / Display Blackout button (tap anywhere to wake)
                 self.overlay = Overlay::None;
-                self.push_action(action_kind::LAUNCH_VOICE, self.config.voice_package.clone());
+                self.edit_mode = false;
+                self.set_screen_off(true);
             }
             1 => {
                 // Page Switch (overlapping cards icon) -> cycles Page 1 -> 2 -> 3

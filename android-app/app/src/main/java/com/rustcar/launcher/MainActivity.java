@@ -95,13 +95,15 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
     @Override
     protected void onResume() {
         super.onResume();
-        applyImmersiveMode();
+        NativeBridge.nativeWakeScreen();
+        applyDisplayBlackout(false);
         if (systemBridge != null) {
             systemBridge.resume();
         }
         handler.removeCallbacks(clockTicker);
         handler.post(clockTicker);
         if (launcherView != null) {
+            launcherView.drainRustActions();
             launcherView.syncFromRust();
             launcherView.invalidate();
         }
@@ -333,8 +335,34 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             case NativeBridge.ACTION_OPEN_SYSTEM_SETTINGS:
                 systemBridge.openSystemSettings();
                 break;
+            case NativeBridge.ACTION_SET_SCREEN_OFF:
+                applyDisplayBlackout("1".equals(arg));
+                break;
             default:
                 break;
+        }
+    }
+
+    private void applyDisplayBlackout(boolean off) {
+        try {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            if (off) {
+                lp.screenBrightness = 0.005f;
+                getWindow().setAttributes(lp);
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            } else {
+                lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+                getWindow().setAttributes(lp);
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
+            applyImmersiveMode();
+        } catch (Throwable ignored) {}
+        if (systemBridge != null) {
+            systemBridge.onDisplayBlackoutChanged(off);
+        }
+        if (launcherView != null) {
+            launcherView.syncFromRust();
+            launcherView.invalidate();
         }
     }
 

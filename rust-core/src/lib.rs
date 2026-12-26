@@ -137,6 +137,14 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeOnBackPres
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeWakeScreen(
+    _env: *mut JNIEnv,
+    _class: jclass,
+) {
+    with_engine(|e| e.set_screen_off(false));
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeSetCustomBgImage(
     env: *mut JNIEnv,
     _class: jclass,
@@ -507,6 +515,7 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetFrameSt
             e.picker_extra_count() as i32,
             e.config.home_slot_count() as i32,
             e.config.page3_slot_count() as i32,
+            if e.screen_off { 1 } else { 0 },
         ];
         (f, i)
     });
@@ -934,31 +943,45 @@ mod tests {
         engine.resize(1575.0, 836.0, 2.0);
         while engine.pop_action().is_some() {}
 
-        // Tap left rail[0] (Microphone) -> emits LAUNCH_VOICE action
+        // Tap left rail[0] (Screen Off) -> activates blackout mode & emits SET_SCREEN_OFF("1")
         let r0 = engine.layout.sidebar_items[0];
         engine.on_touch(0, r0.cx(), r0.cy(), 100);
         engine.on_touch(2, r0.cx(), r0.cy(), 150);
-        let act = engine.pop_action().expect("Expected LAUNCH_VOICE action");
-        assert_eq!(act.kind, state::action_kind::LAUNCH_VOICE);
+        assert!(engine.screen_off, "Expected screen_off to be active");
+        let off_act = engine.pop_action().expect("Expected SET_SCREEN_OFF action");
+        assert_eq!(off_act.kind, state::action_kind::SET_SCREEN_OFF);
+        assert_eq!(off_act.arg, "1");
+
+        // Touching directly over Home slot 0 while screen is off MUST wake cleanly
+        // WITHOUT launching the slot or opening any overlay!
+        let s0 = engine.layout.home_slots[0];
+        engine.on_touch(0, s0.cx(), s0.cy(), 200);
+        engine.on_touch(2, s0.cx(), s0.cy(), 250);
+        assert!(!engine.screen_off, "Expected tap to wake screen");
+        assert_eq!(engine.overlay, Overlay::None);
+        let wake_act = engine.pop_action().expect("Expected wake SET_SCREEN_OFF action");
+        assert_eq!(wake_act.kind, state::action_kind::SET_SCREEN_OFF);
+        assert_eq!(wake_act.arg, "0");
+        assert!(engine.pop_action().is_none(), "Wake tap must not trigger underlying dock slot");
 
         // Tap left rail[2] (App Drawer) -> opens AppDrawer overlay
         let r2 = engine.layout.sidebar_items[2];
-        engine.on_touch(0, r2.cx(), r2.cy(), 200);
-        engine.on_touch(2, r2.cx(), r2.cy(), 250);
+        engine.on_touch(0, r2.cx(), r2.cy(), 300);
+        engine.on_touch(2, r2.cx(), r2.cy(), 350);
         assert_eq!(engine.overlay, Overlay::AppDrawer);
 
         // Tap left rail[1] (Page Switch) -> closes overlay and switches to Page 2 (index 1)
         let r1 = engine.layout.sidebar_items[1];
-        engine.on_touch(0, r1.cx(), r1.cy(), 300);
-        engine.on_touch(2, r1.cx(), r1.cy(), 350);
+        engine.on_touch(0, r1.cx(), r1.cy(), 400);
+        engine.on_touch(2, r1.cx(), r1.cy(), 450);
         assert_eq!(engine.overlay, Overlay::None);
         assert_eq!(engine.pager.target_page, 1);
 
         // Tap far-right header clock -> toggles 24H/12H
         let before_24h = engine.config.use_24h;
         let clk = engine.layout.clock_rect;
-        engine.on_touch(0, clk.cx(), clk.cy(), 400);
-        engine.on_touch(2, clk.cx(), clk.cy(), 450);
+        engine.on_touch(0, clk.cx(), clk.cy(), 500);
+        engine.on_touch(2, clk.cx(), clk.cy(), 550);
         assert_ne!(engine.config.use_24h, before_24h);
     }
 }

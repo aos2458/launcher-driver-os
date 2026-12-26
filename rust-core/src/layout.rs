@@ -45,7 +45,7 @@ impl Rect {
 }
 
 /// 5 capacitive icon-only buttons on the left rail:
-/// [0] Voice Assistant / Microphone
+/// [0] Screen Off / Display Blackout (Power icon)
 /// [1] Page Switch (overlapping tilted cards)
 /// [2] App Drawer (Pioneer asymmetric grid)
 /// [3] Volume +
