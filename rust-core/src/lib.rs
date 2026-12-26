@@ -1035,4 +1035,45 @@ mod tests {
         assert_eq!(replay.kind, state::action_kind::MEDIA_SEEK);
         assert_eq!(replay.arg, "0");
     }
+
+    #[test]
+    fn test_app_grid_proportional_across_automotive_screens() {
+        for &(w, h, d) in &[
+            (1024.0_f32, 600.0_f32, 1.0_f32),
+            (1280.0, 720.0, 1.5),
+            (1575.0, 836.0, 2.0),
+            (1920.0, 1080.0, 2.0),
+            (2000.0, 1200.0, 2.0),
+            (2400.0, 1080.0, 2.5),
+            (1920.0, 720.0, 1.5),
+        ] {
+            let mut engine = LauncherEngine::new(String::new());
+            engine.resize(w, h, d);
+            let cols = engine.app_grid_cols();
+            let cell_h = engine.app_grid_cell_height();
+            let cell_w = engine.layout.modal_content.w / cols as f32;
+            let visible_rows = engine.layout.modal_content.h / cell_h;
+            let cell_aspect = cell_w / cell_h;
+
+            assert!((4..=7).contains(&cols), "{}x{}: cols={}", w, h, cols);
+            assert!(
+                (2.9..=3.4).contains(&visible_rows),
+                "{}x{}: visible_rows={} should stay near 3.15 (cell_h={}, modal_h={})",
+                w,
+                h,
+                visible_rows,
+                cell_h,
+                engine.layout.modal_content.h
+            );
+            assert!(
+                (1.00..=1.40).contains(&cell_aspect),
+                "{}x{}: cell_aspect={} should stay balanced near square (cell_w={}, cell_h={})",
+                w,
+                h,
+                cell_aspect,
+                cell_w,
+                cell_h
+            );
+        }
+    }
 }

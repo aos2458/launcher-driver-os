@@ -1003,18 +1003,17 @@ impl LauncherEngine {
         self.update_overlay_max_scroll();
     }
 
-    pub fn app_grid_cols(&self) -> usize {
-        if self.layout.modal_content.w >= 950.0 {
-            6
-        } else if self.layout.modal_content.w >= 680.0 {
-            5
-        } else {
-            4
-        }
+    pub fn app_grid_cell_height(&self) -> f32 {
+        // Fit ~3.15 comfortable automotive rows vertically on ANY resolution (600p to 2K/Ultrawide)
+        // so icons stay consistent (~12% of screen height) and row 4 peeks cleanly to hint scrolling.
+        (self.layout.modal_content.h / 3.15).max(88.0)
     }
 
-    pub fn app_grid_cell_height(&self) -> f32 {
-        (self.layout.modal_content.h * 0.29).clamp(92.0, 140.0)
+    pub fn app_grid_cols(&self) -> usize {
+        // Keep every tile balanced near-square (width/height ~1.12..1.32) across 16:9, 16:10, and 21:9 screens
+        let cell_h = self.app_grid_cell_height();
+        let ideal_cell_w = cell_h * 1.18;
+        ((self.layout.modal_content.w / ideal_cell_w).round() as usize).clamp(4, 7)
     }
 
     /// Total picker entries = installed apps + (optionally Clear Slot + Launcher Settings)
@@ -1032,14 +1031,16 @@ impl LauncherEngine {
             Overlay::Settings => self.compute_settings_layout().1,
             Overlay::AppDrawer => {
                 let cols = self.app_grid_cols();
+                let cell_h = self.app_grid_cell_height();
                 let rows = (self.installed_apps.len() + cols - 1) / cols.max(1);
-                rows as f32 * self.app_grid_cell_height() + 24.0
+                rows as f32 * cell_h + cell_h * 0.14
             }
             Overlay::AppPicker(_) => {
                 let total = self.installed_apps.len() + self.picker_extra_count();
                 let cols = self.app_grid_cols();
+                let cell_h = self.app_grid_cell_height();
                 let rows = (total + cols - 1) / cols.max(1);
-                rows as f32 * self.app_grid_cell_height() + 24.0
+                rows as f32 * cell_h + cell_h * 0.14
             }
         };
         self.overlay_scroll.max_scroll = (content_h - self.layout.modal_content.h).max(0.0);

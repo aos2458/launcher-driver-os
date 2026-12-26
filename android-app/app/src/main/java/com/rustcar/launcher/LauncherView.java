@@ -1859,25 +1859,26 @@ public final class LauncherView extends View {
         else if (overlayCode == 5) title = "Select Android DSP / Equalizer App";
         else title = "Select Navigation / Map App";
 
+        setRect(rTmp2, 348);
+        fillPaint.setShader(null);
+        fillPaint.setColor(0x22FFFFFF);
+        canvas.drawCircle(rTmp2.centerX(), rTmp2.centerY(), rTmp2.width() * 0.42f, fillPaint);
+        strokePaint.setShader(null);
+        strokePaint.setColor(0xE8FFFFFF);
+        strokePaint.setStrokeWidth(Math.max(1.8f, rTmp2.width() * 0.042f));
+        float xr = rTmp2.width() * 0.16f;
+        canvas.drawLine(rTmp2.centerX() - xr, rTmp2.centerY() - xr, rTmp2.centerX() + xr, rTmp2.centerY() + xr, strokePaint);
+        canvas.drawLine(rTmp2.centerX() + xr, rTmp2.centerY() - xr, rTmp2.centerX() - xr, rTmp2.centerY() + xr, strokePaint);
+
         textPaint.setTextAlign(Paint.Align.LEFT);
-        textPaint.setTypeface(tfLight);
-        textPaint.setColor(0xFFFFFFFF);
-        textPaint.setTextSize(24f * sc);
-        canvas.drawText(title, rTmp.left + 24f * sc, rTmp.top + 46f * sc, textPaint);
         textPaint.setTypeface(tfRegular);
+        textPaint.setColor(0xFFFFFFFF);
+        textPaint.setTextSize(Math.min(rTmp2.height() * 0.44f, 30f * sc));
+        canvasDrawCenteredText(canvas, title, rects[352], rTmp2.centerY());
 
         strokePaint.setColor(0x24FFFFFF);
         strokePaint.setStrokeWidth(Math.max(1f, 1.1f * sc));
         canvas.drawLine(rTmp.left + 18f * sc, rects[353] - 6f * sc, rTmp.right - 18f * sc, rects[353] - 6f * sc, strokePaint);
-
-        setRect(rTmp2, 348);
-        fillPaint.setColor(0x22FFFFFF);
-        canvas.drawCircle(rTmp2.centerX(), rTmp2.centerY(), rTmp2.width() * 0.42f, fillPaint);
-        strokePaint.setColor(0xE8FFFFFF);
-        strokePaint.setStrokeWidth(Math.max(1.8f, 2.0f * sc));
-        float xr = rTmp2.width() * 0.16f;
-        canvas.drawLine(rTmp2.centerX() - xr, rTmp2.centerY() - xr, rTmp2.centerX() + xr, rTmp2.centerY() + xr, strokePaint);
-        canvas.drawLine(rTmp2.centerX() + xr, rTmp2.centerY() - xr, rTmp2.centerX() - xr, rTmp2.centerY() + xr, strokePaint);
 
         setRect(rTmp, 352);
         canvas.save();
@@ -1993,12 +1994,21 @@ public final class LauncherView extends View {
         int cols = Math.max(1, iState[28]);
         int extra = iState[29];
         float cellW = content.width() / cols;
-        float cellH = Math.max(96f * sc, fState[7]);
+        // Use Rust's exact cell height so touch hit-testing and visuals stay 100% aligned across all screens
+        float cellH = Math.max(40f, fState[7]);
         float scrollY = fState[1];
         int total = apps.size() + extra;
 
         int firstRow = Math.max(0, (int) (scrollY / cellH) - 1);
         int lastRow = Math.min((total + cols - 1) / cols, (int) ((scrollY + content.height()) / cellH) + 2);
+
+        float padX = cellW * 0.055f;
+        float padY = cellH * 0.052f;
+        float tileW = cellW - padX * 2f;
+        float tileH = cellH - padY * 2f;
+        float tileRad = tileH * 0.13f;
+        float iconSz = Math.min(tileW * 0.50f, tileH * 0.54f);
+        float lblSz = Math.min(tileH * 0.145f, tileW * 0.135f);
 
         for (int row = firstRow; row < lastRow; row++) {
             for (int col = 0; col < cols; col++) {
@@ -2006,17 +2016,35 @@ public final class LauncherView extends View {
                 if (idx >= total) break;
                 float cx = content.left + col * cellW;
                 float cy = content.top + row * cellH;
-                float iconSz = Math.min(cellW * 0.48f, cellH * 0.54f);
-                rTmp2.set(cx + (cellW - iconSz) * 0.5f, cy + cellH * 0.09f,
-                        cx + (cellW + iconSz) * 0.5f, cy + cellH * 0.09f + iconSz);
+                float tx0 = cx + padX;
+                float ty0 = cy + padY;
+                float tx1 = tx0 + tileW;
+                float ty1 = ty0 + tileH;
+
+                // Subtle automotive smoked-glass touch card per app slot
+                rTmp3.set(tx0, ty0, tx1, ty1);
+                fillPaint.setShader(null);
+                fillPaint.setColor((extra > 0 && idx == 0) ? 0x1EE53935 : 0x12FFFFFF);
+                canvas.drawRoundRect(rTmp3, tileRad, tileRad, fillPaint);
+                strokePaint.setShader(null);
+                strokePaint.setColor((extra > 0 && idx == 0) ? 0x55EF5350 : 0x20FFFFFF);
+                strokePaint.setStrokeWidth(Math.max(1f, 1.1f * sc));
+                canvas.drawRoundRect(rTmp3, tileRad, tileRad, strokePaint);
+
+                float iconTop = ty0 + tileH * 0.13f;
+                rTmp2.set(
+                        tx0 + (tileW - iconSz) * 0.5f,
+                        iconTop,
+                        tx0 + (tileW + iconSz) * 0.5f,
+                        iconTop + iconSz);
 
                 String lbl;
                 if (extra > 0 && idx == 0) {
-                    fillPaint.setColor(0x30E53935);
+                    fillPaint.setColor(0x36E53935);
                     canvas.drawRoundRect(rTmp2, iconSz * 0.22f, iconSz * 0.22f, fillPaint);
-                    strokePaint.setColor(0xCCEF5350);
-                    strokePaint.setStrokeWidth(Math.max(1.8f, 2.2f * sc));
-                    float xr = iconSz * 0.20f;
+                    strokePaint.setColor(0xDCEF5350);
+                    strokePaint.setStrokeWidth(Math.max(2.0f, iconSz * 0.045f));
+                    float xr = iconSz * 0.21f;
                     canvas.drawLine(rTmp2.centerX() - xr, rTmp2.centerY() - xr, rTmp2.centerX() + xr, rTmp2.centerY() + xr, strokePaint);
                     canvas.drawLine(rTmp2.centerX() + xr, rTmp2.centerY() - xr, rTmp2.centerX() - xr, rTmp2.centerY() + xr, strokePaint);
                     lbl = "Remove Slot";
@@ -2034,11 +2062,12 @@ public final class LauncherView extends View {
                     }
                 }
 
+                textPaint.setTypeface(tfRegular);
                 textPaint.setTextAlign(Paint.Align.CENTER);
-                textPaint.setColor(0xEEF0F4F8);
-                textPaint.setTextSize(cellH * 0.145f);
-                CharSequence ell = TextUtils.ellipsize(lbl, textPaint, cellW - 12f * sc, TextUtils.TruncateAt.END);
-                canvas.drawText(ell, 0, ell.length(), cx + cellW * 0.5f, cy + cellH - cellH * 0.11f, textPaint);
+                textPaint.setColor(0xF2F2F6FA);
+                textPaint.setTextSize(lblSz);
+                CharSequence ell = TextUtils.ellipsize(lbl, textPaint, Math.max(24f, tileW - 14f * sc), TextUtils.TruncateAt.END);
+                canvas.drawText(ell, 0, ell.length(), cx + cellW * 0.5f, ty1 - tileH * 0.11f, textPaint);
             }
         }
     }
