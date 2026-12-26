@@ -240,6 +240,7 @@ pub struct LauncherEngine {
     pub overlay_scroll: ListScroller,
     pub overlay: Overlay,
     pub edit_mode: bool,
+    pub eq_save_mode: bool,
     pub screen_off: bool,
     swallow_wake_gesture: bool,
 
@@ -287,6 +288,7 @@ impl LauncherEngine {
             overlay_scroll: ListScroller::default(),
             overlay: Overlay::None,
             edit_mode: false,
+            eq_save_mode: false,
             screen_off: false,
             swallow_wake_gesture: false,
             installed_apps: Vec::new(),
@@ -411,6 +413,7 @@ impl LauncherEngine {
         }
         self.overlay = Overlay::None;
         self.edit_mode = false;
+        self.eq_save_mode = false;
         self.pager.snap_to(0);
     }
 
@@ -421,6 +424,10 @@ impl LauncherEngine {
         }
         if self.overlay != Overlay::None {
             self.overlay = Overlay::None;
+            return true;
+        }
+        if self.eq_save_mode {
+            self.eq_save_mode = false;
             return true;
         }
         if self.edit_mode {
@@ -471,6 +478,10 @@ impl LauncherEngine {
                 // Keep ticking softly while touch is held pending long-press
                 active = true;
             }
+        }
+
+        if self.pager.target_page != 1 {
+            self.eq_save_mode = false;
         }
 
         // Smart Page 2 DSP / Page 3 Map Auto-Launch settle logic:
@@ -981,6 +992,7 @@ impl LauncherEngine {
     }
 
     fn save_custom_eq_slot(&mut self, slot: usize) {
+        self.eq_save_mode = false;
         if slot == 1 {
             self.config.custom_eq_1 = self.config.eq_bands;
             self.config.custom_bass_1 = self.config.bass_boost;
@@ -1000,24 +1012,36 @@ impl LauncherEngine {
 
     fn handle_page2_tap(&mut self, x: f32, y: f32) {
         if self.layout.eq_launch_btn.contains(x, y) {
+            self.eq_save_mode = false;
             self.show_toast("Launching System DSP / EQ...");
             self.push_action(action_kind::LAUNCH_DSP, self.config.dsp_package.clone());
             return;
         }
         if self.layout.eq_pick_btn.contains(x, y) {
+            self.eq_save_mode = false;
             self.open_overlay(Overlay::AppPicker(PickerTarget::DspApp));
             return;
         }
         if self.layout.eq_save_custom1_btn.contains(x, y) {
-            self.save_custom_eq_slot(1);
-            return;
-        }
-        if self.layout.eq_save_custom2_btn.contains(x, y) {
-            self.save_custom_eq_slot(2);
+            self.eq_save_mode = !self.eq_save_mode;
+            self.show_toast(if self.eq_save_mode {
+                "Tap Custom 1 or Custom 2 to save"
+            } else {
+                "Save cancelled"
+            });
             return;
         }
         for i in 0..EQ_PRESET_COUNT {
             if self.layout.eq_presets[i].contains(x, y) {
+                if self.eq_save_mode && i == 6 {
+                    self.save_custom_eq_slot(1);
+                    return;
+                }
+                if self.eq_save_mode && i == 7 {
+                    self.save_custom_eq_slot(2);
+                    return;
+                }
+                self.eq_save_mode = false;
                 self.config.eq_preset = i as i32;
                 if i < 6 {
                     self.config.eq_bands = EQ_PRESET_VALUES[i];
@@ -1052,6 +1076,7 @@ impl LauncherEngine {
     }
 
     pub fn open_overlay(&mut self, ov: Overlay) {
+        self.eq_save_mode = false;
         self.overlay = ov;
         self.overlay_scroll.reset();
         self.update_overlay_max_scroll();

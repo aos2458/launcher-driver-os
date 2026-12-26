@@ -367,10 +367,8 @@ impl Layout {
         let eq_virt_slider = Rect::new(extra_x, eq_bass_slider.bottom() + right_gap, extra_w, extra_h);
 
         let save_y = eq_virt_slider.bottom() + right_gap;
-        let save_gap = (extra_w * 0.045).max(6.0);
-        let save_w = (extra_w - save_gap) * 0.5;
-        let eq_save_custom1_btn = Rect::new(extra_x, save_y, save_w, save_h);
-        let eq_save_custom2_btn = Rect::new(extra_x + save_w + save_gap, save_y, save_w, save_h);
+        let eq_save_custom1_btn = Rect::new(extra_x, save_y, extra_w, save_h);
+        let eq_save_custom2_btn = Rect::default();
 
         // ============================================================
         // PAGE 3 (FULL-HEIGHT MAP / NAVIGATION & GPS SPEEDOMETER)

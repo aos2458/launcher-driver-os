@@ -561,6 +561,7 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetFrameSt
             e.config.eq_bands[10],
             e.config.eq_bands[11],
             e.config.eq_bands[12],
+            if e.eq_save_mode { 1 } else { 0 },
         ];
         (f, i)
     });
@@ -1292,8 +1293,9 @@ mod tests {
             assert!(l.eq_sliders[12].right() < l.eq_bass_slider.x);
             assert!(l.eq_bass_slider.bottom() < l.eq_virt_slider.y);
             assert!(l.eq_virt_slider.bottom() < l.eq_save_custom1_btn.y);
-            assert!(l.eq_save_custom1_btn.right() < l.eq_save_custom2_btn.x);
-            assert!(l.eq_save_custom2_btn.bottom() <= l.eq_panel_card.bottom() + 0.5);
+            assert!((l.eq_save_custom1_btn.w - l.eq_bass_slider.w).abs() < 0.5);
+            assert_eq!(l.eq_save_custom2_btn.w, 0.0);
+            assert!(l.eq_save_custom1_btn.bottom() <= l.eq_panel_card.bottom() + 0.5);
         }
 
         // 3. Test tuning 13 bands, saving Custom 1 & Custom 2, loading presets, and config roundtrip
@@ -1323,10 +1325,19 @@ mod tests {
         engine.config.bass_boost = 77;
         engine.config.virtualizer = 44;
 
-        // Tap Save C1
-        let sc1 = engine.layout.eq_save_custom1_btn;
-        engine.on_touch(0, sc1.cx(), sc1.cy(), 400);
-        engine.on_touch(2, sc1.cx(), sc1.cy(), 440);
+        // Tap unified Save button -> arms save mode, then tap Custom 1 pill to save into Custom 1
+        let save_btn = engine.layout.eq_save_custom1_btn;
+        let c1_pill = engine.layout.eq_presets[6];
+        let c2_pill = engine.layout.eq_presets[7];
+        engine.on_touch(0, save_btn.cx(), save_btn.cy(), 400);
+        engine.on_touch(2, save_btn.cx(), save_btn.cy(), 440);
+        // Tapping Save again cancels, then tapping Save again re-arms
+        engine.on_touch(0, save_btn.cx(), save_btn.cy(), 450);
+        engine.on_touch(2, save_btn.cx(), save_btn.cy(), 460);
+        engine.on_touch(0, save_btn.cx(), save_btn.cy(), 470);
+        engine.on_touch(2, save_btn.cx(), save_btn.cy(), 480);
+        engine.on_touch(0, c1_pill.cx(), c1_pill.cy(), 490);
+        engine.on_touch(2, c1_pill.cx(), c1_pill.cy(), 495);
         assert_eq!(engine.config.eq_preset, 6);
         assert_eq!(engine.config.custom_eq_1[0], 100);
         assert_eq!(engine.config.custom_eq_1[12], -100);
@@ -1340,19 +1351,19 @@ mod tests {
         assert_eq!(engine.config.eq_preset, 0);
         assert_eq!(engine.config.eq_bands, [0; 13]);
 
-        // Tune band 6 (1kHz) to +100 and save to Custom 2
+        // Tune band 6 (1kHz) to +100, tap unified Save -> tap Custom 2 pill to save into Custom 2
         let s6 = engine.layout.eq_sliders[6];
         engine.on_touch(0, s6.cx(), s6.y + 4.0, 600);
         engine.on_touch(2, s6.cx(), s6.y + 4.0, 630);
         engine.config.bass_boost = 22;
         engine.config.virtualizer = 88;
-        let sc2 = engine.layout.eq_save_custom2_btn;
-        engine.on_touch(0, sc2.cx(), sc2.cy(), 700);
-        engine.on_touch(2, sc2.cx(), sc2.cy(), 740);
+        engine.on_touch(0, save_btn.cx(), save_btn.cy(), 700);
+        engine.on_touch(2, save_btn.cx(), save_btn.cy(), 720);
+        engine.on_touch(0, c2_pill.cx(), c2_pill.cy(), 740);
+        engine.on_touch(2, c2_pill.cx(), c2_pill.cy(), 760);
         assert_eq!(engine.config.eq_preset, 7);
 
-        // Tap Custom 1 preset pill -> restores Custom 1 profile completely
-        let c1_pill = engine.layout.eq_presets[6];
+        // Tap Custom 1 preset pill (normal mode) -> restores Custom 1 profile completely
         engine.on_touch(0, c1_pill.cx(), c1_pill.cy(), 800);
         engine.on_touch(2, c1_pill.cx(), c1_pill.cy(), 840);
         assert_eq!(engine.config.eq_preset, 6);
@@ -1362,8 +1373,7 @@ mod tests {
         assert_eq!(engine.config.bass_boost, 77);
         assert_eq!(engine.config.virtualizer, 44);
 
-        // Tap Custom 2 preset pill -> restores Custom 2 profile completely
-        let c2_pill = engine.layout.eq_presets[7];
+        // Tap Custom 2 preset pill (normal mode) -> restores Custom 2 profile completely
         engine.on_touch(0, c2_pill.cx(), c2_pill.cy(), 900);
         engine.on_touch(2, c2_pill.cx(), c2_pill.cy(), 940);
         assert_eq!(engine.config.eq_preset, 7);

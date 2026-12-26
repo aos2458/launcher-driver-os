@@ -1555,9 +1555,16 @@ public final class LauncherView extends View {
 
         // 8 Preset Buttons: Flat, Bass, Rock, Pop, Jazz, Vocal, Custom 1, Custom 2 (rects[412..444])
         int activePreset = iState[20];
+        boolean eqSaveMode = iState[49] == 1;
         for (int i = 0; i < 8; i++) {
             setRect(rTmp2, 412 + i * 4);
-            drawGlassButton(canvas, rTmp2, EQ_PRESETS[i], activePreset == i, false);
+            if (eqSaveMode && i == 6) {
+                drawGlassButton(canvas, rTmp2, "Save -> C1", true, true);
+            } else if (eqSaveMode && i == 7) {
+                drawGlassButton(canvas, rTmp2, "Save -> C2", true, true);
+            } else {
+                drawGlassButton(canvas, rTmp2, EQ_PRESETS[i], activePreset == i, false);
+            }
         }
 
         // 13-Band Graphic EQ area (rects[360..412], values iState[36..49])
@@ -1641,7 +1648,7 @@ public final class LauncherView extends View {
             canvas.drawText(EQ_BAND_LABELS[i], cx, rTmp2.bottom - slotH * 0.022f, textPaint);
         }
 
-        // Right Column: Bass Boost, Surround, and Save C1 / Save C2 custom preset buttons
+        // Right Column: Bass Boost, Surround, and unified full-width Save button
         setRect(rTmp2, 256);
         drawHorizontalAudioSlider(canvas, rTmp2, "Bass Boost", iState[26]);
 
@@ -1650,10 +1657,7 @@ public final class LauncherView extends View {
 
         boolean hasUnsaved = (activePreset == 8);
         setRect(rTmp2, 444);
-        drawGlassButton(canvas, rTmp2, "Save C1", hasUnsaved || activePreset == 6, false);
-
-        setRect(rTmp2, 448);
-        drawGlassButton(canvas, rTmp2, "Save C2", hasUnsaved || activePreset == 7, false);
+        drawGlassButton(canvas, rTmp2, eqSaveMode ? "Cancel" : "Save", eqSaveMode || hasUnsaved, eqSaveMode);
     }
 
     private void drawHorizontalAudioSlider(Canvas c, RectF r, String title, int valPct) {
