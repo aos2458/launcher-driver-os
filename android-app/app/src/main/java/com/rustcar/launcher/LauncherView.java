@@ -88,6 +88,7 @@ public final class LauncherView extends View {
     private final Path eqCurvePath = new Path();
     private final StringBuilder timeSb = new StringBuilder(10);
     private final StringBuilder weatherMetaSb = new StringBuilder(16);
+    private final Paint.FontMetrics fmTmp = new Paint.FontMetrics();
     private final Date dateTmp = new Date();
     private final SimpleDateFormat fmtTime24 = new SimpleDateFormat("HH:mm", Locale.getDefault());
     private final SimpleDateFormat fmtTime12 = new SimpleDateFormat("h:mm", Locale.getDefault());
@@ -123,18 +124,6 @@ public final class LauncherView extends View {
 
     private long lastTickMs = 0L;
     private boolean animScheduled = false;
-    private boolean hostResumed = true;
-    private boolean weatherAnimScheduled = false;
-
-    private final Runnable weatherAnimRunnable = new Runnable() {
-        @Override
-        public void run() {
-            weatherAnimScheduled = false;
-            if (shouldAnimateWeather()) {
-                invalidate();
-            }
-        }
-    };
 
     private final Runnable frameRunnable = new Runnable() {
         @Override
@@ -252,10 +241,10 @@ public final class LauncherView extends View {
 
         // Pre-baked 2010-2018 glossy 3D weather icon shaders anchored to the weather icon zone (zero per-frame allocs)
         float wcL = rects[116], wcT = rects[117], wcW = Math.max(40f, rects[118]), wcH = Math.max(40f, rects[119]);
-        float wPad = wcW * 0.062f;
-        float wR = Math.max(12f, Math.min(wcH * 0.220f, wcW * 0.145f));
-        float wCx = wcL + wPad + wR * 1.06f;
-        float wCy = wcT + wcH * 0.395f;
+        float wPad = wcW * 0.058f;
+        float wR = Math.max(12f, Math.min(wcH * 0.215f, wcW * 0.140f));
+        float wCx = wcL + wPad + wR * 1.04f;
+        float wCy = wcT + wcH * 0.3725f;
         float[] triStops = {0f, 0.52f, 1f};
 
         sunGlossGrad = new RadialGradient(
@@ -287,37 +276,10 @@ public final class LauncherView extends View {
                 new int[]{0xFFFFFFFF, 0xFFA2E6FF, 0xFF289CE0}, triStops, Shader.TileMode.CLAMP);
     }
 
-    public void setHostResumed(boolean resumed) {
-        this.hostResumed = resumed;
-        if (!resumed) {
-            removeCallbacks(weatherAnimRunnable);
-            weatherAnimScheduled = false;
-        } else {
-            scheduleWeatherTickIfNeeded();
-        }
-    }
-
-    private boolean shouldAnimateWeather() {
-        return hostResumed
-                && isAttachedToWindow()
-                && iState[32] == 0
-                && iState[1] == 0
-                && fState[0] < 0.95f;
-    }
-
-    private void scheduleWeatherTickIfNeeded() {
-        if (!animScheduled && !weatherAnimScheduled && shouldAnimateWeather()) {
-            weatherAnimScheduled = true;
-            postDelayed(weatherAnimRunnable, 33L);
-        }
-    }
-
     @Override
     protected void onDetachedFromWindow() {
         removeCallbacks(frameRunnable);
-        removeCallbacks(weatherAnimRunnable);
         animScheduled = false;
-        weatherAnimScheduled = false;
         super.onDetachedFromWindow();
     }
 
@@ -1091,31 +1053,13 @@ public final class LauncherView extends View {
         }
     }
 
-    private static float computeLightningFlash(float t) {
-        float cycle = t % 4.8f;
-        if (cycle < 0.08f) {
-            return cycle / 0.08f;
-        } else if (cycle < 0.15f) {
-            return (0.15f - cycle) / 0.07f * 0.55f;
-        } else if (cycle < 0.22f) {
-            return 0f;
-        } else if (cycle < 0.29f) {
-            return (cycle - 0.22f) / 0.07f;
-        } else if (cycle < 0.52f) {
-            float decay = (0.52f - cycle) / 0.23f;
-            return decay * decay;
-        }
-        return 0f;
-    }
-
     private void drawStatusCards(Canvas canvas) {
         float upperH = rects[91];
         float rad = upperH * 0.038f;
 
-        // Card 1: Live Dynamic Weather Hero Widget (adapts atmosphere, particles & glyphs to real conditions)
+        // Card 1: Static 2010-2018 Dimensional Weather Widget on Transparent Smoked Glass (0% idle CPU)
         setRect(rTmp, 116);
         drawWeatherCard(canvas, rTmp, rad);
-        scheduleWeatherTickIfNeeded();
 
         // Card 2: Bluetooth Status (full-width device name, duplicate square phone button removed)
         setRect(rTmp, 120);
@@ -1190,6 +1134,24 @@ public final class LauncherView extends View {
         drawPhoneGlyph(c, box.centerX(), box.centerY(), Math.min(box.width(), box.height()) * 0.31f, 0xF8FFFFFF);
     }
 
+    private void drawAutoFitCenteredLine(Canvas c, String text, float x, float centerY, float maxW, float maxSz, float minSz) {
+        if (text == null || text.isEmpty()) return;
+        textPaint.setTextSize(maxSz);
+        float w = textPaint.measureText(text);
+        if (w > maxW && w > 1f) {
+            float fitted = Math.max(minSz, maxSz * (maxW / w));
+            textPaint.setTextSize(fitted);
+        }
+        textPaint.getFontMetrics(fmTmp);
+        float baseY = centerY - (fmTmp.ascent + fmTmp.descent) * 0.5f;
+        if (textPaint.measureText(text) <= maxW) {
+            c.drawText(text, x, baseY, textPaint);
+        } else {
+            CharSequence ell = TextUtils.ellipsize(text, textPaint, maxW, TextUtils.TruncateAt.END);
+            c.drawText(ell, 0, ell.length(), x, baseY, textPaint);
+        }
+    }
+
     private void drawWeatherCard(Canvas canvas, RectF card, float rad) {
         int cond = Math.max(0, Math.min(11, iState[9]));
         boolean isDay = iState[52] == 1;
@@ -1200,48 +1162,25 @@ public final class LauncherView extends View {
         boolean hasData = iState[57] == 1;
         boolean useCelsius = iState[18] == 1;
 
-        float t = (SystemClock.uptimeMillis() % 600000L) / 1000f;
-        float flash = (cond == 7) ? computeLightningFlash(t) : 0f;
-
         float wH = card.height();
-        float wp = card.width() * 0.062f;
-        float sepY = card.bottom - wH * 0.245f;
+        float wp = card.width() * 0.058f;
+        float sepY = card.bottom - wH * 0.255f;
 
         // 1. 100% Transparent Smoked-Glass Card — identical to Bluetooth, Quick Dial & Media widgets
         drawSmokedGlass(canvas, card, rad, tileGlassGrad, 0x32FFFFFF);
 
-        // 2. Classic 2010-2018 Dimensional Glossy Weather Icon (left zone)
-        float glyphR = Math.min(wH * 0.220f, card.width() * 0.145f);
-        float glyphCx = card.left + wp + glyphR * 1.06f;
-        float glyphCy = card.top + wH * 0.395f;
-        drawWeatherGlyph(canvas, glyphCx, glyphCy, glyphR, cond, isDay, windKmh, t, flash);
+        // 2. Static Classic 2010-2018 Dimensional Glossy Weather Icon (left zone, 0% idle CPU)
+        float glyphR = Math.min(wH * 0.215f, card.width() * 0.140f);
+        float glyphCx = card.left + wp + glyphR * 1.04f;
+        float glyphCy = card.top + (sepY - card.top) * 0.50f;
+        drawWeatherGlyph(canvas, glyphCx, glyphCy, glyphR, cond, isDay, windKmh);
 
-        // 3. Clean High-Contrast Temperature with classic subtle 2010-2018 drop shadow for transparent glass legibility
-        float wx = glyphCx + glyphR * 1.44f;
-        float numY = card.top + wH * 0.46f;
+        // 3. Auto-Fit Temperature, Top-Right Telemetry & Condition Label (every character visible on all screens)
+        float wx = glyphCx + glyphR * 1.38f;
+        float rightEdge = card.right - wp;
+        float rightMaxW = Math.max(56f, rightEdge - wx);
         float shOff = Math.max(1.2f, 1.5f * sc);
-        timeSb.setLength(0);
-        timeSb.append(iState[8]);
 
-        textPaint.setTextAlign(Paint.Align.LEFT);
-        textPaint.setTypeface(tfRegular);
-        textPaint.setTextSize(wH * 0.34f);
-        textPaint.setColor(0x5A000000);
-        canvas.drawText(timeSb, 0, timeSb.length(), wx, numY + shOff, textPaint);
-        textPaint.setColor(0xFFFFFFFF);
-        canvas.drawText(timeSb, 0, timeSb.length(), wx, numY, textPaint);
-        float numW = textPaint.measureText(timeSb, 0, timeSb.length());
-
-        String tempUnit = useCelsius ? "°C" : "°F";
-        textPaint.setTextSize(wH * 0.205f);
-        float unitX = wx + numW + wH * 0.015f;
-        textPaint.setColor(0x52000000);
-        canvas.drawText(tempUnit, unitX, numY + shOff, textPaint);
-        textPaint.setColor(0xEBE8F0F8);
-        canvas.drawText(tempUnit, unitX, numY, textPaint);
-        float tempRight = unitX + textPaint.measureText(tempUnit) + wH * 0.06f;
-
-        // Quiet single-metric readout flush top-right (RH / Wind / Feels-Like when real data exists)
         weatherMetaSb.setLength(0);
         if (hasData) {
             if (cond == 11 || windKmh >= 18) {
@@ -1252,42 +1191,112 @@ public final class LauncherView extends View {
                 weatherMetaSb.append("RH ").append(humidity).append('%');
             }
         }
-        float metaRight = card.right - wp;
-        float condMaxW = Math.max(40f, card.right - wx - wp);
+
+        // Measure temperature + unit and auto-scale down cleanly if narrow screen or 3-digit temp
+        timeSb.setLength(0);
+        timeSb.append(iState[8]);
+        String tempUnit = useCelsius ? "°C" : "°F";
+        float tempSz = wH * 0.335f;
+        float minTempSz = wH * 0.235f;
+        textPaint.setTypeface(tfRegular);
+        textPaint.setTextSize(tempSz);
+        float numW = textPaint.measureText(timeSb, 0, timeSb.length());
+        textPaint.setTextSize(tempSz * 0.60f);
+        float unitW = textPaint.measureText(tempUnit);
+        float unitGap = wH * 0.015f;
+        float totalTempW = numW + unitGap + unitW;
+
+        // Reserve room for top-right meta if it fits cleanly alongside temp
+        float metaSz = wH * 0.102f;
+        float minMetaSz = wH * 0.080f;
+        float metaW = 0f;
+        boolean metaOnTopRow = false;
         if (weatherMetaSb.length() > 0) {
-            textPaint.setTypeface(tfRegular);
+            textPaint.setTextSize(metaSz);
+            metaW = textPaint.measureText(weatherMetaSb, 0, weatherMetaSb.length());
+            float metaGap = wH * 0.055f;
+            if (totalTempW + metaGap + metaW <= rightMaxW) {
+                metaOnTopRow = true;
+            } else if (totalTempW > 1f) {
+                // Slightly scale temp & meta together so both stay crystal clear on narrow screens
+                float scaleNeeded = (rightMaxW - metaGap) / (totalTempW + metaW);
+                if (tempSz * scaleNeeded >= minTempSz && metaSz * scaleNeeded >= minMetaSz) {
+                    tempSz *= scaleNeeded;
+                    metaSz *= scaleNeeded;
+                    textPaint.setTextSize(tempSz);
+                    numW = textPaint.measureText(timeSb, 0, timeSb.length());
+                    textPaint.setTextSize(tempSz * 0.60f);
+                    unitW = textPaint.measureText(tempUnit);
+                    totalTempW = numW + unitGap + unitW;
+                    textPaint.setTextSize(metaSz);
+                    metaW = textPaint.measureText(weatherMetaSb, 0, weatherMetaSb.length());
+                    metaOnTopRow = true;
+                }
+            }
+        }
+        if (totalTempW > rightMaxW && totalTempW > 1f) {
+            tempSz = Math.max(minTempSz, tempSz * (rightMaxW / totalTempW));
+            textPaint.setTextSize(tempSz);
+            numW = textPaint.measureText(timeSb, 0, timeSb.length());
+            textPaint.setTextSize(tempSz * 0.60f);
+            unitW = textPaint.measureText(tempUnit);
+        }
+
+        float numY = card.top + wH * 0.455f;
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setTextSize(tempSz);
+        textPaint.setColor(0x5A000000);
+        canvas.drawText(timeSb, 0, timeSb.length(), wx, numY + shOff, textPaint);
+        textPaint.setColor(0xFFFFFFFF);
+        canvas.drawText(timeSb, 0, timeSb.length(), wx, numY, textPaint);
+
+        float unitX = wx + numW + unitGap;
+        textPaint.setTextSize(tempSz * 0.60f);
+        textPaint.setColor(0x52000000);
+        canvas.drawText(tempUnit, unitX, numY + shOff, textPaint);
+        textPaint.setColor(0xEBE8F0F8);
+        canvas.drawText(tempUnit, unitX, numY, textPaint);
+
+        float condCenterY = card.top + wH * 0.605f;
+        float condMaxW = rightMaxW;
+        if (weatherMetaSb.length() > 0) {
             textPaint.setTextAlign(Paint.Align.RIGHT);
             textPaint.setColor(0xA6A6B6C6);
-            textPaint.setTextSize(wH * 0.102f);
-            float metaW = textPaint.measureText(weatherMetaSb, 0, weatherMetaSb.length());
-            if (metaRight - metaW > tempRight) {
-                canvas.drawText(weatherMetaSb, 0, weatherMetaSb.length(), metaRight, card.top + wH * 0.225f, textPaint);
+            textPaint.setTextSize(metaSz);
+            if (metaOnTopRow) {
+                canvas.drawText(weatherMetaSb, 0, weatherMetaSb.length(), rightEdge, card.top + wH * 0.225f, textPaint);
             } else {
-                canvas.drawText(weatherMetaSb, 0, weatherMetaSb.length(), metaRight, card.top + wH * 0.64f, textPaint);
-                condMaxW = Math.max(40f, metaRight - metaW - wx - wH * 0.05f);
+                // Fallback row opposite condition label, auto-fitting both cleanly
+                float maxMetaW = rightMaxW * 0.40f;
+                if (metaW > maxMetaW && metaW > 1f) {
+                    metaSz = Math.max(minMetaSz, metaSz * (maxMetaW / metaW));
+                    textPaint.setTextSize(metaSz);
+                    metaW = textPaint.measureText(weatherMetaSb, 0, weatherMetaSb.length());
+                }
+                textPaint.getFontMetrics(fmTmp);
+                float mBaseY = condCenterY - (fmTmp.ascent + fmTmp.descent) * 0.5f;
+                canvas.drawText(weatherMetaSb, 0, weatherMetaSb.length(), rightEdge, mBaseY, textPaint);
+                condMaxW = Math.max(40f, rightMaxW - metaW - wH * 0.045f);
             }
         }
 
-        // Classic unified Pioneer soft sky-silver condition label (zero neon color clutter)
+        // Auto-fit condition label so full text ("Thunderstorm", "Partly Cloudy", "Freezing Rain") never truncates
         String condLabel = weatherConditionLabel(cond, wmo, iState[8], useCelsius, windKmh);
         textPaint.setTextAlign(Paint.Align.LEFT);
-        textPaint.setTextSize(wH * 0.125f);
-        textPaint.setColor(0xD0A4CBE4);
-        CharSequence ellCond = TextUtils.ellipsize(condLabel, textPaint, condMaxW, TextUtils.TruncateAt.END);
-        canvas.drawText(ellCond, 0, ellCond.length(), wx, card.top + wH * 0.64f, textPaint);
+        textPaint.setColor(0xD4A4CBE4);
+        drawAutoFitCenteredLine(canvas, condLabel, wx, condCenterY, condMaxW, wH * 0.130f, wH * 0.078f);
 
-        // 4. Hairline Divider & Location Bar (exact match to other glass cards)
+        // 4. Hairline Divider & Auto-Fit Full-Width Location Bar (never cuts off long city/subdistrict names)
         strokePaint.setShader(null);
         strokePaint.setColor(0x18FFFFFF);
         strokePaint.setStrokeWidth(Math.max(1f, 1.0f * sc));
-        canvas.drawLine(card.left + wp, sepY, card.right - wp, sepY, strokePaint);
+        canvas.drawLine(card.left + wp, sepY, rightEdge, sepY, strokePaint);
 
         String locStr = strSnap[4].isEmpty() ? "Your Location" : strSnap[4];
+        float locCenterY = sepY + (card.bottom - sepY) * 0.50f;
         textPaint.setTextAlign(Paint.Align.LEFT);
-        textPaint.setTextSize(wH * 0.130f);
-        textPaint.setColor(0xE0DCE4EE);
-        CharSequence ellLoc = TextUtils.ellipsize(locStr, textPaint, Math.max(40f, card.width() - wp * 2f), TextUtils.TruncateAt.END);
-        canvas.drawText(ellLoc, 0, ellLoc.length(), card.left + wp, card.bottom - wH * 0.085f, textPaint);
+        textPaint.setColor(0xE2DCE4EE);
+        drawAutoFitCenteredLine(canvas, locStr, card.left + wp, locCenterY, Math.max(40f, card.width() - wp * 2f), wH * 0.132f, wH * 0.075f);
     }
 
     private void drawOutlineCloud(Canvas c, float cx, float cy, float r) {
@@ -1508,18 +1517,17 @@ public final class LauncherView extends View {
         fillPaint.setShader(null);
     }
 
-    private void drawWeatherGlyph(Canvas c, float cx, float cy, float r, int cond, boolean isDay, int windKmh, float t, float flash) {
+    private void drawWeatherGlyph(Canvas c, float cx, float cy, float r, int cond, boolean isDay, int windKmh) {
         fillPaint.setShader(null);
         strokePaint.setShader(null);
         strokePaint.setStrokeCap(Paint.Cap.ROUND);
         strokePaint.setStrokeJoin(Paint.Join.ROUND);
 
         switch (cond) {
-            case 0: { // Clear Day: 2010-2018 3D glossy golden sun orb + classic sculpted rays
-                float rot = t * 0.08f;
+            case 0: { // Clear Day: static 2010-2018 3D glossy golden sun orb + 8 symmetrical rays
                 strokePaint.setStrokeWidth(Math.max(2.0f, r * 0.145f));
                 for (int k = 0; k < 8; k++) {
-                    double ang = rot + k * Math.PI / 4.0;
+                    double ang = k * Math.PI / 4.0;
                     float x1 = cx + (float) Math.cos(ang) * r * 0.78f;
                     float y1 = cy + (float) Math.sin(ang) * r * 0.78f;
                     float x2 = cx + (float) Math.cos(ang) * r * 1.06f;
@@ -1529,7 +1537,6 @@ public final class LauncherView extends View {
                     strokePaint.setColor(0xFFFFBD00);
                     c.drawLine(x1, y1, x2, y2, strokePaint);
                 }
-                // Soft shadow + glossy radial-shaded golden orb + top-left specular crescent
                 fillPaint.setColor(0x44000000);
                 c.drawCircle(cx, cy + Math.max(1.5f, r * 0.06f), r * 0.60f, fillPaint);
                 if (sunGlossGrad != null) {
@@ -1545,22 +1552,19 @@ public final class LauncherView extends View {
                 c.drawOval(rTmp3, fillPaint);
                 break;
             }
-            case 1: { // Clear Night: 2010-2018 satin-silver shaded crescent moon + classic twinkling stars
+            case 1: { // Clear Night: static 2010-2018 satin-silver crescent moon + 2 crisp stars
                 drawCrescentMoon(c, cx - r * 0.06f, cy, r * 0.80f, moonGlossGrad, 0xFFE2ECF8);
-                float tw1 = 0.58f + 0.42f * (float) Math.sin(t * 1.5f);
-                float tw2 = 0.58f + 0.42f * (float) Math.sin(t * 1.9f + 2.0f);
-                drawMiniStar(c, cx + r * 0.62f, cy - r * 0.48f, r * 0.22f, (Math.round(tw1 * 240) << 24) | 0xFFF2B8);
-                drawMiniStar(c, cx + r * 0.36f, cy - r * 0.80f, r * 0.14f, (Math.round(tw2 * 210) << 24) | 0xDCEAFF);
+                drawMiniStar(c, cx + r * 0.62f, cy - r * 0.48f, r * 0.22f, 0xECFFF2B8);
+                drawMiniStar(c, cx + r * 0.36f, cy - r * 0.80f, r * 0.14f, 0xD4DCEAFF);
                 break;
             }
-            case 2: { // Partly Cloudy: 3D glossy sun (day) or satin crescent (night) behind puffy 3D cumulus cloud
-                float drift = (float) Math.sin(t * 0.75f) * r * 0.045f;
+            case 2: { // Partly Cloudy: static 3D glossy sun (day) or satin crescent (night) behind puffy 3D cloud
                 if (isDay) {
                     float sx = cx - r * 0.26f, sy = cy - r * 0.26f;
                     strokePaint.setColor(0xFFFFBD00);
                     strokePaint.setStrokeWidth(Math.max(1.5f, r * 0.105f));
                     for (int k = 0; k < 8; k++) {
-                        double ang = t * 0.07 + k * Math.PI / 4.0;
+                        double ang = k * Math.PI / 4.0;
                         c.drawLine(
                                 sx + (float) Math.cos(ang) * r * 0.56f,
                                 sy + (float) Math.sin(ang) * r * 0.56f,
@@ -1579,83 +1583,67 @@ public final class LauncherView extends View {
                 } else {
                     drawCrescentMoon(c, cx - r * 0.24f, cy - r * 0.24f, r * 0.54f, moonGlossGrad, 0xFFDCE7F5);
                 }
-                drawPuffyCloud3D(c, cx + r * 0.10f + drift, cy + r * 0.20f, r * 0.78f, cloudLightGrad, 0xF2EEF3F8, 0x90FFFFFF);
+                drawPuffyCloud3D(c, cx + r * 0.10f, cy + r * 0.20f, r * 0.78f, cloudLightGrad, 0xF2EEF3F8, 0x90FFFFFF);
                 break;
             }
-            case 3: { // Overcast: dual-layer 2010-2018 3D puffy shaded cumulus clouds
-                float drift = (float) Math.sin(t * 0.65f) * r * 0.04f;
-                drawPuffyCloud3D(c, cx - r * 0.18f - drift, cy - r * 0.16f, r * 0.66f, cloudRainGrad, 0xFF8A9FB5, 0x44FFFFFF);
-                drawPuffyCloud3D(c, cx + r * 0.14f + drift, cy + r * 0.16f, r * 0.80f, cloudLightGrad, 0xFFE6EEF6, 0x8CFFFFFF);
+            case 3: { // Overcast: static dual-layer 2010-2018 3D puffy shaded clouds
+                drawPuffyCloud3D(c, cx - r * 0.18f, cy - r * 0.16f, r * 0.66f, cloudRainGrad, 0xFF8A9FB5, 0x44FFFFFF);
+                drawPuffyCloud3D(c, cx + r * 0.14f, cy + r * 0.16f, r * 0.80f, cloudLightGrad, 0xFFE6EEF6, 0x8CFFFFFF);
                 break;
             }
-            case 4: { // Fog / Haze: 3D puffy cloud over 3 shaded silver mist bars gliding softly
+            case 4: { // Fog / Haze: static 3D puffy cloud over 3 shaded silver mist bars
                 drawPuffyCloud3D(c, cx, cy - r * 0.22f, r * 0.76f, cloudLightGrad, 0xFFE2EAF2, 0x80FFFFFF);
                 strokePaint.setStrokeWidth(Math.max(2.0f, r * 0.12f));
                 for (int i = 0; i < 3; i++) {
-                    float dx = (float) Math.sin(t * 0.85f + i * 1.4f) * r * 0.09f;
                     float my = cy + r * (0.40f + i * 0.26f);
                     float hw = r * (0.74f - i * 0.12f);
                     strokePaint.setColor(0x40000000);
-                    c.drawLine(cx - hw + dx, my + 1.4f, cx + hw + dx, my + 1.4f, strokePaint);
+                    c.drawLine(cx - hw, my + 1.4f, cx + hw, my + 1.4f, strokePaint);
                     strokePaint.setColor(i == 0 ? 0xDCE0EAF4 : 0xB8A8BACD);
-                    c.drawLine(cx - hw + dx, my, cx + hw + dx, my, strokePaint);
+                    c.drawLine(cx - hw, my, cx + hw, my, strokePaint);
                 }
                 break;
             }
             case 5: // Drizzle
-            case 6: { // Rain: 3D-shaded cloud + classic glossy 2010-2018 cyan teardrop water drops
+            case 6: { // Rain: static 3D cloud + classic glossy 2010-2018 cyan teardrop water drops
                 boolean isRain = (cond == 6);
                 drawPuffyCloud3D(
                         c, cx, cy - r * 0.24f, r * 0.82f,
                         isRain ? cloudRainGrad : cloudLightGrad,
                         isRain ? 0xFF93A8BE : 0xFFDCE6F0,
                         isRain ? 0x62FFFFFF : 0x88FFFFFF);
-                float slant = 0.20f + Math.min(0.40f, windKmh * 0.010f);
+                float slant = 0.20f + Math.min(0.36f, windKmh * 0.009f);
                 int drops = isRain ? 4 : 3;
+                int bodyCol = isRain ? 0xF01FB2FF : 0xE666D6FF;
+                float dl = r * (isRain ? 0.38f : 0.28f);
                 for (int i = 0; i < drops; i++) {
-                    float p = (t * (isRain ? 1.75f : 1.20f) + i * (1f / drops)) % 1.0f;
-                    float fade = (float) Math.sin(p * Math.PI);
-                    int a = Math.round(65 + fade * 190);
-                    int rgb = isRain ? 0x1FB2FF : 0x66D6FF;
-                    float dx = cx + (i - (drops - 1) * 0.5f) * r * 0.44f - p * r * 0.24f * slant;
-                    float dy = cy + r * (0.26f + p * 0.44f);
-                    float dl = r * (isRain ? 0.38f : 0.28f);
-                    drawGlossyTeardrop(c, dx, dy, dl, slant, (a << 24) | rgb, Math.round(fade * 215));
+                    float dx = cx + (i - (drops - 1) * 0.5f) * r * 0.44f;
+                    float dy = cy + r * ((i % 2 == 0) ? 0.34f : 0.48f);
+                    drawGlossyTeardrop(c, dx, dy, dl, slant, bodyCol, 215);
                 }
                 break;
             }
-            case 7: { // Thunderstorm: dark 3D storm cloud + glossy 3D gold lightning bolt + glossy raindrops
-                drawPuffyCloud3D(c, cx, cy - r * 0.24f, r * 0.84f, cloudStormGrad, 0xFF5D7086, (flash > 0.18f) ? 0xA8FFF4B8 : 0x48FFFFFF);
-                if (flash > 0.18f) {
-                    drawSolidLightningBolt(c, cx, cy + r * 0.10f, r * 0.94f, null, 0xFFFFFBC8);
-                } else {
-                    drawSolidLightningBolt(c, cx, cy + r * 0.10f, r * 0.94f, boltGlossGrad, 0xFFFFD400);
-                }
-                float rp = (t * 1.95f) % 1.0f;
-                float f1 = (float) Math.sin(rp * Math.PI);
-                drawGlossyTeardrop(c, cx - r * 0.48f, cy + r * (0.28f + rp * 0.30f), r * 0.30f, 0.25f, (Math.round(65 + f1 * 185) << 24) | 0x1FB2FF, Math.round(f1 * 200));
-                float rp2 = (rp + 0.5f) % 1.0f;
-                float f2 = (float) Math.sin(rp2 * Math.PI);
-                drawGlossyTeardrop(c, cx + r * 0.50f, cy + r * (0.28f + rp2 * 0.30f), r * 0.30f, 0.25f, (Math.round(65 + f2 * 185) << 24) | 0x1FB2FF, Math.round(f2 * 200));
+            case 7: { // Thunderstorm: static dark 3D storm cloud + glossy 3D gold lightning bolt + glossy raindrops
+                drawPuffyCloud3D(c, cx, cy - r * 0.24f, r * 0.84f, cloudStormGrad, 0xFF5D7086, 0x58FFFFFF);
+                drawSolidLightningBolt(c, cx, cy + r * 0.10f, r * 0.94f, boltGlossGrad, 0xFFFFD400);
+                drawGlossyTeardrop(c, cx - r * 0.50f, cy + r * 0.36f, r * 0.30f, 0.24f, 0xE81FB2FF, 200);
+                drawGlossyTeardrop(c, cx + r * 0.52f, cy + r * 0.44f, r * 0.30f, 0.24f, 0xE81FB2FF, 200);
                 break;
             }
-            case 8: { // Snow: 3D frosty cloud + classic shimmering white-ice snow crystals
+            case 8: { // Snow: static 3D frosty cloud + 3 crisp white-ice snow crystals
                 drawPuffyCloud3D(c, cx, cy - r * 0.24f, r * 0.82f, cloudLightGrad, 0xFFE6F0FA, 0x94FFFFFF);
                 for (int i = 0; i < 3; i++) {
-                    float p = (t * 0.52f + i * 0.33f) % 1.0f;
-                    float fade = (float) Math.sin(p * Math.PI);
-                    float sx = cx + (i - 1) * r * 0.48f + (float) Math.sin(t * 1.5f + i) * r * 0.08f;
-                    float sy = cy + r * (0.30f + p * 0.54f);
-                    drawSnowflake(c, sx, sy + 1.2f, r * 0.18f, t * 0.7f + i, (Math.round(fade * 75) << 24), Math.max(1.4f, r * 0.085f));
-                    drawSnowflake(c, sx, sy, r * 0.18f, t * 0.7f + i, (Math.round(75 + fade * 180) << 24) | 0xE8F6FF, Math.max(1.3f, r * 0.080f));
+                    float sx = cx + (i - 1) * r * 0.48f;
+                    float sy = cy + r * ((i == 1) ? 0.62f : 0.48f);
+                    drawSnowflake(c, sx, sy + 1.2f, r * 0.18f, 0f, 0x50000000, Math.max(1.4f, r * 0.085f));
+                    drawSnowflake(c, sx, sy, r * 0.18f, 0f, 0xF0E8F6FF, Math.max(1.3f, r * 0.080f));
                 }
                 break;
             }
-            case 9: { // Hot / Extreme Heat: 2010-2018 fiery glossy 3D sun + classic red-mercury glass thermometer
-                float rot = t * 0.12f;
+            case 9: { // Hot / Extreme Heat: static fiery glossy 3D sun + classic red-mercury glass thermometer
                 strokePaint.setStrokeWidth(Math.max(1.9f, r * 0.135f));
                 for (int k = 0; k < 8; k++) {
-                    double ang = rot + k * Math.PI / 4.0;
+                    double ang = k * Math.PI / 4.0;
                     float x1 = cx - r * 0.08f + (float) Math.cos(ang) * r * 0.72f;
                     float y1 = cy + (float) Math.sin(ang) * r * 0.72f;
                     float x2 = cx - r * 0.08f + (float) Math.cos(ang) * r * 1.02f;
@@ -1677,28 +1665,25 @@ public final class LauncherView extends View {
                 rTmp3.set(cx - r * 0.42f, cy - r * 0.40f, cx + r * 0.04f, cy - r * 0.06f);
                 c.drawOval(rTmp3, fillPaint);
 
-                // Classic 2010-2018 red-mercury thermometer tucked cleanly bottom-right
                 drawMiniThermometer(c, cx + r * 0.62f, cy + r * 0.24f, r * 1.06f);
                 break;
             }
-            case 10: { // Cold / Chilly: 2010-2018 3D beveled metallic frosted-ice snowflake crystal
-                float rot = t * 0.10f;
+            case 10: { // Cold / Chilly: static 2010-2018 3D beveled metallic frosted-ice snowflake crystal
                 float swMain = Math.max(2.2f, r * 0.125f);
                 float swBarb = Math.max(1.5f, r * 0.088f);
-                // Soft deep glacier-blue drop shadow layer for tactile 3D bevel
-                drawSnowflake(c, cx + 1.0f, cy + 1.8f, r * 0.88f, rot, 0x900369A1, swMain);
+                drawSnowflake(c, cx + 1.0f, cy + 1.8f, r * 0.88f, 0f, 0x900369A1, swMain);
                 strokePaint.setShader(frostGlossGrad);
                 strokePaint.setColor(0xFFFFFFFF);
                 strokePaint.setStrokeWidth(swMain);
                 for (int i = 0; i < 3; i++) {
-                    double ang = rot + i * Math.PI / 3.0;
+                    double ang = i * Math.PI / 3.0;
                     float dx = (float) Math.cos(ang) * r * 0.88f;
                     float dy = (float) Math.sin(ang) * r * 0.88f;
                     c.drawLine(cx - dx, cy - dy, cx + dx, cy + dy, strokePaint);
                 }
                 strokePaint.setStrokeWidth(swBarb);
                 for (int i = 0; i < 6; i++) {
-                    double ang = rot + i * Math.PI / 3.0;
+                    double ang = i * Math.PI / 3.0;
                     float bx = cx + (float) Math.cos(ang) * r * 0.54f;
                     float by = cy + (float) Math.sin(ang) * r * 0.54f;
                     c.drawLine(bx, by, bx + (float) Math.cos(ang + 0.72) * r * 0.26f, by + (float) Math.sin(ang + 0.72) * r * 0.26f, strokePaint);
@@ -1709,18 +1694,14 @@ public final class LauncherView extends View {
                 c.drawCircle(cx, cy, r * 0.14f, fillPaint);
                 break;
             }
-            case 11: { // Strong Wind: 2010-2018 3D puffy cloud + glossy shaded curling wind gusts
+            case 11: { // Strong Wind: static 2010-2018 3D puffy cloud + glossy shaded curling wind gusts
                 drawPuffyCloud3D(c, cx - r * 0.22f, cy - r * 0.24f, r * 0.62f, cloudLightGrad, 0xFFE4ECF4, 0x86FFFFFF);
                 float sw = Math.max(2.0f, r * 0.125f);
-                float s0 = (float) Math.sin(t * 2.1f) * r * 0.06f;
-                float s1 = (float) Math.sin(t * 2.1f - 1.0f) * r * 0.07f;
-                float s2 = (float) Math.sin(t * 2.1f - 2.0f) * r * 0.06f;
-                // Soft shadow pass + glossy silver-cyan wind swirl pass
-                drawWindRibbon(c, cx - r * 0.52f + s0, cy + r * 0.14f + 1.5f, r * 1.18f, r * 0.06f, r * 0.24f, 0x40000000, sw);
-                drawWindRibbon(c, cx - r * 0.52f + s0, cy + r * 0.14f, r * 1.18f, r * 0.06f, r * 0.24f, 0xF5E8F2FC, sw);
-                drawWindRibbon(c, cx - r * 0.76f + s1, cy + r * 0.44f + 1.5f, r * 1.40f, r * 0.07f, -r * 0.22f, 0x40000000, sw * 0.96f);
-                drawWindRibbon(c, cx - r * 0.76f + s1, cy + r * 0.44f, r * 1.40f, r * 0.07f, -r * 0.22f, 0xEB6BD8FF, sw * 0.96f);
-                drawWindRibbon(c, cx - r * 0.28f + s2, cy - r * 0.12f, r * 0.96f, r * 0.05f, r * 0.20f, 0xD8D4E6F6, sw * 0.86f);
+                drawWindRibbon(c, cx - r * 0.52f, cy + r * 0.14f + 1.5f, r * 1.18f, r * 0.06f, r * 0.24f, 0x40000000, sw);
+                drawWindRibbon(c, cx - r * 0.52f, cy + r * 0.14f, r * 1.18f, r * 0.06f, r * 0.24f, 0xF5E8F2FC, sw);
+                drawWindRibbon(c, cx - r * 0.76f, cy + r * 0.44f + 1.5f, r * 1.40f, r * 0.07f, -r * 0.22f, 0x40000000, sw * 0.96f);
+                drawWindRibbon(c, cx - r * 0.76f, cy + r * 0.44f, r * 1.40f, r * 0.07f, -r * 0.22f, 0xEB6BD8FF, sw * 0.96f);
+                drawWindRibbon(c, cx - r * 0.28f, cy - r * 0.12f, r * 0.96f, r * 0.05f, r * 0.20f, 0xD8D4E6F6, sw * 0.86f);
                 break;
             }
             default:
