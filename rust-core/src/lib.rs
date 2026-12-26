@@ -939,6 +939,7 @@ mod tests {
             assert!(l.home_dock_bg.bottom() <= l.bottom_bar.y + 1.0);
             assert!(l.media_prev_btn.right() < l.media_play_btn.x);
             assert!(l.media_play_btn.right() < l.media_next_btn.x);
+            assert!(l.brand_rect.w >= l.top_bar.h * 2.8);
             assert!(l.brand_rect.right() < l.clock_rect.x);
             assert!(l.clock_rect.right() <= w + 0.5);
         }

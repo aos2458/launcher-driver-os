@@ -125,7 +125,7 @@ impl Default for LauncherConfig {
             auto_launch_map: false,
             phone_package: String::new(),
             voice_package: String::new(),
-            brand_title: "Pioneer".to_string(),
+            brand_title: "Driver-os".to_string(),
             use_24h: true,
             use_celsius: true,
             eq_preset: 0,
@@ -271,8 +271,8 @@ impl LauncherConfig {
                 "brand_title" => {
                     let s = unescape(v);
                     if !s.is_empty() {
-                        cfg.brand_title = if s == "DRIVE OS" {
-                            "Pioneer".to_string()
+                        cfg.brand_title = if s == "DRIVE OS" || s == "Pioneer" {
+                            "Driver-os".to_string()
                         } else {
                             s
                         };

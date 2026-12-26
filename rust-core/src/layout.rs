@@ -222,10 +222,10 @@ impl Layout {
             art_sz,
         );
 
-        // Top Bar elements: Pioneer brand aligned to Album Art left, header clock flush far right,
+        // Top Bar elements: Driver-os brand logo aligned to Album Art left, header clock flush far right,
         // and top-right 6-dot menu removed.
         let brand_h = top_h * 0.56;
-        let brand_w = (content_w * 0.24).min(w * 0.22);
+        let brand_w = (content_w * 0.36).min(w * 0.34);
         let brand_rect = Rect::new(
             album_art.x,
             (h * 0.077 - brand_h * 0.5).max(0.0),

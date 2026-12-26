@@ -87,6 +87,7 @@ public final class LauncherView extends View {
     // Cached neutral smoked-glass gradients (rebuilt only on resize)
     private Bitmap bgBitmap;
     private Bitmap albumArtBitmap;
+    private Bitmap brandLogoBitmap;
     private LinearGradient leftRailGrad;
     private LinearGradient mediaGlassGrad;
     private LinearGradient heroFullGlassGrad;
@@ -146,6 +147,12 @@ public final class LauncherView extends View {
 
         setFocusable(true);
         setFocusableInTouchMode(true);
+
+        try {
+            BitmapFactory.Options logoOpts = new BitmapFactory.Options();
+            logoOpts.inScaled = false;
+            brandLogoBitmap = BitmapFactory.decodeResource(context.getResources(), R.drawable.brand_logo, logoOpts);
+        } catch (Throwable ignored) {}
     }
 
     @Override
@@ -326,6 +333,10 @@ public final class LauncherView extends View {
         if (bgBitmap != null) {
             bgBitmap.recycle();
             bgBitmap = null;
+        }
+        if (brandLogoBitmap != null) {
+            brandLogoBitmap.recycle();
+            brandLogoBitmap = null;
         }
         albumArtBitmap = null;
     }
@@ -545,27 +556,37 @@ public final class LauncherView extends View {
     }
 
     // -------------------------------------------------------------------------
-    // Top Header Bar (Pioneer Wordmark left + Date/Clock flush far right)
+    // Top Header Bar (Driver-os Logo left + Date/Clock flush far right)
     // -------------------------------------------------------------------------
 
     private void drawTopBar(Canvas canvas) {
         float topH = rects[39];
 
-        // 1. Wide-Italic Pioneer Wordmark aligned to Album Art left edge
+        // 1. Crisp Driver-os Wordmark Logo aligned flush-left to Album Art edge
         setRect(rTmp, 40);
-        textPaint.setTypeface(tfBold);
-        textPaint.setTextScaleX(1.24f);
-        textPaint.setTextSkewX(-0.24f);
-        textPaint.setColor(0xF8FFFFFF);
-        textPaint.setTextAlign(Paint.Align.LEFT);
-        textPaint.setLetterSpacing(0.01f);
-        textPaint.setTextSize(topH * 0.365f);
-        String brand = (strSnap[0] == null || strSnap[0].isEmpty()) ? "Pioneer" : strSnap[0];
-        canvasDrawCenteredText(canvas, brand, rTmp.left, rTmp.centerY());
-        textPaint.setTextScaleX(1.0f);
-        textPaint.setTextSkewX(0f);
-        textPaint.setLetterSpacing(0f);
-        textPaint.setTypeface(tfRegular);
+        if (brandLogoBitmap != null && !brandLogoBitmap.isRecycled()) {
+            float aspect = (float) brandLogoBitmap.getWidth() / Math.max(1f, (float) brandLogoBitmap.getHeight());
+            float maxW = Math.max(40f, rTmp.width());
+            float drawH = Math.min(topH * 0.365f, maxW / aspect);
+            float drawW = drawH * aspect;
+            float cy = rTmp.centerY();
+            rTmp2.set(rTmp.left, cy - drawH * 0.5f, rTmp.left + drawW, cy + drawH * 0.5f);
+            canvas.drawBitmap(brandLogoBitmap, null, rTmp2, bmpPaint);
+        } else {
+            textPaint.setTypeface(tfBold);
+            textPaint.setTextScaleX(1.24f);
+            textPaint.setTextSkewX(-0.24f);
+            textPaint.setColor(0xF8FFFFFF);
+            textPaint.setTextAlign(Paint.Align.LEFT);
+            textPaint.setLetterSpacing(0.01f);
+            textPaint.setTextSize(topH * 0.365f);
+            String brand = (strSnap[0] == null || strSnap[0].isEmpty()) ? "Driver-os" : strSnap[0];
+            canvasDrawCenteredText(canvas, brand, rTmp.left, rTmp.centerY());
+            textPaint.setTextScaleX(1.0f);
+            textPaint.setTextSkewX(0f);
+            textPaint.setLetterSpacing(0f);
+            textPaint.setTypeface(tfRegular);
+        }
 
         // 2. Far-Right Date Stack (26/12 over Sat) + Large Crisp Clock (16:50)
         setRect(rTmp, 44);
