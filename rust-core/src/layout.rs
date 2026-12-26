@@ -46,7 +46,7 @@ impl Rect {
 
 /// 5 capacitive icon-only buttons on the left rail:
 /// [0] Screen Off / Display Blackout (Power icon)
-/// [1] Page Switch (overlapping tilted cards)
+/// [1] Recent Apps (overlapping tilted cards)
 /// [2] App Drawer (Pioneer asymmetric grid)
 /// [3] Volume +
 /// [4] Volume -
@@ -140,7 +140,7 @@ impl Layout {
         let sidebar = Rect::new(0.0, 0.0, sb_w, h);
 
         // 5 capacitive left-rail icons evenly spaced alongside the main cockpit cards & dock:
-        // [0] Mic (23.5%), [1] Cards (37.5%), [2] App Grid (51.5%), [3] Vol+ (65.5%), [4] Vol- (79.5%)
+        // [0] Screen Off (23.5%), [1] Recent Apps (37.5%), [2] App Grid (51.5%), [3] Vol+ (65.5%), [4] Vol- (79.5%)
         let rail_centers = [0.235_f32, 0.375, 0.515, 0.655, 0.795];
         let rail_h = h * 0.130;
         let mut sidebar_items = [Rect::default(); SIDEBAR_COUNT];

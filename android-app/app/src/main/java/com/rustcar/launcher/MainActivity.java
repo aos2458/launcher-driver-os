@@ -343,6 +343,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
                     systemBridge.mediaSeekTo(Long.parseLong(arg));
                 } catch (Throwable ignored) {}
                 break;
+            case NativeBridge.ACTION_OPEN_RECENTS:
+                systemBridge.openRecentApps();
+                break;
             default:
                 break;
         }

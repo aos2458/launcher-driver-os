@@ -44,6 +44,7 @@ import android.provider.CallLog;
 import android.provider.Settings;
 import android.util.LruCache;
 import android.view.KeyEvent;
+import android.widget.Toast;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -626,6 +627,31 @@ public final class SystemBridge {
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             appCtx.startActivity(i);
         } catch (Throwable ignored) {}
+    }
+
+    public void openAccessibilitySettings() {
+        try {
+            Intent i = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            appCtx.startActivity(i);
+        } catch (Throwable ignored) {
+            openSystemSettings();
+        }
+    }
+
+    public void openRecentApps() {
+        if (CarAccessibilityService.openRecents()) {
+            return;
+        }
+        mainHandler.post(() -> {
+            try {
+                Toast.makeText(
+                        appCtx,
+                        "Enable 'DriveOS Recent Apps' in Accessibility",
+                        Toast.LENGTH_LONG).show();
+            } catch (Throwable ignored) {}
+        });
+        openAccessibilitySettings();
     }
 
     // -------------------------------------------------------------------------

@@ -991,12 +991,14 @@ mod tests {
         engine.on_touch(2, r2.cx(), r2.cy(), 350);
         assert_eq!(engine.overlay, Overlay::AppDrawer);
 
-        // Tap left rail[1] (Page Switch) -> closes overlay and switches to Page 2 (index 1)
+        // Tap left rail[1] (Recent Apps) -> closes overlay, stays on Page 1, and emits OPEN_RECENTS
         let r1 = engine.layout.sidebar_items[1];
         engine.on_touch(0, r1.cx(), r1.cy(), 400);
         engine.on_touch(2, r1.cx(), r1.cy(), 450);
         assert_eq!(engine.overlay, Overlay::None);
-        assert_eq!(engine.pager.target_page, 1);
+        assert_eq!(engine.pager.target_page, 0);
+        let recents_act = engine.pop_action().expect("Expected OPEN_RECENTS action");
+        assert_eq!(recents_act.kind, state::action_kind::OPEN_RECENTS);
 
         // Tap far-right header clock -> toggles 24H/12H
         let before_24h = engine.config.use_24h;

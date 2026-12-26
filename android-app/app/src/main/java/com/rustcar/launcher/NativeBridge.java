@@ -36,6 +36,7 @@ public final class NativeBridge {
     public static final int ACTION_OPEN_SYSTEM_SETTINGS = 20;
     public static final int ACTION_SET_SCREEN_OFF = 21;
     public static final int ACTION_MEDIA_SEEK = 22;
+    public static final int ACTION_OPEN_RECENTS = 23;
 
     public static final String INTERNAL_CARPLAY_PKG = "internal://carplay";
     public static final String INTERNAL_ANDROID_AUTO_PKG = "internal://android_auto";

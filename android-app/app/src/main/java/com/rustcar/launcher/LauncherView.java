@@ -420,7 +420,7 @@ public final class LauncherView extends View {
     }
 
     // -------------------------------------------------------------------------
-    // 5-Button Icon-Only Left Capacitive Rail (Screen Off, Pages, App Grid, Vol+, Vol-)
+    // 5-Button Icon-Only Left Capacitive Rail (Screen Off, Recent Apps, App Grid, Vol+, Vol-)
     // -------------------------------------------------------------------------
 
     private void drawLeftRail(Canvas canvas) {
@@ -478,7 +478,7 @@ public final class LauncherView extends View {
                 c.drawLine(cx, cy - pr * 1.12f, cx, cy - pr * 0.08f, strokePaint);
                 break;
             }
-            case 1: { // Overlapping Tilted Cards (Page Switch, clean occlusion)
+            case 1: { // Overlapping Tilted Cards (Recent Apps, clean occlusion)
                 float ch = screenH * 0.052f;
                 float cw = screenH * 0.040f;
                 strokePaint.setStrokeWidth(Math.max(2.0f, screenH * 0.0038f));

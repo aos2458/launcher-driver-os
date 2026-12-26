@@ -80,6 +80,7 @@ pub mod action_kind {
     pub const OPEN_SYSTEM_SETTINGS: i32 = 20;
     pub const SET_SCREEN_OFF: i32 = 21;
     pub const MEDIA_SEEK: i32 = 22;
+    pub const OPEN_RECENTS: i32 = 23;
 }
 
 #[derive(Debug, Clone)]
@@ -826,10 +827,10 @@ impl LauncherEngine {
                 self.set_screen_off(true);
             }
             1 => {
-                // Page Switch (overlapping cards icon) -> cycles Page 1 -> 2 -> 3
+                // Recent Apps (overlapping tilted cards icon) -> triggers Android Recent Apps
                 self.overlay = Overlay::None;
-                let next_page = (self.pager.target_page + 1) % 3;
-                self.pager.snap_to(next_page);
+                self.edit_mode = false;
+                self.push_action(action_kind::OPEN_RECENTS, String::new());
             }
             2 => {
                 // App Drawer (Pioneer asymmetric grid icon)
