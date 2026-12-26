@@ -38,8 +38,13 @@ public final class LauncherView extends View {
         void dispatch(int kind, String arg);
     }
 
-    private static final String[] EQ_PRESETS = {"Flat", "Bass", "Rock", "Pop", "Jazz", "Vocal"};
-    private static final String[] EQ_BAND_LABELS = {"60Hz", "230Hz", "910Hz", "3.6kHz", "14kHz"};
+    private static final String[] EQ_PRESETS = {
+            "Flat", "Bass", "Rock", "Pop", "Jazz", "Vocal", "Custom 1", "Custom 2"
+    };
+    private static final String[] EQ_BAND_LABELS = {
+            "50Hz", "80Hz", "125Hz", "200Hz", "315Hz", "630Hz", "1kHz",
+            "1.6kHz", "2.5kHz", "4kHz", "6.3kHz", "10kHz", "16kHz"
+    };
     private static final int[] SOLID_SWATCHES = {
             0xFF000000, 0xFF070A10, 0xFF111419, 0xFF1A090D, 0xFF061513, 0xFF0E0B1A
     };
@@ -50,9 +55,9 @@ public final class LauncherView extends View {
     private final float density;
 
     // Pre-allocated JNI transfer buffers (0 allocations per frame)
-    private final float[] rects = new float[364];
+    private final float[] rects = new float[460];
     private final float[] fState = new float[16];
-    private final int[] iState = new int[36];
+    private final int[] iState = new int[52];
     private final float[] settingsItems = new float[160];
     private int settingsItemCount = 0;
 
@@ -212,10 +217,10 @@ public final class LauncherView extends View {
                 0, dockIconTop, 0, Math.max(dockIconTop + 1f, dockIconBot),
                 0xFFCFD6DE, 0xFF8C96A2, Shader.TileMode.CLAMP);
 
-        float eqTop = rects[209] + 54f * sc;
-        float eqBot = rects[209] + rects[211] - 24f * sc;
+        float eqTop = rects[361] + rects[363] * 0.10f;
+        float eqBot = rects[361] + rects[363] * 0.885f;
         eqFillGrad = new LinearGradient(
-                0, eqTop, 0, eqBot,
+                0, eqTop, 0, Math.max(eqTop + 1f, eqBot),
                 0x3638B6FF, 0x02000000, Shader.TileMode.CLAMP);
     }
 
@@ -1502,7 +1507,7 @@ public final class LauncherView extends View {
     }
 
     // -------------------------------------------------------------------------
-    // PAGE 2: PIONEER GRAPHIC EQ / DSP (Proportional Neutral Smoked Glass)
+    // PAGE 2: 13-BAND GRAPHIC EQ / DSP + 2 USER CUSTOM PRESETS (Auto moved to Settings)
     // -------------------------------------------------------------------------
 
     private void drawPage2EqDsp(Canvas canvas) {
@@ -1530,18 +1535,14 @@ public final class LauncherView extends View {
         float tx = rTmp2.right + hdrH * 0.18f;
         textPaint.setTextAlign(Paint.Align.LEFT);
         textPaint.setColor(0x98CFD6DE);
-        textPaint.setTextSize(hdrH * 0.17f);
-        canvas.drawText("DSP / Equalizer", tx, rTmp.top + hdrH * 0.38f, textPaint);
+        textPaint.setTextSize(hdrH * 0.18f);
+        canvas.drawText("13-Band Graphic EQ / DSP", tx, rTmp.top + hdrH * 0.38f, textPaint);
 
         textPaint.setColor(0xFFFFFFFF);
-        textPaint.setTextSize(hdrH * 0.25f);
-        float maxW = Math.max(80f, rects[200] - tx - 14f * sc);
+        textPaint.setTextSize(hdrH * 0.26f);
+        float maxW = Math.max(80f, rects[204] - tx - 16f * sc);
         CharSequence ellDsp = TextUtils.ellipsize(strSnap[9], textPaint, maxW, TextUtils.TruncateAt.END);
         canvas.drawText(ellDsp, 0, ellDsp.length(), tx, rTmp.top + hdrH * 0.74f, textPaint);
-
-        boolean autoDsp = iState[15] == 1;
-        setRect(rTmp2, 200);
-        drawGlassButton(canvas, rTmp2, autoDsp ? "Auto: ON" : "Auto: OFF", autoDsp, false);
 
         setRect(rTmp2, 204);
         drawGlassButton(canvas, rTmp2, "Select App", false, false);
@@ -1552,88 +1553,107 @@ public final class LauncherView extends View {
         setRect(rTmp, 208);
         drawSmokedGlass(canvas, rTmp, rTmp.height() * 0.045f, mediaGlassGrad, 0x42FFFFFF);
 
+        // 8 Preset Buttons: Flat, Bass, Rock, Pop, Jazz, Vocal, Custom 1, Custom 2 (rects[412..444])
         int activePreset = iState[20];
-        for (int i = 0; i < 6; i++) {
-            setRect(rTmp2, 212 + i * 4);
+        for (int i = 0; i < 8; i++) {
+            setRect(rTmp2, 412 + i * 4);
             drawGlassButton(canvas, rTmp2, EQ_PRESETS[i], activePreset == i, false);
         }
 
-        float bandLeft = rects[236] + 14f * sc;
-        float bandRight = rects[236 + 16] + rects[236 + 18] - 14f * sc;
-        float slTop = rects[237] + 28f * sc;
-        float slBot = rects[237] + rects[239] - 32f * sc;
+        // 13-Band Graphic EQ area (rects[360..412], values iState[36..49])
+        float firstBandCx = rects[360] + rects[362] * 0.5f;
+        float lastBandCx = rects[360 + 12 * 4] + rects[360 + 12 * 4 + 2] * 0.5f;
+        float slTop = rects[361] + rects[363] * 0.10f;
+        float slBot = rects[361] + rects[363] * 0.885f;
         float slMid = (slTop + slBot) * 0.5f;
-        strokePaint.setColor(0x1EFFFFFF);
-        strokePaint.setStrokeWidth(Math.max(1f, 1.1f * sc));
-        canvas.drawLine(bandLeft, slTop, bandRight, slTop, strokePaint);
-        canvas.drawLine(bandLeft, slMid, bandRight, slMid, strokePaint);
-        canvas.drawLine(bandLeft, slBot, bandRight, slBot, strokePaint);
+
+        strokePaint.setShader(null);
+        strokePaint.setColor(0x1CFFFFFF);
+        strokePaint.setStrokeWidth(Math.max(1f, 1.0f * sc));
+        canvas.drawLine(firstBandCx, slTop, lastBandCx, slTop, strokePaint);
+        strokePaint.setColor(0x2CFFFFFF);
+        canvas.drawLine(firstBandCx, slMid, lastBandCx, slMid, strokePaint);
+        strokePaint.setColor(0x1CFFFFFF);
+        canvas.drawLine(firstBandCx, slBot, lastBandCx, slBot, strokePaint);
 
         eqCurvePath.reset();
-        float firstX = 0f, lastX = 0f;
-        for (int i = 0; i < 5; i++) {
-            setRect(rTmp2, 236 + i * 4);
+        for (int i = 0; i < 13; i++) {
+            setRect(rTmp2, 360 + i * 4);
             float cx = rTmp2.centerX();
-            float norm = (iState[21 + i] + 100f) / 200f;
+            float norm = (iState[36 + i] + 100f) / 200f;
             float ky = slBot - norm * (slBot - slTop);
             if (i == 0) {
-                firstX = cx;
                 eqCurvePath.moveTo(cx, ky);
             } else {
                 eqCurvePath.lineTo(cx, ky);
             }
-            lastX = cx;
         }
         pathTmp.set(eqCurvePath);
-        pathTmp.lineTo(lastX, slBot);
-        pathTmp.lineTo(firstX, slBot);
+        pathTmp.lineTo(lastBandCx, slBot);
+        pathTmp.lineTo(firstBandCx, slBot);
         pathTmp.close();
         fillPaint.setShader(eqFillGrad);
         canvas.drawPath(pathTmp, fillPaint);
         fillPaint.setShader(null);
 
         strokePaint.setColor(0xE838B6FF);
-        strokePaint.setStrokeWidth(Math.max(2f, 2.2f * sc));
+        strokePaint.setStrokeWidth(Math.max(1.8f, 2.0f * sc));
         canvas.drawPath(eqCurvePath, strokePaint);
 
-        for (int i = 0; i < 5; i++) {
-            setRect(rTmp2, 236 + i * 4);
-            int val = iState[21 + i];
+        float slotW = Math.max(24f, rects[362]);
+        float slotH = Math.max(80f, rects[363]);
+        float capW = Math.min(slotW * 0.34f, 15f * sc);
+        float capH = Math.min(slotH * 0.024f, 6.8f * sc);
+        float dbFont = Math.min(slotW * 0.225f, 12.5f * sc);
+        float freqFont = Math.min(slotW * 0.245f, 13.8f * sc);
+        boolean showDbUnit = slotW >= 58f;
+
+        for (int i = 0; i < 13; i++) {
+            setRect(rTmp2, 360 + i * 4);
+            int val = iState[36 + i];
             float norm = (val + 100f) / 200f;
             float cx = rTmp2.centerX();
             float knobY = slBot - norm * (slBot - slTop);
 
-            fillPaint.setColor(0x34FFFFFF);
-            canvas.drawRect(cx - 1.5f * sc, slTop, cx + 1.5f * sc, slBot, fillPaint);
+            fillPaint.setShader(null);
+            fillPaint.setColor(0x30FFFFFF);
+            canvas.drawRect(cx - 1.2f * sc, slTop, cx + 1.2f * sc, slBot, fillPaint);
 
             fillPaint.setColor(0xFF38B6FF);
-            canvas.drawRect(cx - 1.8f * sc, knobY, cx + 1.8f * sc, slBot, fillPaint);
+            canvas.drawRect(cx - 1.5f * sc, knobY, cx + 1.5f * sc, slBot, fillPaint);
 
-            float capW = 18f * sc;
-            float capH = 7.5f * sc;
             fillPaint.setColor(0xEA14181F);
-            canvas.drawRoundRect(cx - capW, knobY - capH, cx + capW, knobY + capH, 3.5f * sc, 3.5f * sc, fillPaint);
+            canvas.drawRoundRect(cx - capW, knobY - capH, cx + capW, knobY + capH, 3f * sc, 3f * sc, fillPaint);
             strokePaint.setColor(0xD8FFFFFF);
-            strokePaint.setStrokeWidth(Math.max(1.2f, 1.3f * sc));
-            canvas.drawRoundRect(cx - capW, knobY - capH, cx + capW, knobY + capH, 3.5f * sc, 3.5f * sc, strokePaint);
-            canvas.drawLine(cx - capW * 0.5f, knobY, cx + capW * 0.5f, knobY, strokePaint);
+            strokePaint.setStrokeWidth(Math.max(1.1f, 1.2f * sc));
+            canvas.drawRoundRect(cx - capW, knobY - capH, cx + capW, knobY + capH, 3f * sc, 3f * sc, strokePaint);
+            canvas.drawLine(cx - capW * 0.45f, knobY, cx + capW * 0.45f, knobY, strokePaint);
 
+            textPaint.setTypeface(tfRegular);
             textPaint.setTextAlign(Paint.Align.CENTER);
-            textPaint.setColor(0xC2D8E4F0);
-            textPaint.setTextSize(14f * sc);
-            String dbStr = (val >= 0 ? "+" : "") + Math.round(val * 0.12f) + "dB";
-            canvas.drawText(dbStr, cx, rTmp2.top + 16f * sc, textPaint);
+            textPaint.setColor(val == 0 ? 0x90B8C4D0 : 0xD8E2EEF8);
+            textPaint.setTextSize(dbFont);
+            formatDbValue(Math.round(val * 0.12f), showDbUnit);
+            canvas.drawText(timeSb, 0, timeSb.length(), cx, rTmp2.top + slotH * 0.062f, textPaint);
 
             textPaint.setColor(0xE0E4EAEF);
-            textPaint.setTextSize(15f * sc);
-            canvas.drawText(EQ_BAND_LABELS[i], cx, rTmp2.bottom - 6f * sc, textPaint);
+            textPaint.setTextSize(freqFont);
+            canvas.drawText(EQ_BAND_LABELS[i], cx, rTmp2.bottom - slotH * 0.022f, textPaint);
         }
 
+        // Right Column: Bass Boost, Surround, and Save C1 / Save C2 custom preset buttons
         setRect(rTmp2, 256);
         drawHorizontalAudioSlider(canvas, rTmp2, "Bass Boost", iState[26]);
 
         setRect(rTmp2, 260);
         drawHorizontalAudioSlider(canvas, rTmp2, "Surround", iState[27]);
+
+        boolean hasUnsaved = (activePreset == 8);
+        setRect(rTmp2, 444);
+        drawGlassButton(canvas, rTmp2, "Save C1", hasUnsaved || activePreset == 6, false);
+
+        setRect(rTmp2, 448);
+        drawGlassButton(canvas, rTmp2, "Save C2", hasUnsaved || activePreset == 7, false);
     }
 
     private void drawHorizontalAudioSlider(Canvas c, RectF r, String title, int valPct) {
@@ -1716,11 +1736,11 @@ public final class LauncherView extends View {
         textPaint.setTextSize(rTmp2.height() * 0.052f);
         canvas.drawText(strSnap[12], gCx, rTmp2.bottom - rTmp2.height() * 0.025f, textPaint);
 
-        // Right: Navigation App Header + Telemetry Strip + Launch/Change Controls
+        // Right: Navigation App Header (Auto moved to Settings) + Telemetry Strip + Launch/Change Controls
         float rx = rects[272];
         float rRight = rects[276] + rects[278];
         float iconSz = cardH * 0.20f;
-        float headerTop = rects[281];
+        float headerTop = rTmp.top + cardH * 0.062f;
         rTmp2.set(rx, headerTop, rx + iconSz, headerTop + iconSz);
         Bitmap mapIcon = bridge.getAppIcon(strSnap[10]);
         if (mapIcon != null && !mapIcon.isRecycled()) {
@@ -1749,13 +1769,9 @@ public final class LauncherView extends View {
 
         textPaint.setColor(0xFFFFFFFF);
         textPaint.setTextSize(cardH * 0.068f);
-        float maxW = Math.max(80f, rects[280] - lblX - 14f * sc);
+        float maxW = Math.max(80f, rRight - lblX - 8f * sc);
         CharSequence ellMap = TextUtils.ellipsize(strSnap[11], textPaint, maxW, TextUtils.TruncateAt.END);
         canvas.drawText(ellMap, 0, ellMap.length(), lblX, rTmp2.top + iconSz * 0.78f, textPaint);
-
-        boolean autoMap = iState[16] == 1;
-        setRect(rTmp2, 280);
-        drawGlassButton(canvas, rTmp2, autoMap ? "Auto: ON" : "Auto: OFF", autoMap, false);
 
         // Middle Telemetry Strip utilizing the expanded height cleanly
         float stripTop = headerTop + iconSz + cardH * 0.075f;
@@ -2171,6 +2187,13 @@ public final class LauncherView extends View {
         }
         CharSequence ell = TextUtils.ellipsize(label, textPaint, availW, TextUtils.TruncateAt.END);
         canvasDrawCenteredText(c, ell.toString(), r.centerX(), r.centerY());
+    }
+
+    private void formatDbValue(int db, boolean includeUnit) {
+        timeSb.setLength(0);
+        if (db > 0) timeSb.append('+');
+        timeSb.append(db);
+        if (includeUnit) timeSb.append("dB");
     }
 
     private void formatTimeSeconds(int totalSec, boolean unknown) {

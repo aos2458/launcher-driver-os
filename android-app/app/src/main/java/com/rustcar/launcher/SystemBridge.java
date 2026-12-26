@@ -111,7 +111,12 @@ public final class SystemBridge {
     };
     private final Set<String> iconLoading = Collections.synchronizedSet(new HashSet<String>());
 
-    // AudioEffect real-time EQ (Page 2 built-in controls)
+    // AudioEffect real-time 13-band EQ (Android 9+ DynamicsProcessing, Android 7.1-8.1 Equalizer fallback)
+    private static final float[] EQ13_CENTERS_HZ = {
+            50f, 80f, 125f, 200f, 315f, 630f, 1000f,
+            1600f, 2500f, 4000f, 6300f, 10000f, 16000f
+    };
+    private Object eq13Engine; // Api28EqHelper on API 28+, kept as Object for API 25-27 ART safety
     private Equalizer equalizer;
     private BassBoost bassBoost;
     private Virtualizer virtualizer;
@@ -683,11 +688,16 @@ public final class SystemBridge {
     }
 
     private void initAudioEffects() {
-        try {
-            equalizer = new Equalizer(0, 0);
-            equalizer.setEnabled(true);
-        } catch (Throwable ignored) {
-            equalizer = null;
+        if (Build.VERSION.SDK_INT >= 28) {
+            eq13Engine = Api28EqHelper.tryCreate();
+        }
+        if (eq13Engine == null) {
+            try {
+                equalizer = new Equalizer(0, 0);
+                equalizer.setEnabled(true);
+            } catch (Throwable ignored) {
+                equalizer = null;
+            }
         }
         try {
             bassBoost = new BassBoost(0, 0);
@@ -708,31 +718,82 @@ public final class SystemBridge {
         String[] parts = csv.split(",");
         if (parts.length < 7) return;
         try {
-            if (equalizer != null) {
+            float[] gainsDb = new float[13];
+            int bassIdx;
+            int virtIdx;
+            if (parts.length >= 15) {
+                for (int i = 0; i < 13; i++) {
+                    int val = Math.max(-100, Math.min(100, Integer.parseInt(parts[i].trim())));
+                    gainsDb[i] = val * 0.12f; // -12dB .. +12dB
+                }
+                bassIdx = 13;
+                virtIdx = 14;
+            } else {
+                // Legacy 5-band fallback
+                float[] old = new float[5];
+                for (int i = 0; i < 5; i++) {
+                    int val = Math.max(-100, Math.min(100, Integer.parseInt(parts[i].trim())));
+                    old[i] = val * 0.12f;
+                }
+                for (int i = 0; i < 13; i++) {
+                    float pos = i * 4f / 12f;
+                    int lo = Math.min(4, (int) Math.floor(pos));
+                    int hi = Math.min(4, lo + 1);
+                    float frac = pos - lo;
+                    gainsDb[i] = old[lo] + (old[hi] - old[lo]) * frac;
+                }
+                bassIdx = 5;
+                virtIdx = 6;
+            }
+
+            if (eq13Engine != null && Build.VERSION.SDK_INT >= 28) {
+                ((Api28EqHelper) eq13Engine).applyGainsDb(gainsDb);
+            } else if (equalizer != null) {
                 short bands = equalizer.getNumberOfBands();
                 short[] range = equalizer.getBandLevelRange();
                 short minLvl = range[0];
                 short maxLvl = range[1];
-                int n = Math.min(bands, 5);
-                for (short i = 0; i < n; i++) {
-                    int val = Integer.parseInt(parts[i].trim()); // -100..100
-                    float norm = (val + 100f) / 200f;
+                for (short b = 0; b < bands; b++) {
+                    float freqHz = Math.max(20f, equalizer.getCenterFreq(b) / 1000f);
+                    float db = sampleEq13AtFreqHz(gainsDb, freqHz);
+                    float norm = Math.max(0f, Math.min(1f, (db + 12f) / 24f));
                     short target = (short) (minLvl + Math.round(norm * (maxLvl - minLvl)));
-                    equalizer.setBandLevel(i, target);
+                    equalizer.setBandLevel(b, target);
                 }
             }
+
             if (bassBoost != null && bassBoost.getStrengthSupported()) {
-                int bass = Integer.parseInt(parts[5].trim()); // 0..100
+                int bass = Integer.parseInt(parts[bassIdx].trim()); // 0..100
                 bassBoost.setStrength((short) Math.max(0, Math.min(1000, bass * 10)));
             }
             if (virtualizer != null && virtualizer.getStrengthSupported()) {
-                int virt = Integer.parseInt(parts[6].trim()); // 0..100
+                int virt = Integer.parseInt(parts[virtIdx].trim()); // 0..100
                 virtualizer.setStrength((short) Math.max(0, Math.min(1000, virt * 10)));
             }
         } catch (Throwable ignored) {}
     }
 
+    private static float sampleEq13AtFreqHz(float[] gainsDb, float freqHz) {
+        if (freqHz <= EQ13_CENTERS_HZ[0]) return gainsDb[0];
+        int last = EQ13_CENTERS_HZ.length - 1;
+        if (freqHz >= EQ13_CENTERS_HZ[last]) return gainsDb[last];
+        double logF = Math.log(freqHz);
+        for (int i = 0; i < last; i++) {
+            if (freqHz <= EQ13_CENTERS_HZ[i + 1]) {
+                double l0 = Math.log(EQ13_CENTERS_HZ[i]);
+                double l1 = Math.log(EQ13_CENTERS_HZ[i + 1]);
+                float t = (float) ((logF - l0) / Math.max(1e-6, l1 - l0));
+                return gainsDb[i] + (gainsDb[i + 1] - gainsDb[i]) * t;
+            }
+        }
+        return gainsDb[last];
+    }
+
     private void releaseAudioEffects() {
+        if (eq13Engine != null && Build.VERSION.SDK_INT >= 28) {
+            try { ((Api28EqHelper) eq13Engine).release(); } catch (Throwable ignored) {}
+            eq13Engine = null;
+        }
         try { if (equalizer != null) equalizer.release(); } catch (Throwable ignored) {}
         try { if (bassBoost != null) bassBoost.release(); } catch (Throwable ignored) {}
         try { if (virtualizer != null) virtualizer.release(); } catch (Throwable ignored) {}

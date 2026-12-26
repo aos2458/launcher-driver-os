@@ -11,6 +11,12 @@ pub const MAX_HOME_SLOTS: usize = 7;
 /// Fixed 7-slot user custom app grid on Page 3.
 pub const MAX_PAGE3_SLOTS: usize = 7;
 
+/// Pioneer-grade 13-band graphic EQ (50Hz .. 16kHz).
+pub const EQ_BAND_COUNT: usize = 13;
+
+/// 6 built-in presets (Flat, Bass, Rock, Pop, Jazz, Vocal) + 2 user-saveable Custom presets.
+pub const EQ_PRESET_COUNT: usize = 8;
+
 /// Internal package identifiers for the 7 default Pioneer automotive dock slots.
 pub const INTERNAL_CARPLAY_PKG: &str = "internal://carplay";
 pub const INTERNAL_ANDROID_AUTO_PKG: &str = "internal://android_auto";
@@ -101,9 +107,15 @@ pub struct LauncherConfig {
     pub use_24h: bool,
     pub use_celsius: bool,
     pub eq_preset: i32,
-    pub eq_bands: [i32; 5], // -100 to +100
-    pub bass_boost: i32,    // 0 to 100
-    pub virtualizer: i32,   // 0 to 100
+    pub eq_bands: [i32; EQ_BAND_COUNT], // -100 to +100 (-12dB..+12dB)
+    pub bass_boost: i32,                // 0 to 100
+    pub virtualizer: i32,               // 0 to 100
+    pub custom_eq_1: [i32; EQ_BAND_COUNT],
+    pub custom_bass_1: i32,
+    pub custom_virt_1: i32,
+    pub custom_eq_2: [i32; EQ_BAND_COUNT],
+    pub custom_bass_2: i32,
+    pub custom_virt_2: i32,
 }
 
 impl Default for LauncherConfig {
@@ -129,9 +141,15 @@ impl Default for LauncherConfig {
             use_24h: true,
             use_celsius: true,
             eq_preset: 0,
-            eq_bands: [0, 0, 0, 0, 0],
+            eq_bands: [0; EQ_BAND_COUNT],
             bass_boost: 30,
             virtualizer: 20,
+            custom_eq_1: [0; EQ_BAND_COUNT],
+            custom_bass_1: 30,
+            custom_virt_1: 20,
+            custom_eq_2: [0; EQ_BAND_COUNT],
+            custom_bass_2: 30,
+            custom_virt_2: 20,
         }
     }
 }
@@ -207,12 +225,15 @@ impl LauncherConfig {
         out.push_str(&format!("use_24h={}\n", if self.use_24h { 1 } else { 0 }));
         out.push_str(&format!("use_celsius={}\n", if self.use_celsius { 1 } else { 0 }));
         out.push_str(&format!("eq_preset={}\n", self.eq_preset));
-        out.push_str(&format!(
-            "eq_bands={},{},{},{},{}\n",
-            self.eq_bands[0], self.eq_bands[1], self.eq_bands[2], self.eq_bands[3], self.eq_bands[4]
-        ));
+        out.push_str(&format!("eq_bands={}\n", format_eq_bands(&self.eq_bands)));
         out.push_str(&format!("bass_boost={}\n", self.bass_boost));
         out.push_str(&format!("virtualizer={}\n", self.virtualizer));
+        out.push_str(&format!("custom_eq_1={}\n", format_eq_bands(&self.custom_eq_1)));
+        out.push_str(&format!("custom_bass_1={}\n", self.custom_bass_1));
+        out.push_str(&format!("custom_virt_1={}\n", self.custom_virt_1));
+        out.push_str(&format!("custom_eq_2={}\n", format_eq_bands(&self.custom_eq_2)));
+        out.push_str(&format!("custom_bass_2={}\n", self.custom_bass_2));
+        out.push_str(&format!("custom_virt_2={}\n", self.custom_virt_2));
 
         for (i, slot) in self.home_slots.iter().enumerate() {
             if let Some(s) = slot {
@@ -282,17 +303,12 @@ impl LauncherConfig {
                 "use_celsius" => cfg.use_celsius = v == "1",
                 "eq_preset" => {
                     if let Ok(n) = v.parse::<i32>() {
-                        cfg.eq_preset = n.clamp(0, 6);
+                        cfg.eq_preset = n.clamp(0, 8);
                     }
                 }
                 "eq_bands" => {
-                    let parts: Vec<&str> = v.split(',').collect();
-                    if parts.len() == 5 {
-                        for i in 0..5 {
-                            if let Ok(n) = parts[i].parse::<i32>() {
-                                cfg.eq_bands[i] = n.clamp(-100, 100);
-                            }
-                        }
+                    if let Some(parsed) = parse_eq_bands(v) {
+                        cfg.eq_bands = parsed;
                     }
                 }
                 "bass_boost" => {
@@ -303,6 +319,36 @@ impl LauncherConfig {
                 "virtualizer" => {
                     if let Ok(n) = v.parse::<i32>() {
                         cfg.virtualizer = n.clamp(0, 100);
+                    }
+                }
+                "custom_eq_1" => {
+                    if let Some(parsed) = parse_eq_bands(v) {
+                        cfg.custom_eq_1 = parsed;
+                    }
+                }
+                "custom_bass_1" => {
+                    if let Ok(n) = v.parse::<i32>() {
+                        cfg.custom_bass_1 = n.clamp(0, 100);
+                    }
+                }
+                "custom_virt_1" => {
+                    if let Ok(n) = v.parse::<i32>() {
+                        cfg.custom_virt_1 = n.clamp(0, 100);
+                    }
+                }
+                "custom_eq_2" => {
+                    if let Some(parsed) = parse_eq_bands(v) {
+                        cfg.custom_eq_2 = parsed;
+                    }
+                }
+                "custom_bass_2" => {
+                    if let Ok(n) = v.parse::<i32>() {
+                        cfg.custom_bass_2 = n.clamp(0, 100);
+                    }
+                }
+                "custom_virt_2" => {
+                    if let Ok(n) = v.parse::<i32>() {
+                        cfg.custom_virt_2 = n.clamp(0, 100);
                     }
                 }
                 _ => {
@@ -346,6 +392,49 @@ impl LauncherConfig {
         fs::rename(&tmp_path, &final_path)?;
         Ok(())
     }
+}
+
+fn format_eq_bands(bands: &[i32; EQ_BAND_COUNT]) -> String {
+    let mut s = String::with_capacity(64);
+    for (i, &val) in bands.iter().enumerate() {
+        if i > 0 {
+            s.push(',');
+        }
+        s.push_str(&val.to_string());
+    }
+    s
+}
+
+fn parse_eq_bands(v: &str) -> Option<[i32; EQ_BAND_COUNT]> {
+    let parts: Vec<&str> = v.split(',').collect();
+    if parts.len() == EQ_BAND_COUNT {
+        let mut out = [0; EQ_BAND_COUNT];
+        for i in 0..EQ_BAND_COUNT {
+            if let Ok(n) = parts[i].trim().parse::<i32>() {
+                out[i] = n.clamp(-100, 100);
+            }
+        }
+        return Some(out);
+    }
+    // Smoothly migrate legacy 5-band configs (60, 230, 910, 3.6k, 14k) onto 13 bands
+    if parts.len() == 5 {
+        let mut old = [0_f32; 5];
+        for i in 0..5 {
+            if let Ok(n) = parts[i].trim().parse::<i32>() {
+                old[i] = n.clamp(-100, 100) as f32;
+            }
+        }
+        let mut out = [0; EQ_BAND_COUNT];
+        for i in 0..EQ_BAND_COUNT {
+            let pos = (i as f32) * 4.0 / ((EQ_BAND_COUNT - 1) as f32);
+            let lo = (pos.floor() as usize).min(4);
+            let hi = (lo + 1).min(4);
+            let frac = pos - lo as f32;
+            out[i] = (old[lo] + (old[hi] - old[lo]) * frac).round().clamp(-100.0, 100.0) as i32;
+        }
+        return Some(out);
+    }
+    None
 }
 
 fn parse_slot(v: &str) -> Option<AppSlot> {

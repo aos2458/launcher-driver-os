@@ -4,9 +4,9 @@
 use std::collections::VecDeque;
 
 use crate::config::{
-    AppSlot, BgMode, LauncherConfig, INTERNAL_ANDROID_AUTO_PKG, INTERNAL_BT_AUDIO_PKG,
-    INTERNAL_CARPLAY_PKG, INTERNAL_DAB_PKG, INTERNAL_PHONE_PKG, INTERNAL_RADIO_PKG,
-    INTERNAL_SETTINGS_PKG, MAX_HOME_SLOTS,
+    AppSlot, BgMode, LauncherConfig, EQ_BAND_COUNT, EQ_PRESET_COUNT, INTERNAL_ANDROID_AUTO_PKG,
+    INTERNAL_BT_AUDIO_PKG, INTERNAL_CARPLAY_PKG, INTERNAL_DAB_PKG, INTERNAL_PHONE_PKG,
+    INTERNAL_RADIO_PKG, INTERNAL_SETTINGS_PKG, MAX_HOME_SLOTS,
 };
 use crate::dsp_matcher::{
     build_default_home_slots, build_default_page3_slots, detect_best_dsp_app, detect_best_map_app,
@@ -15,14 +15,20 @@ use crate::dsp_matcher::{
 use crate::layout::{Layout, Rect};
 use crate::physics::{ListScroller, PagerPhysics};
 
-pub const EQ_PRESET_NAMES: [&str; 6] = ["Flat", "Bass", "Rock", "Pop", "Jazz", "Vocal"];
-pub const EQ_PRESET_VALUES: [[i32; 5]; 6] = [
-    [0, 0, 0, 0, 0],        // Flat
-    [80, 50, 0, 15, 30],    // Bass
-    [55, 25, -15, 35, 60],  // Rock
-    [-15, 30, 50, 35, -10], // Pop
-    [40, 20, -20, 35, 50],  // Jazz
-    [-25, 10, 65, 45, 10],  // Vocal
+pub const EQ_BAND_LABELS: [&str; EQ_BAND_COUNT] = [
+    "50Hz", "80Hz", "125Hz", "200Hz", "315Hz", "630Hz", "1kHz",
+    "1.6kHz", "2.5kHz", "4kHz", "6.3kHz", "10kHz", "16kHz",
+];
+pub const EQ_PRESET_NAMES: [&str; EQ_PRESET_COUNT] = [
+    "Flat", "Bass", "Rock", "Pop", "Jazz", "Vocal", "Custom 1", "Custom 2",
+];
+pub const EQ_PRESET_VALUES: [[i32; EQ_BAND_COUNT]; 6] = [
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],                    // Flat
+    [85, 75, 55, 30, 10, 0, 0, 5, 10, 15, 20, 25, 20],          // Bass
+    [55, 45, 30, 10, -10, -20, -15, 0, 20, 35, 45, 55, 50],     // Rock
+    [-15, -5, 15, 30, 40, 45, 35, 25, 15, 10, 0, -10, -15],     // Pop
+    [35, 25, 15, 0, -15, -20, -10, 10, 25, 35, 45, 40, 30],     // Jazz
+    [-25, -20, -10, 10, 30, 55, 65, 60, 45, 25, 10, 0, -10],    // Vocal
 ];
 
 pub const SOLID_COLOR_SWATCHES: [u32; 6] = [
@@ -309,8 +315,9 @@ impl LauncherEngine {
             pressed_sidebar: -1,
             actions: VecDeque::with_capacity(8),
         };
-        // Trigger initial background build (Pure Black #000000 on first launch!)
+        // Trigger initial background build (Pure Black #000000 on first launch!) and apply persisted EQ
         engine.push_action(action_kind::REBUILD_BG, String::new());
+        engine.emit_apply_eq();
         engine
     }
 
@@ -591,11 +598,11 @@ impl LauncherEngine {
                     return;
                 }
 
-                // Immediate EQ slider capture if touching an EQ slider on Page 2
+                // Immediate 13-band EQ slider capture if touching an EQ slider on Page 2
                 if self.overlay == Overlay::None && self.pager.is_settled() && self.pager.target_page == 1 {
                     let page_dx = (1.0 - self.pager.scroll_x) * self.layout.page_viewport.w;
                     let lx = x - page_dx;
-                    for i in 0..5 {
+                    for i in 0..EQ_BAND_COUNT {
                         if self.layout.eq_sliders[i].contains(lx, y) {
                             self.drag_mode = DragMode::EqBand(i);
                             self.update_eq_band_from_y(i, y);
@@ -650,7 +657,17 @@ impl LauncherEngine {
                         self.update_media_seek_from_x(x);
                     }
                     DragMode::EqBand(i) => {
-                        self.update_eq_band_from_y(i, y);
+                        // Allow smooth single-finger curve drawing across all 13 bands
+                        let mut target_band = i;
+                        for j in 0..EQ_BAND_COUNT {
+                            let s = self.layout.eq_sliders[j];
+                            if x >= s.x && x <= s.right() {
+                                target_band = j;
+                                break;
+                            }
+                        }
+                        self.drag_mode = DragMode::EqBand(target_band);
+                        self.update_eq_band_from_y(target_band, y);
                     }
                     DragMode::EqBass => {
                         self.update_bass_from_x(x);
@@ -744,7 +761,7 @@ impl LauncherEngine {
             return;
         }
 
-        // Long press on Page 1 Home Dock toggles Edit Mode!
+        // Long press on Page 1 Home Dock toggles Edit Mode; on Page 2 Custom 1/2 saves active preset!
         let page = self.pager.target_page;
         if page == 0 && self.layout.home_dock_bg.contains(x, y) {
             self.edit_mode = !self.edit_mode;
@@ -753,6 +770,10 @@ impl LauncherEngine {
             } else {
                 "Edit Mode finished"
             });
+        } else if page == 1 && self.layout.eq_presets[6].contains(x, y) {
+            self.save_custom_eq_slot(1);
+        } else if page == 1 && self.layout.eq_presets[7].contains(x, y) {
+            self.save_custom_eq_slot(2);
         } else if self.layout.clock_rect.contains(x, y) || self.layout.brand_rect.contains(x, y) {
             self.open_overlay(Overlay::Settings);
         }
@@ -959,6 +980,24 @@ impl LauncherEngine {
         }
     }
 
+    fn save_custom_eq_slot(&mut self, slot: usize) {
+        if slot == 1 {
+            self.config.custom_eq_1 = self.config.eq_bands;
+            self.config.custom_bass_1 = self.config.bass_boost;
+            self.config.custom_virt_1 = self.config.virtualizer;
+            self.config.eq_preset = 6;
+            self.save_config();
+            self.show_toast("Saved EQ to Custom 1");
+        } else {
+            self.config.custom_eq_2 = self.config.eq_bands;
+            self.config.custom_bass_2 = self.config.bass_boost;
+            self.config.custom_virt_2 = self.config.virtualizer;
+            self.config.eq_preset = 7;
+            self.save_config();
+            self.show_toast("Saved EQ to Custom 2");
+        }
+    }
+
     fn handle_page2_tap(&mut self, x: f32, y: f32) {
         if self.layout.eq_launch_btn.contains(x, y) {
             self.show_toast("Launching System DSP / EQ...");
@@ -969,23 +1008,33 @@ impl LauncherEngine {
             self.open_overlay(Overlay::AppPicker(PickerTarget::DspApp));
             return;
         }
-        if self.layout.eq_auto_toggle.contains(x, y) {
-            self.config.auto_launch_dsp = !self.config.auto_launch_dsp;
-            self.save_config();
-            self.show_toast(if self.config.auto_launch_dsp {
-                "Auto-Open DSP on Page 2: ON"
-            } else {
-                "Auto-Open DSP on Page 2: OFF"
-            });
+        if self.layout.eq_save_custom1_btn.contains(x, y) {
+            self.save_custom_eq_slot(1);
             return;
         }
-        for i in 0..6 {
+        if self.layout.eq_save_custom2_btn.contains(x, y) {
+            self.save_custom_eq_slot(2);
+            return;
+        }
+        for i in 0..EQ_PRESET_COUNT {
             if self.layout.eq_presets[i].contains(x, y) {
                 self.config.eq_preset = i as i32;
-                self.config.eq_bands = EQ_PRESET_VALUES[i];
+                if i < 6 {
+                    self.config.eq_bands = EQ_PRESET_VALUES[i];
+                    self.show_toast(format!("EQ Preset: {}", EQ_PRESET_NAMES[i]));
+                } else if i == 6 {
+                    self.config.eq_bands = self.config.custom_eq_1;
+                    self.config.bass_boost = self.config.custom_bass_1;
+                    self.config.virtualizer = self.config.custom_virt_1;
+                    self.show_toast("Loaded Custom 1");
+                } else {
+                    self.config.eq_bands = self.config.custom_eq_2;
+                    self.config.bass_boost = self.config.custom_bass_2;
+                    self.config.virtualizer = self.config.custom_virt_2;
+                    self.show_toast("Loaded Custom 2");
+                }
                 self.save_config();
                 self.emit_apply_eq();
-                self.show_toast(format!("EQ Preset: {}", EQ_PRESET_NAMES[i]));
                 return;
             }
         }
@@ -998,16 +1047,6 @@ impl LauncherEngine {
         }
         if self.layout.map_pick_btn.contains(x, y) {
             self.open_overlay(Overlay::AppPicker(PickerTarget::MapApp));
-            return;
-        }
-        if self.layout.map_auto_toggle.contains(x, y) {
-            self.config.auto_launch_map = !self.config.auto_launch_map;
-            self.save_config();
-            self.show_toast(if self.config.auto_launch_map {
-                "Auto-Open Map on Page 3: ON"
-            } else {
-                "Auto-Open Map on Page 3: OFF"
-            });
             return;
         }
     }
@@ -1392,22 +1431,23 @@ impl LauncherEngine {
 
     fn update_eq_band_from_y(&mut self, band: usize, y: f32) {
         let r = self.layout.eq_sliders[band];
-        let top = r.y + 24.0;
-        let bot = r.bottom() - 28.0;
+        let top = r.y + r.h * 0.10;
+        let bot = r.bottom() - r.h * 0.115;
         let span = (bot - top).max(1.0);
         let norm = (1.0 - ((y - top) / span)).clamp(0.0, 1.0);
         let val = ((norm * 200.0) - 100.0).round() as i32;
         if self.config.eq_bands[band] != val {
             self.config.eq_bands[band] = val;
-            self.config.eq_preset = 6; // Custom
+            self.config.eq_preset = 8; // Unsaved Custom
             self.emit_apply_eq();
         }
     }
 
     fn update_bass_from_x(&mut self, x: f32) {
         let r = self.layout.eq_bass_slider;
-        let left = r.x + 14.0;
-        let right = r.right() - 14.0;
+        let pad = r.h * 0.18;
+        let left = r.x + pad;
+        let right = r.right() - pad;
         let norm = ((x - left) / (right - left).max(1.0)).clamp(0.0, 1.0);
         let val = (norm * 100.0).round() as i32;
         if self.config.bass_boost != val {
@@ -1418,8 +1458,9 @@ impl LauncherEngine {
 
     fn update_virt_from_x(&mut self, x: f32) {
         let r = self.layout.eq_virt_slider;
-        let left = r.x + 14.0;
-        let right = r.right() - 14.0;
+        let pad = r.h * 0.18;
+        let left = r.x + pad;
+        let right = r.right() - pad;
         let norm = ((x - left) / (right - left).max(1.0)).clamp(0.0, 1.0);
         let val = (norm * 100.0).round() as i32;
         if self.config.virtualizer != val {
@@ -1429,16 +1470,14 @@ impl LauncherEngine {
     }
 
     fn emit_apply_eq(&mut self) {
-        let arg = format!(
-            "{},{},{},{},{},{},{}",
-            self.config.eq_bands[0],
-            self.config.eq_bands[1],
-            self.config.eq_bands[2],
-            self.config.eq_bands[3],
-            self.config.eq_bands[4],
-            self.config.bass_boost,
-            self.config.virtualizer
-        );
+        let mut arg = String::with_capacity(64);
+        for i in 0..EQ_BAND_COUNT {
+            arg.push_str(&self.config.eq_bands[i].to_string());
+            arg.push(',');
+        }
+        arg.push_str(&self.config.bass_boost.to_string());
+        arg.push(',');
+        arg.push_str(&self.config.virtualizer.to_string());
         self.push_action(action_kind::APPLY_EQ, arg);
     }
 

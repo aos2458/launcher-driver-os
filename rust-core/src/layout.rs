@@ -2,7 +2,7 @@
 //! (`file_000000008a0492118beabcf90ad6ac08.png`) across ALL screen resolutions and DPIs
 //! (1024x600, 1280x720, 1920x720, 2000x1200, 2400x1080) with ZERO raw-pixel bottlenecks.
 
-use crate::config::{MAX_HOME_SLOTS, MAX_PAGE3_SLOTS};
+use crate::config::{EQ_BAND_COUNT, EQ_PRESET_COUNT, MAX_HOME_SLOTS, MAX_PAGE3_SLOTS};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Rect {
@@ -95,16 +95,18 @@ pub struct Layout {
     pub home_slots: [Rect; MAX_HOME_SLOTS],
     pub home_slot_delete: [Rect; MAX_HOME_SLOTS],
 
-    // --- Page 2 (EQ / DSP) ---
+    // --- Page 2 (13-Band Graphic EQ / DSP + 2 Custom Presets) ---
     pub eq_header_card: Rect,
     pub eq_launch_btn: Rect,
     pub eq_auto_toggle: Rect,
     pub eq_pick_btn: Rect,
     pub eq_panel_card: Rect,
-    pub eq_presets: [Rect; 6],
-    pub eq_sliders: [Rect; 5],
+    pub eq_presets: [Rect; EQ_PRESET_COUNT],
+    pub eq_sliders: [Rect; EQ_BAND_COUNT],
     pub eq_bass_slider: Rect,
     pub eq_virt_slider: Rect,
+    pub eq_save_custom1_btn: Rect,
+    pub eq_save_custom2_btn: Rect,
 
     // --- Page 3 (Map / Navigation & 7-Slot User Custom Grid) ---
     pub map_hero_card: Rect,
@@ -303,35 +305,35 @@ impl Layout {
         let (home_slots, home_slot_delete) = compute_7_slots(home_dock_bg);
 
         // ============================================================
-        // PAGE 2 (EQ / DSP) — Fully Proportional
+        // PAGE 2 (13-BAND GRAPHIC EQ / DSP) — Auto moved to Settings
         // ============================================================
-        let eq_hdr_h = pv_h * 0.20;
+        let eq_hdr_h = pv_h * 0.185;
         let eq_header_card = Rect::new(page_viewport.x, page_viewport.y, page_viewport.w, eq_hdr_h);
 
-        let eq_btn_h = eq_hdr_h * 0.56;
+        let eq_btn_h = eq_hdr_h * 0.58;
         let eq_btn_y = eq_header_card.cy() - eq_btn_h * 0.5;
         let eq_btn_gap = h * 0.015;
-        let eq_launch_w = eq_header_card.w * 0.19;
-        let eq_pick_w = eq_header_card.w * 0.145;
-        let eq_auto_w = eq_header_card.w * 0.15;
+        let eq_launch_w = eq_header_card.w * 0.195;
+        let eq_pick_w = eq_header_card.w * 0.155;
 
         let eq_launch_btn = Rect::new(eq_header_card.right() - eq_launch_w - eq_btn_gap * 1.4, eq_btn_y, eq_launch_w, eq_btn_h);
         let eq_pick_btn = Rect::new(eq_launch_btn.x - eq_pick_w - eq_btn_gap, eq_btn_y, eq_pick_w, eq_btn_h);
-        let eq_auto_toggle = Rect::new(eq_pick_btn.x - eq_auto_w - eq_btn_gap, eq_btn_y, eq_auto_w, eq_btn_h);
+        let eq_auto_toggle = Rect::default();
 
         let eq_panel_card = Rect::new(
             page_viewport.x,
-            eq_header_card.bottom() + v_gap * 0.85,
+            eq_header_card.bottom() + v_gap * 0.78,
             page_viewport.w,
-            (pv_h - eq_hdr_h - v_gap * 0.85).max(120.0),
+            (pv_h - eq_hdr_h - v_gap * 0.78).max(140.0),
         );
 
-        let preset_pad = eq_panel_card.h * 0.05;
-        let preset_h = eq_panel_card.h * 0.135;
-        let preset_gap = h * 0.014;
-        let preset_w = (eq_panel_card.w - preset_pad * 2.0 - preset_gap * 5.0) / 6.0;
-        let mut eq_presets = [Rect::default(); 6];
-        for i in 0..6 {
+        let preset_pad = eq_panel_card.h * 0.045;
+        let preset_h = eq_panel_card.h * 0.132;
+        let preset_gap = (h * 0.011).max(6.0);
+        let preset_w = (eq_panel_card.w - preset_pad * 2.0 - preset_gap * (EQ_PRESET_COUNT as f32 - 1.0))
+            / EQ_PRESET_COUNT as f32;
+        let mut eq_presets = [Rect::default(); EQ_PRESET_COUNT];
+        for i in 0..EQ_PRESET_COUNT {
             eq_presets[i] = Rect::new(
                 eq_panel_card.x + preset_pad + i as f32 * (preset_w + preset_gap),
                 eq_panel_card.y + preset_pad,
@@ -340,12 +342,13 @@ impl Layout {
             );
         }
 
-        let sliders_top = eq_presets[0].bottom() + preset_pad * 1.1;
-        let sliders_h = (eq_panel_card.bottom() - sliders_top - preset_pad).max(80.0);
-        let bands_w = (eq_panel_card.w - preset_pad * 2.0) * 0.67;
-        let band_slot_w = bands_w / 5.0;
-        let mut eq_sliders = [Rect::default(); 5];
-        for i in 0..5 {
+        let sliders_top = eq_presets[0].bottom() + preset_pad * 0.95;
+        let sliders_h = (eq_panel_card.bottom() - sliders_top - preset_pad).max(100.0);
+        let inner_w = eq_panel_card.w - preset_pad * 2.0;
+        let bands_w = inner_w * 0.755;
+        let band_slot_w = bands_w / EQ_BAND_COUNT as f32;
+        let mut eq_sliders = [Rect::default(); EQ_BAND_COUNT];
+        for i in 0..EQ_BAND_COUNT {
             eq_sliders[i] = Rect::new(
                 eq_panel_card.x + preset_pad + i as f32 * band_slot_w,
                 sliders_top,
@@ -354,11 +357,20 @@ impl Layout {
             );
         }
 
-        let extra_x = eq_panel_card.x + preset_pad + bands_w + preset_pad * 1.2;
-        let extra_w = (eq_panel_card.right() - extra_x - preset_pad).max(100.0);
-        let extra_h = (sliders_h - preset_pad) * 0.5;
+        let col_gap = (preset_pad * 0.90).max(10.0);
+        let extra_x = eq_panel_card.x + preset_pad + bands_w + col_gap;
+        let extra_w = (eq_panel_card.right() - extra_x - preset_pad).max(120.0);
+        let right_gap = (preset_pad * 0.70).max(8.0);
+        let save_h = (sliders_h * 0.195).max(36.0);
+        let extra_h = ((sliders_h - save_h - right_gap * 2.0) * 0.5).max(48.0);
         let eq_bass_slider = Rect::new(extra_x, sliders_top, extra_w, extra_h);
-        let eq_virt_slider = Rect::new(extra_x, sliders_top + extra_h + preset_pad, extra_w, extra_h);
+        let eq_virt_slider = Rect::new(extra_x, eq_bass_slider.bottom() + right_gap, extra_w, extra_h);
+
+        let save_y = eq_virt_slider.bottom() + right_gap;
+        let save_gap = (extra_w * 0.045).max(6.0);
+        let save_w = (extra_w - save_gap) * 0.5;
+        let eq_save_custom1_btn = Rect::new(extra_x, save_y, save_w, save_h);
+        let eq_save_custom2_btn = Rect::new(extra_x + save_w + save_gap, save_y, save_w, save_h);
 
         // ============================================================
         // PAGE 3 (FULL-HEIGHT MAP / NAVIGATION & GPS SPEEDOMETER)
@@ -389,12 +401,7 @@ impl Layout {
             half_btn_w,
             m_btn_h,
         );
-        let map_auto_toggle = Rect::new(
-            m_right_x + m_right_w * 0.60,
-            map_hero_card.y + map_pad,
-            m_right_w * 0.40,
-            pv_h * 0.135,
-        );
+        let map_auto_toggle = Rect::default();
 
         let page3_dock_bg = Rect::default();
         let page3_slots = [Rect::default(); MAX_PAGE3_SLOTS];
@@ -468,6 +475,8 @@ impl Layout {
             eq_sliders,
             eq_bass_slider,
             eq_virt_slider,
+            eq_save_custom1_btn,
+            eq_save_custom2_btn,
             map_hero_card,
             map_speedo_area,
             map_launch_btn,

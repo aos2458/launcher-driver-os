@@ -352,7 +352,7 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetLayoutR
 ) -> jint {
     let buf = with_engine(|e| {
         let l = &e.layout;
-        let mut v = Vec::with_capacity(360);
+        let mut v = Vec::with_capacity(452);
         push_rect(&mut v, l.sidebar);
         for i in 0..8 {
             if i < l.sidebar_items.len() {
@@ -397,11 +397,11 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetLayoutR
         push_rect(&mut v, l.eq_auto_toggle);
         push_rect(&mut v, l.eq_pick_btn);
         push_rect(&mut v, l.eq_panel_card);
-        for r in l.eq_presets {
-            push_rect(&mut v, r);
+        for i in 0..6 {
+            push_rect(&mut v, l.eq_presets[i]);
         }
-        for r in l.eq_sliders {
-            push_rect(&mut v, r);
+        for i in 0..5 {
+            push_rect(&mut v, l.eq_sliders[i]);
         }
         push_rect(&mut v, l.eq_bass_slider);
         push_rect(&mut v, l.eq_virt_slider);
@@ -421,6 +421,16 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetLayoutR
         push_rect(&mut v, l.modal_close_btn);
         push_rect(&mut v, l.modal_content);
         push_rect(&mut v, l.info_bt_call_btn);
+        // Contiguous 13-band EQ rects appended at [360..452] so existing [0..360] offsets stay unchanged:
+        // [360..412] eq_sliders[0..13], [412..444] eq_presets[0..8], [444..448] save_c1, [448..452] save_c2
+        for r in l.eq_sliders {
+            push_rect(&mut v, r);
+        }
+        for r in l.eq_presets {
+            push_rect(&mut v, r);
+        }
+        push_rect(&mut v, l.eq_save_custom1_btn);
+        push_rect(&mut v, l.eq_save_custom2_btn);
         v
     });
     write_float_array(env, out_arr, &buf)
@@ -537,6 +547,20 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetFrameSt
             if e.is_media_seeking() { 1 } else { 0 },
             pos_sec,
             dur_sec,
+            // Contiguous 13-band EQ gains [36..49] (-100..+100)
+            e.config.eq_bands[0],
+            e.config.eq_bands[1],
+            e.config.eq_bands[2],
+            e.config.eq_bands[3],
+            e.config.eq_bands[4],
+            e.config.eq_bands[5],
+            e.config.eq_bands[6],
+            e.config.eq_bands[7],
+            e.config.eq_bands[8],
+            e.config.eq_bands[9],
+            e.config.eq_bands[10],
+            e.config.eq_bands[11],
+            e.config.eq_bands[12],
         ];
         (f, i)
     });
@@ -917,7 +941,13 @@ mod tests {
             l.map_hero_card.h,
             l.page_viewport.h
         );
-        assert!(l.map_auto_toggle.bottom() < l.map_launch_btn.y);
+        // Page 2 & Page 3 Auto buttons removed from main pages (moved exclusively to Settings)
+        assert_eq!(l.eq_auto_toggle.w, 0.0);
+        assert_eq!(l.eq_auto_toggle.h, 0.0);
+        assert_eq!(l.map_auto_toggle.w, 0.0);
+        assert_eq!(l.map_auto_toggle.h, 0.0);
+        assert_eq!(l.eq_sliders.len(), 13);
+        assert_eq!(l.eq_presets.len(), 8);
         assert!(l.map_launch_btn.right() < l.map_pick_btn.x);
     }
 
@@ -1228,5 +1258,134 @@ mod tests {
         let replay = engine.pop_action().expect("Expected MEDIA_SEEK replay action");
         assert_eq!(replay.kind, state::action_kind::MEDIA_SEEK);
         assert_eq!(replay.arg, "0");
+    }
+
+    #[test]
+    fn test_eq_13_band_custom_presets_and_settings_auto_toggles() {
+        // 1. Verify 13-band EQ labels match exact user specification
+        assert_eq!(
+            state::EQ_BAND_LABELS,
+            [
+                "50Hz", "80Hz", "125Hz", "200Hz", "315Hz", "630Hz", "1kHz",
+                "1.6kHz", "2.5kHz", "4kHz", "6.3kHz", "10kHz", "16kHz",
+            ]
+        );
+
+        // 2. Verify geometry across all automotive screens: 13 sliders + 8 presets + Save C1/C2 + NO Auto on pages
+        for &(w, h, d) in &[
+            (1024.0_f32, 600.0_f32, 1.0_f32),
+            (1280.0, 720.0, 1.5),
+            (1575.0, 836.0, 2.0),
+            (1920.0, 1080.0, 2.0),
+            (2400.0, 1080.0, 2.5),
+        ] {
+            let l = layout::Layout::compute(w, h, d);
+            assert_eq!(l.eq_auto_toggle.w, 0.0, "{}x{}: Page 2 Auto must be removed", w, h);
+            assert_eq!(l.map_auto_toggle.w, 0.0, "{}x{}: Page 3 Auto must be removed", w, h);
+            assert!(l.eq_pick_btn.right() < l.eq_launch_btn.x);
+            for i in 0..7 {
+                assert!(l.eq_presets[i].right() < l.eq_presets[i + 1].x);
+            }
+            for i in 0..12 {
+                assert!(l.eq_sliders[i].right() <= l.eq_sliders[i + 1].x + 0.5);
+            }
+            assert!(l.eq_sliders[12].right() < l.eq_bass_slider.x);
+            assert!(l.eq_bass_slider.bottom() < l.eq_virt_slider.y);
+            assert!(l.eq_virt_slider.bottom() < l.eq_save_custom1_btn.y);
+            assert!(l.eq_save_custom1_btn.right() < l.eq_save_custom2_btn.x);
+            assert!(l.eq_save_custom2_btn.bottom() <= l.eq_panel_card.bottom() + 0.5);
+        }
+
+        // 3. Test tuning 13 bands, saving Custom 1 & Custom 2, loading presets, and config roundtrip
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1280.0, 720.0, 1.5);
+        engine.pager.snap_to(1);
+        for _ in 0..40 {
+            engine.tick(0.016, 100);
+        }
+        while engine.pop_action().is_some() {}
+
+        // Drag band 0 (50Hz) near top (+100) and drag horizontally across band 12 (16kHz) near bottom (-100)
+        let s0 = engine.layout.eq_sliders[0];
+        let s12 = engine.layout.eq_sliders[12];
+        engine.on_touch(0, s0.cx(), s0.y + 4.0, 200);
+        engine.on_touch(2, s0.cx(), s0.y + 4.0, 230);
+        assert_eq!(engine.config.eq_bands[0], 100);
+        assert_eq!(engine.config.eq_preset, 8);
+
+        let eq_act = engine.pop_action().expect("Expected APPLY_EQ action");
+        assert_eq!(eq_act.kind, state::action_kind::APPLY_EQ);
+        assert_eq!(eq_act.arg.split(',').count(), 15, "APPLY_EQ must carry 13 bands + bass + virt");
+
+        engine.on_touch(0, s12.cx(), s12.bottom() - 4.0, 300);
+        engine.on_touch(2, s12.cx(), s12.bottom() - 4.0, 330);
+        assert_eq!(engine.config.eq_bands[12], -100);
+        engine.config.bass_boost = 77;
+        engine.config.virtualizer = 44;
+
+        // Tap Save C1
+        let sc1 = engine.layout.eq_save_custom1_btn;
+        engine.on_touch(0, sc1.cx(), sc1.cy(), 400);
+        engine.on_touch(2, sc1.cx(), sc1.cy(), 440);
+        assert_eq!(engine.config.eq_preset, 6);
+        assert_eq!(engine.config.custom_eq_1[0], 100);
+        assert_eq!(engine.config.custom_eq_1[12], -100);
+        assert_eq!(engine.config.custom_bass_1, 77);
+        assert_eq!(engine.config.custom_virt_1, 44);
+
+        // Tap Flat (preset 0) -> resets bands to 0
+        let flat = engine.layout.eq_presets[0];
+        engine.on_touch(0, flat.cx(), flat.cy(), 500);
+        engine.on_touch(2, flat.cx(), flat.cy(), 540);
+        assert_eq!(engine.config.eq_preset, 0);
+        assert_eq!(engine.config.eq_bands, [0; 13]);
+
+        // Tune band 6 (1kHz) to +100 and save to Custom 2
+        let s6 = engine.layout.eq_sliders[6];
+        engine.on_touch(0, s6.cx(), s6.y + 4.0, 600);
+        engine.on_touch(2, s6.cx(), s6.y + 4.0, 630);
+        engine.config.bass_boost = 22;
+        engine.config.virtualizer = 88;
+        let sc2 = engine.layout.eq_save_custom2_btn;
+        engine.on_touch(0, sc2.cx(), sc2.cy(), 700);
+        engine.on_touch(2, sc2.cx(), sc2.cy(), 740);
+        assert_eq!(engine.config.eq_preset, 7);
+
+        // Tap Custom 1 preset pill -> restores Custom 1 profile completely
+        let c1_pill = engine.layout.eq_presets[6];
+        engine.on_touch(0, c1_pill.cx(), c1_pill.cy(), 800);
+        engine.on_touch(2, c1_pill.cx(), c1_pill.cy(), 840);
+        assert_eq!(engine.config.eq_preset, 6);
+        assert_eq!(engine.config.eq_bands[0], 100);
+        assert_eq!(engine.config.eq_bands[6], 0);
+        assert_eq!(engine.config.eq_bands[12], -100);
+        assert_eq!(engine.config.bass_boost, 77);
+        assert_eq!(engine.config.virtualizer, 44);
+
+        // Tap Custom 2 preset pill -> restores Custom 2 profile completely
+        let c2_pill = engine.layout.eq_presets[7];
+        engine.on_touch(0, c2_pill.cx(), c2_pill.cy(), 900);
+        engine.on_touch(2, c2_pill.cx(), c2_pill.cy(), 940);
+        assert_eq!(engine.config.eq_preset, 7);
+        assert_eq!(engine.config.eq_bands[6], 100);
+        assert_eq!(engine.config.eq_bands[0], 0);
+        assert_eq!(engine.config.bass_boost, 22);
+        assert_eq!(engine.config.virtualizer, 88);
+
+        // Config serialize/deserialize preserves both Custom 1 & Custom 2 + all 13 bands
+        let raw = engine.config.serialize();
+        let loaded = LauncherConfig::deserialize(&raw);
+        assert_eq!(loaded.custom_eq_1[0], 100);
+        assert_eq!(loaded.custom_eq_1[12], -100);
+        assert_eq!(loaded.custom_bass_1, 77);
+        assert_eq!(loaded.custom_virt_1, 44);
+        assert_eq!(loaded.custom_eq_2[6], 100);
+        assert_eq!(loaded.custom_bass_2, 22);
+        assert_eq!(loaded.custom_virt_2, 88);
+
+        // Settings overlay STILL exposes TOGGLE_AUTO_DSP (200) and TOGGLE_AUTO_MAP (202)
+        let (items, _) = engine.compute_settings_layout();
+        assert!(items.iter().any(|it| it.id == state::settings_id::TOGGLE_AUTO_DSP));
+        assert!(items.iter().any(|it| it.id == state::settings_id::TOGGLE_AUTO_MAP));
     }
 }
