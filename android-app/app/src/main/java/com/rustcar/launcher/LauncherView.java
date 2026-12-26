@@ -88,6 +88,7 @@ public final class LauncherView extends View {
     private Bitmap albumArtBitmap;
     private LinearGradient leftRailGrad;
     private LinearGradient mediaGlassGrad;
+    private LinearGradient heroFullGlassGrad;
     private LinearGradient tileGlassGrad;
     private LinearGradient dockGlassGrad;
     private LinearGradient slotDividerGrad;
@@ -174,6 +175,10 @@ public final class LauncherView extends View {
                 0, rects[89], 0, rects[89] + rects[91],
                 0x22FFFFFF, 0x16070B12, Shader.TileMode.CLAMP);
 
+        heroFullGlassGrad = new LinearGradient(
+                0, rects[265], 0, rects[265] + rects[267],
+                0x22FFFFFF, 0x16070B12, Shader.TileMode.CLAMP);
+
         tileGlassGrad = new LinearGradient(
                 0, rects[117], 0, rects[125] + rects[127],
                 0x1EFFFFFF, 0x20070B12, Shader.TileMode.CLAMP);
@@ -223,7 +228,6 @@ public final class LauncherView extends View {
                 parseSlotLine(22 + i < lines.length ? lines[22 + i] : "", page3Pkgs, page3Labels, i);
             }
             bridge.prewarmIcons(homePkgs);
-            bridge.prewarmIcons(page3Pkgs);
         }
         if (iState[1] == 1) {
             settingsItemCount = NativeBridge.nativeGetSettingsItems(settingsItems) / 5;
@@ -1613,29 +1617,33 @@ public final class LauncherView extends View {
     }
 
     // -------------------------------------------------------------------------
-    // PAGE 3: MAP / NAVIGATION & 7-SLOT DIVIDED USER GRID
+    // PAGE 3: FULL-HEIGHT MAP / NAVIGATION & GPS SPEEDOMETER
     // -------------------------------------------------------------------------
 
     private void drawPage3MapApps(Canvas canvas) {
         setRect(rTmp, 264);
         float cardH = rTmp.height();
-        drawSmokedGlass(canvas, rTmp, cardH * 0.052f, mediaGlassGrad, 0x45FFFFFF);
+        drawSmokedGlass(canvas, rTmp, cardH * 0.036f, heroFullGlassGrad, 0x34FFFFFF);
 
+        // Left: Expanded GPS Speedometer Gauge
         setRect(rTmp2, 268);
-        strokePaint.setColor(0x28FFFFFF);
+        float divX = rTmp2.right + cardH * 0.034f;
+        strokePaint.setShader(null);
+        strokePaint.setColor(0x26FFFFFF);
         strokePaint.setStrokeWidth(Math.max(1f, 1.2f * sc));
-        canvas.drawLine(rTmp2.right + cardH * 0.04f, rTmp.top + cardH * 0.06f,
-                rTmp2.right + cardH * 0.04f, rTmp.bottom - cardH * 0.06f, strokePaint);
+        canvas.drawLine(divX, rTmp.top + cardH * 0.06f, divX, rTmp.bottom - cardH * 0.06f, strokePaint);
 
         int speed = Math.round(fState[3]);
         int compassIdx = Math.round(((fState[4] % 360f) + 360f) % 360f / 45f) % 8;
         boolean hasFix = iState[14] == 1;
 
-        float gR = Math.min(rTmp2.width(), rTmp2.height()) * 0.41f;
-        float gCx = rTmp2.centerX(), gCy = rTmp2.centerY() + 4f * sc;
+        float gR = Math.min(rTmp2.width(), rTmp2.height()) * 0.385f;
+        float gCx = rTmp2.centerX();
+        float gCy = rTmp2.centerY() + cardH * 0.01f;
         rTmp3.set(gCx - gR, gCy - gR, gCx + gR, gCy + gR);
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
         strokePaint.setColor(0x28FFFFFF);
-        strokePaint.setStrokeWidth(Math.max(2.2f, 2.8f * sc));
+        strokePaint.setStrokeWidth(Math.max(2.6f, gR * 0.028f));
         canvas.drawArc(rTmp3, 140, 260, false, strokePaint);
         float sweep = Math.min(260f, (fState[3] / 180f) * 260f);
         if (sweep > 1f) {
@@ -1644,32 +1652,37 @@ public final class LauncherView extends View {
         }
 
         textPaint.setTextAlign(Paint.Align.CENTER);
-        textPaint.setColor(0x98D2DCE6);
-        textPaint.setTextSize(rTmp2.height() * 0.065f);
+        textPaint.setTypeface(tfRegular);
+        textPaint.setColor(0xB8D2DCE6);
+        textPaint.setTextSize(rTmp2.height() * 0.052f);
         canvas.drawText(hasFix ? ("GPS  •  " + COMPASS_DIRS[compassIdx]) : "GPS STANDBY",
-                gCx, rTmp2.top + rTmp2.height() * 0.09f, textPaint);
+                gCx, rTmp2.top + rTmp2.height() * 0.075f, textPaint);
 
         textPaint.setTypeface(tfLight);
         textPaint.setColor(0xFFFFFFFF);
-        textPaint.setTextSize(rTmp2.height() * 0.36f);
+        textPaint.setTextSize(rTmp2.height() * 0.30f);
         canvas.drawText(String.valueOf(speed), gCx, gCy + textPaint.getTextSize() * 0.28f, textPaint);
         textPaint.setTypeface(tfRegular);
 
-        textPaint.setColor(0xA8C8D2DC);
-        textPaint.setTextSize(rTmp2.height() * 0.085f);
-        canvas.drawText("km/h", gCx, gCy + gR * 0.72f, textPaint);
+        textPaint.setColor(0xB8C8D2DC);
+        textPaint.setTextSize(rTmp2.height() * 0.072f);
+        canvas.drawText("km/h", gCx, gCy + gR * 0.56f, textPaint);
 
-        textPaint.setColor(0x78B0BAC4);
-        textPaint.setTextSize(rTmp2.height() * 0.062f);
-        canvas.drawText(strSnap[12], gCx, rTmp2.bottom - 4f * sc, textPaint);
+        textPaint.setColor(0x8CB0BAC4);
+        textPaint.setTextSize(rTmp2.height() * 0.052f);
+        canvas.drawText(strSnap[12], gCx, rTmp2.bottom - rTmp2.height() * 0.025f, textPaint);
 
-        float rx = rTmp2.right + cardH * 0.09f;
-        float iconSz = cardH * 0.28f;
-        rTmp2.set(rx, rTmp.top + cardH * 0.09f, rx + iconSz, rTmp.top + cardH * 0.09f + iconSz);
+        // Right: Navigation App Header + Telemetry Strip + Launch/Change Controls
+        float rx = rects[272];
+        float rRight = rects[276] + rects[278];
+        float iconSz = cardH * 0.20f;
+        float headerTop = rects[281];
+        rTmp2.set(rx, headerTop, rx + iconSz, headerTop + iconSz);
         Bitmap mapIcon = bridge.getAppIcon(strSnap[10]);
         if (mapIcon != null && !mapIcon.isRecycled()) {
             canvas.drawBitmap(mapIcon, null, rTmp2, bmpPaint);
         } else {
+            fillPaint.setShader(null);
             fillPaint.setColor(0x24FFFFFF);
             canvas.drawRoundRect(rTmp2, iconSz * 0.20f, iconSz * 0.20f, fillPaint);
             strokePaint.setColor(0xE8FFFFFF);
@@ -1684,28 +1697,61 @@ public final class LauncherView extends View {
             canvas.drawPath(pathTmp, strokePaint);
         }
 
+        float lblX = rTmp2.right + cardH * 0.04f;
         textPaint.setTextAlign(Paint.Align.LEFT);
         textPaint.setColor(0x98CFD6DE);
-        textPaint.setTextSize(cardH * 0.055f);
-        canvas.drawText("Navigation / Map", rTmp2.right + cardH * 0.05f, rTmp2.top + iconSz * 0.36f, textPaint);
+        textPaint.setTextSize(cardH * 0.042f);
+        canvas.drawText("Navigation / Map", lblX, rTmp2.top + iconSz * 0.36f, textPaint);
 
         textPaint.setColor(0xFFFFFFFF);
-        textPaint.setTextSize(cardH * 0.088f);
-        float maxW = Math.max(80f, rects[280] - (rTmp2.right + cardH * 0.05f) - 12f * sc);
+        textPaint.setTextSize(cardH * 0.068f);
+        float maxW = Math.max(80f, rects[280] - lblX - 14f * sc);
         CharSequence ellMap = TextUtils.ellipsize(strSnap[11], textPaint, maxW, TextUtils.TruncateAt.END);
-        canvas.drawText(ellMap, 0, ellMap.length(), rTmp2.right + cardH * 0.05f, rTmp2.top + iconSz * 0.80f, textPaint);
+        canvas.drawText(ellMap, 0, ellMap.length(), lblX, rTmp2.top + iconSz * 0.78f, textPaint);
 
         boolean autoMap = iState[16] == 1;
         setRect(rTmp2, 280);
         drawGlassButton(canvas, rTmp2, autoMap ? "Auto: ON" : "Auto: OFF", autoMap, false);
+
+        // Middle Telemetry Strip utilizing the expanded height cleanly
+        float stripTop = headerTop + iconSz + cardH * 0.075f;
+        float stripBot = rects[273] - cardH * 0.075f;
+        if (stripBot - stripTop > 56f * sc) {
+            rTmp2.set(rx, stripTop, rRight, stripBot);
+            float sh = rTmp2.height();
+            fillPaint.setShader(null);
+            fillPaint.setColor(0x14FFFFFF);
+            canvas.drawRoundRect(rTmp2, sh * 0.14f, sh * 0.14f, fillPaint);
+            strokePaint.setColor(0x24FFFFFF);
+            strokePaint.setStrokeWidth(Math.max(1f, 1.1f * sc));
+            canvas.drawRoundRect(rTmp2, sh * 0.14f, sh * 0.14f, strokePaint);
+
+            float midDiv = rTmp2.left + rTmp2.width() * 0.36f;
+            canvas.drawLine(midDiv, rTmp2.top + sh * 0.18f, midDiv, rTmp2.bottom - sh * 0.18f, strokePaint);
+
+            float pad = Math.min(sh * 0.18f, rTmp2.width() * 0.036f);
+            textPaint.setTextAlign(Paint.Align.LEFT);
+            textPaint.setColor(0x98C8D4E0);
+            textPaint.setTextSize(Math.min(sh * 0.155f, rTmp2.width() * 0.032f));
+            canvas.drawText("HEADING", rTmp2.left + pad, rTmp2.top + sh * 0.35f, textPaint);
+            canvas.drawText("GPS POSITION", midDiv + pad, rTmp2.top + sh * 0.35f, textPaint);
+
+            textPaint.setColor(0xFFFFFFFF);
+            textPaint.setTextSize(Math.min(sh * 0.25f, rTmp2.width() * 0.052f));
+            String headingStr = hasFix ? (COMPASS_DIRS[compassIdx] + "  " + Math.round(((fState[4] % 360f) + 360f) % 360f) + "°") : "Standby";
+            canvas.drawText(headingStr, rTmp2.left + pad, rTmp2.bottom - sh * 0.23f, textPaint);
+
+            textPaint.setColor(hasFix ? 0xFF38C4FF : 0xB8C8D4E0);
+            textPaint.setTextSize(Math.min(sh * 0.195f, rTmp2.width() * 0.044f));
+            CharSequence ellCoord = TextUtils.ellipsize(strSnap[12], textPaint, Math.max(60f, rTmp2.right - midDiv - pad * 2.0f), TextUtils.TruncateAt.END);
+            canvas.drawText(ellCoord, 0, ellCoord.length(), midDiv + pad, rTmp2.bottom - sh * 0.24f, textPaint);
+        }
 
         setRect(rTmp2, 272);
         drawGlassButton(canvas, rTmp2, "Launch Map", true, true);
 
         setRect(rTmp2, 276);
         drawGlassButton(canvas, rTmp2, "Change Map App", false, false);
-
-        drawSevenSlotDock(canvas, 284, 288, 316, page3Pkgs, page3Labels, iState[3] == 1);
     }
 
     // -------------------------------------------------------------------------
@@ -1910,13 +1956,13 @@ public final class LauncherView extends View {
             case 202: active = iState[16] == 1; label = "Auto-Open Map on Page 3: " + (active ? "ON" : "OFF"); break;
             case 203: label = "Map App: " + strSnap[11]; break;
             case 300: label = "Edit Home Grid (" + iState[30] + "/7)"; break;
-            case 301: label = "Edit Page 3 Grid (" + iState[31] + "/7)"; break;
+            case 301: label = "Refresh Weather"; break;
             case 302: active = iState[17] == 1; label = "Clock: " + (active ? "24H" : "12H"); break;
             case 303: active = iState[18] == 1; label = "Temp: " + (active ? "°C" : "°F"); break;
             case 304: label = "Set Default Home"; break;
             case 305: label = "Media Access"; break;
             case 306: label = "Android Settings"; break;
-            case 307: label = "Reset Grids"; break;
+            case 307: label = "Reset Home Grid"; break;
             default:  label = ""; break;
         }
         drawGlassButton(c, r, label, active, false);
@@ -2043,8 +2089,14 @@ public final class LauncherView extends View {
 
         textPaint.setTextAlign(Paint.Align.CENTER);
         textPaint.setColor(0xFFFFFFFF);
-        textPaint.setTextSize(r.height() * 0.34f);
-        CharSequence ell = TextUtils.ellipsize(label, textPaint, r.width() - 16f * sc, TextUtils.TruncateAt.END);
+        float maxTextSz = Math.min(r.height() * 0.32f, 30f * sc);
+        textPaint.setTextSize(maxTextSz);
+        float availW = Math.max(20f, r.width() - 24f * sc);
+        float measured = textPaint.measureText(label);
+        if (measured > availW && measured > 1f) {
+            textPaint.setTextSize(Math.max(12f * sc, maxTextSz * (availW / measured)));
+        }
+        CharSequence ell = TextUtils.ellipsize(label, textPaint, availW, TextUtils.TruncateAt.END);
         canvasDrawCenteredText(c, ell.toString(), r.centerX(), r.centerY());
     }
 

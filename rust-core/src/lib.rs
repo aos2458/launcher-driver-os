@@ -871,6 +871,24 @@ mod tests {
         // 6. All 7 home dock slots tile dock width edge-to-edge without gaps
         let sum_w: f32 = l.home_slots.iter().map(|s| s.w).sum();
         assert!((sum_w - l.home_dock_bg.w).abs() < 1.0);
+
+        // 7. Page 3 bottom dock removed; map_hero_card expands to full viewport height
+        assert_eq!(l.page3_dock_bg.w, 0.0);
+        assert_eq!(l.page3_dock_bg.h, 0.0);
+        assert!(
+            (l.map_hero_card.y - l.page_viewport.y).abs() < 1.0,
+            "map_hero_card y {} vs viewport y {}",
+            l.map_hero_card.y,
+            l.page_viewport.y
+        );
+        assert!(
+            (l.map_hero_card.h - l.page_viewport.h).abs() < 1.0,
+            "map_hero_card h {} should fill viewport h {}",
+            l.map_hero_card.h,
+            l.page_viewport.h
+        );
+        assert!(l.map_auto_toggle.bottom() < l.map_launch_btn.y);
+        assert!(l.map_launch_btn.right() < l.map_pick_btn.x);
     }
 
     #[test]

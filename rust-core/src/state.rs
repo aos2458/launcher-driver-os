@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use crate::config::{
     AppSlot, BgMode, LauncherConfig, INTERNAL_ANDROID_AUTO_PKG, INTERNAL_BT_AUDIO_PKG,
     INTERNAL_CARPLAY_PKG, INTERNAL_DAB_PKG, INTERNAL_PHONE_PKG, INTERNAL_RADIO_PKG,
-    INTERNAL_SETTINGS_PKG, MAX_HOME_SLOTS, MAX_PAGE3_SLOTS,
+    INTERNAL_SETTINGS_PKG, MAX_HOME_SLOTS,
 };
 use crate::dsp_matcher::{
     build_default_home_slots, build_default_page3_slots, detect_best_dsp_app, detect_best_map_app,
@@ -609,16 +609,12 @@ impl LauncherEngine {
     }
 
     fn handle_long_press(&mut self, x: f32, y: f32) {
-        // Long press inside App Drawer pins app to current page's 7-slot grid!
+        // Long press inside App Drawer pins app to the Home 7-slot grid!
         if self.overlay == Overlay::AppDrawer {
             if let Some(app_idx) = self.hit_app_grid_item(x, y) {
                 if let Some(app) = self.installed_apps.get(app_idx).cloned() {
                     let slot = AppSlot::new(app.package_name, app.label.clone());
-                    let res = if self.pager.target_page == 2 {
-                        self.config.add_to_first_empty_page3_slot(slot)
-                    } else {
-                        self.config.add_to_first_empty_home_slot(slot)
-                    };
+                    let res = self.config.add_to_first_empty_home_slot(slot);
                     match res {
                         Ok(idx) => {
                             self.save_config();
@@ -637,16 +633,9 @@ impl LauncherEngine {
             return;
         }
 
-        // Long press on Page 1 Home Dock or Page 3 Dock toggles Edit Mode!
+        // Long press on Page 1 Home Dock toggles Edit Mode!
         let page = self.pager.target_page;
         if page == 0 && self.layout.home_dock_bg.contains(x, y) {
-            self.edit_mode = !self.edit_mode;
-            self.show_toast(if self.edit_mode {
-                "Edit Mode: Tap X to remove or + to add (Max 7)"
-            } else {
-                "Edit Mode finished"
-            });
-        } else if page == 2 && self.layout.page3_dock_bg.contains(x, y) {
             self.edit_mode = !self.edit_mode;
             self.show_toast(if self.edit_mode {
                 "Edit Mode: Tap X to remove or + to add (Max 7)"
@@ -908,42 +897,6 @@ impl LauncherEngine {
                 "Auto-Open Map on Page 3: OFF"
             });
             return;
-        }
-
-        // Fixed 7-Slot User Custom App Grid on Page 3
-        for i in 0..MAX_PAGE3_SLOTS {
-            if self.edit_mode
-                && self.config.page3_slots[i].is_some()
-                && self.layout.page3_slot_delete[i].contains(x, y)
-            {
-                self.config.page3_slots[i] = None;
-                self.save_config();
-                self.show_toast(format!(
-                    "Removed slot {} ({}/7 used)",
-                    i + 1,
-                    self.config.page3_slot_count()
-                ));
-                return;
-            }
-            if self.layout.page3_slots[i].contains(x, y) {
-                if self.edit_mode {
-                    self.open_overlay(Overlay::AppPicker(PickerTarget::Page3Slot(i)));
-                    return;
-                }
-                match self.config.page3_slots[i].clone() {
-                    Some(slot) => {
-                        self.launch_dock_slot(
-                            &slot.package_name,
-                            &slot.label,
-                            PickerTarget::Page3Slot(i),
-                        );
-                    }
-                    None => {
-                        self.open_overlay(Overlay::AppPicker(PickerTarget::Page3Slot(i)));
-                    }
-                }
-                return;
-            }
         }
     }
 
@@ -1290,9 +1243,8 @@ impl LauncherEngine {
             }
             settings_id::EDIT_PAGE3_GRID => {
                 self.overlay = Overlay::None;
-                self.pager.snap_to(2);
-                self.edit_mode = true;
-                self.show_toast("Edit Page 3 Grid (Max 7 slots)");
+                self.show_toast("Refreshing weather...");
+                self.push_action(action_kind::REFRESH_WEATHER, String::new());
             }
             settings_id::TOGGLE_24H => {
                 self.config.use_24h = !self.config.use_24h;

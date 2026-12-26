@@ -361,42 +361,44 @@ impl Layout {
         let eq_virt_slider = Rect::new(extra_x, sliders_top + extra_h + preset_pad, extra_w, extra_h);
 
         // ============================================================
-        // PAGE 3 (MAP / NAVIGATION & 7-SLOT USER CUSTOM GRID)
+        // PAGE 3 (FULL-HEIGHT MAP / NAVIGATION & GPS SPEEDOMETER)
         // ============================================================
-        let map_hero_card = Rect::new(page_viewport.x, page_viewport.y, page_viewport.w, upper_h);
-        let map_pad = upper_h * 0.06;
+        let map_hero_card = Rect::new(page_viewport.x, page_viewport.y, page_viewport.w, pv_h);
+        let map_pad = pv_h * 0.062;
         let map_speedo_area = Rect::new(
             map_hero_card.x + map_pad,
             map_hero_card.y + map_pad,
-            map_hero_card.w * 0.38,
+            map_hero_card.w * 0.42,
             map_hero_card.h - map_pad * 2.0,
         );
 
-        let m_right_x = map_speedo_area.right() + map_pad * 1.5;
-        let m_right_w = (map_hero_card.right() - m_right_x - map_pad * 1.2).max(140.0);
-        let m_btn_h = upper_h * 0.23;
-        let m_gap = h * 0.018;
+        let m_right_x = map_speedo_area.right() + map_pad * 1.35;
+        let m_right_w = (map_hero_card.right() - m_right_x - map_pad * 1.15).max(160.0);
+        let m_btn_h = pv_h * 0.160;
+        let m_gap = h * 0.022;
+        let half_btn_w = (m_right_w - m_gap) * 0.50;
         let map_launch_btn = Rect::new(
             m_right_x,
-            map_hero_card.bottom() - m_btn_h - map_pad * 1.1,
-            m_right_w * 0.55,
+            map_hero_card.bottom() - m_btn_h - map_pad,
+            half_btn_w,
             m_btn_h,
         );
         let map_pick_btn = Rect::new(
             map_launch_btn.right() + m_gap,
             map_launch_btn.y,
-            m_right_w * 0.45 - m_gap,
+            half_btn_w,
             m_btn_h,
         );
         let map_auto_toggle = Rect::new(
-            m_right_x + m_right_w * 0.58,
-            map_hero_card.y + map_pad * 1.1,
-            m_right_w * 0.42,
-            upper_h * 0.17,
+            m_right_x + m_right_w * 0.60,
+            map_hero_card.y + map_pad,
+            m_right_w * 0.40,
+            pv_h * 0.135,
         );
 
-        let page3_dock_bg = Rect::new(page_viewport.x, map_hero_card.bottom() + v_gap, page_viewport.w, dock_h);
-        let (page3_slots, page3_slot_delete) = compute_7_slots(page3_dock_bg);
+        let page3_dock_bg = Rect::default();
+        let page3_slots = [Rect::default(); MAX_PAGE3_SLOTS];
+        let page3_slot_delete = [Rect::default(); MAX_PAGE3_SLOTS];
 
         // ============================================================
         // MODAL / OVERLAY PANEL
