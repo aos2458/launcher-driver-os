@@ -98,7 +98,7 @@ impl Default for MediaState {
     fn default() -> Self {
         Self {
             title: "No Media Playing".to_string(),
-            artist: "Tap to open music player".to_string(),
+            artist: "Tap album art to open player".to_string(),
             album: "Ready".to_string(),
             package_name: String::new(),
             is_playing: false,
@@ -886,7 +886,7 @@ impl LauncherEngine {
             self.push_action(action_kind::MEDIA_NEXT, String::new());
             return;
         }
-        if self.layout.media_card.contains(x, y) {
+        if self.layout.album_art.contains(x, y) {
             self.push_action(action_kind::OPEN_MEDIA_APP, self.media.package_name.clone());
             return;
         }

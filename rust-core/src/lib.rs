@@ -173,7 +173,7 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeUpdateMedi
     let p = jstring_to_string(env, pkg);
     with_engine(|e| {
         e.media.title = if t.is_empty() { "No Media Playing".to_string() } else { t };
-        e.media.artist = if a.is_empty() { "Tap to open music player".to_string() } else { a };
+        e.media.artist = if a.is_empty() { "Tap album art to open player".to_string() } else { a };
         e.media.album = al;
         e.media.package_name = p;
         e.media.is_playing = is_playing != JNI_FALSE;
@@ -1074,6 +1074,90 @@ mod tests {
                 cell_w,
                 cell_h
             );
+        }
+    }
+
+    #[test]
+    fn test_media_open_app_only_on_album_art_tap() {
+        for &(w, h, d) in &[
+            (1024.0_f32, 600.0_f32, 1.0_f32),
+            (1575.0, 836.0, 2.0),
+            (2400.0, 1080.0, 2.5),
+        ] {
+            let mut engine = LauncherEngine::new(String::new());
+            engine.resize(w, h, d);
+            engine.media.package_name = "com.spotify.music".to_string();
+            engine.media.title = "Test Song".to_string();
+            engine.media.duration_ms = 180_000;
+            engine.media.is_playing = true;
+            while engine.pop_action().is_some() {}
+
+            let card = engine.layout.media_card;
+            let art = engine.layout.album_art;
+            let prog = engine.layout.media_progress;
+            let prev = engine.layout.media_prev_btn;
+            let play = engine.layout.media_play_btn;
+            let next = engine.layout.media_next_btn;
+
+            // 1. Tapping album art opens the active music app
+            engine.on_touch(0, art.cx(), art.cy(), 100);
+            engine.on_touch(2, art.cx(), art.cy(), 140);
+            let act = engine.pop_action().expect("Expected OPEN_MEDIA_APP on album art tap");
+            assert_eq!(act.kind, state::action_kind::OPEN_MEDIA_APP);
+            assert_eq!(act.arg, "com.spotify.music");
+            assert!(engine.pop_action().is_none());
+
+            // 2. Tapping song title / metadata region inside media_card must NOT open music app
+            let title_x = prog.cx();
+            let title_y = card.y + card.h * 0.30;
+            assert!(card.contains(title_x, title_y) && !art.contains(title_x, title_y));
+            engine.on_touch(0, title_x, title_y, 200);
+            engine.on_touch(2, title_x, title_y, 240);
+            assert!(
+                engine.pop_action().is_none(),
+                "{}x{}: tapping title/metadata inside media_card must not emit OPEN_MEDIA_APP",
+                w,
+                h
+            );
+
+            // 3. Tapping empty space below album art inside media_card must NOT open music app
+            let below_art_x = art.cx();
+            let below_art_y = (art.bottom() + card.bottom()) * 0.5;
+            assert!(card.contains(below_art_x, below_art_y) && !art.contains(below_art_x, below_art_y));
+            engine.on_touch(0, below_art_x, below_art_y, 300);
+            engine.on_touch(2, below_art_x, below_art_y, 340);
+            assert!(
+                engine.pop_action().is_none(),
+                "{}x{}: tapping space below album art must not emit OPEN_MEDIA_APP",
+                w,
+                h
+            );
+
+            // 4. Tapping gap between Prev and Play buttons must NOT open music app
+            let gap_x = (prev.right() + play.x) * 0.5;
+            let gap_y = play.cy();
+            assert!(card.contains(gap_x, gap_y) && !prev.contains(gap_x, gap_y) && !play.contains(gap_x, gap_y));
+            engine.on_touch(0, gap_x, gap_y, 400);
+            engine.on_touch(2, gap_x, gap_y, 440);
+            assert!(
+                engine.pop_action().is_none(),
+                "{}x{}: tapping empty gap between transport buttons must not emit OPEN_MEDIA_APP",
+                w,
+                h
+            );
+
+            // 5. Transport buttons still work normally
+            engine.on_touch(0, prev.cx(), prev.cy(), 500);
+            engine.on_touch(2, prev.cx(), prev.cy(), 540);
+            assert_eq!(engine.pop_action().unwrap().kind, state::action_kind::MEDIA_PREV);
+
+            engine.on_touch(0, play.cx(), play.cy(), 600);
+            engine.on_touch(2, play.cx(), play.cy(), 640);
+            assert_eq!(engine.pop_action().unwrap().kind, state::action_kind::MEDIA_PLAY_PAUSE);
+
+            engine.on_touch(0, next.cx(), next.cy(), 700);
+            engine.on_touch(2, next.cx(), next.cy(), 740);
+            assert_eq!(engine.pop_action().unwrap().kind, state::action_kind::MEDIA_NEXT);
         }
     }
 }

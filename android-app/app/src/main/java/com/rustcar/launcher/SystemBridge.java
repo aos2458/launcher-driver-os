@@ -992,7 +992,7 @@ public final class SystemBridge {
         if (!hasAccess) {
             NativeBridge.nativeUpdateMedia(
                     musicActive ? "Audio Playing" : "Enable Media Access",
-                    "Tap here to allow song & cover art",
+                    "Tap album art to allow song & cover",
                     "Supports Spotify, YouTube, all apps",
                     "",
                     musicActive,
@@ -1002,7 +1002,7 @@ public final class SystemBridge {
         } else {
             NativeBridge.nativeUpdateMedia(
                     musicActive ? "Audio Playing" : "No Media Playing",
-                    musicActive ? "Active audio stream" : "Tap to open music player",
+                    musicActive ? "Active audio stream" : "Tap album art to open player",
                     "",
                     "",
                     musicActive,
@@ -1318,6 +1318,10 @@ public final class SystemBridge {
             return;
         }
         if (pkg != null && !pkg.isEmpty() && launchPackage(pkg)) return;
+        if (activeMediaController != null) {
+            String activePkg = safeStr(activeMediaController.getPackageName());
+            if (!activePkg.isEmpty() && launchPackage(activePkg)) return;
+        }
         try {
             Intent i = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
