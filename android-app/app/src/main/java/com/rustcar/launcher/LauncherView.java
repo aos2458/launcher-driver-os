@@ -1001,7 +1001,7 @@ public final class LauncherView extends View {
         float bx = rTmp.left + c3p + c3h * 0.10f;
         float by = rTmp.top + c3h * 0.35f;
         drawBluetoothGlyph(canvas, bx, by, c3h * 0.20f, btConnected ? 0xFF00ACFD : 0xB82E96D8);
-        drawBatteryAndSignal(canvas, bx + c3h * 0.34f, by, c3h * 0.16f, btConnected, iState[12]);
+        drawBatteryAndSignal(canvas, bx + c3h * 0.34f, by, c3h * 0.16f, btConnected, iState[12], iState[50]);
 
         float btTextW = Math.max(40f, rTmp.width() - c3p * 2.0f);
         textPaint.setTextAlign(Paint.Align.LEFT);
@@ -1129,37 +1129,59 @@ public final class LauncherView extends View {
         c.drawPath(pathTmp, strokePaint);
     }
 
-    private void drawBatteryAndSignal(Canvas c, float x, float cy, float r, boolean on, int batPct) {
+    private void drawBatteryAndSignal(Canvas c, float x, float cy, float r, boolean on, int batPct, int sigBars) {
         float bw = r * 2.10f;
         float bh = r * 1.32f;
+        boolean hasBat = on && batPct >= 0;
         strokePaint.setShader(null);
-        strokePaint.setColor(on ? 0xFFC8D0DA : 0x809AA6B4);
+        strokePaint.setColor(hasBat ? 0xFFD4DCE6 : 0x589AA6B4);
         strokePaint.setStrokeWidth(Math.max(1.4f, r * 0.12f));
         c.drawRect(x, cy - bh * 0.5f, x + bw, cy + bh * 0.5f, strokePaint);
 
-        float fillFrac = on ? (batPct >= 0 ? Math.max(0.15f, Math.min(1f, batPct / 100f)) : 0.78f) : 0.35f;
-        float innerPad = r * 0.22f;
         fillPaint.setShader(null);
-        fillPaint.setColor(on ? 0xFFD2DAE2 : 0x709AA6B4);
-        c.drawRect(
-                x + innerPad,
-                cy - bh * 0.5f + innerPad,
-                x + innerPad + (bw - innerPad * 2f) * fillFrac,
-                cy + bh * 0.5f - innerPad,
-                fillPaint);
+        if (hasBat) {
+            float fillFrac = Math.max(0.06f, Math.min(1f, batPct / 100f));
+            float innerPad = r * 0.22f;
+            int batColor = (batPct <= 20) ? 0xFFFF5252 : ((batPct <= 40) ? 0xFFFFB74D : 0xFF4ADE80);
+            fillPaint.setColor(batColor);
+            c.drawRect(
+                    x + innerPad,
+                    cy - bh * 0.5f + innerPad,
+                    x + innerPad + (bw - innerPad * 2f) * fillFrac,
+                    cy + bh * 0.5f - innerPad,
+                    fillPaint);
+        }
         // Battery terminal nub
+        fillPaint.setColor(hasBat ? 0xFFD4DCE6 : 0x589AA6B4);
         c.drawRect(x + bw, cy - bh * 0.22f, x + bw + r * 0.22f, cy + bh * 0.22f, fillPaint);
 
-        // 4 ascending vertical signal bars
-        float sx = x + bw + r * 0.95f;
+        float nextX = x + bw + r * 0.65f;
+        if (hasBat) {
+            textPaint.setTypeface(tfRegular);
+            textPaint.setTextAlign(Paint.Align.LEFT);
+            textPaint.setColor(0xE8DCE6F0);
+            textPaint.setTextSize(r * 1.15f);
+            timeSb.setLength(0);
+            timeSb.append(batPct).append('%');
+            Paint.FontMetrics fm = textPaint.getFontMetrics();
+            float baseY = cy - (fm.ascent + fm.descent) * 0.5f;
+            c.drawText(timeSb, 0, timeSb.length(), nextX, baseY, textPaint);
+            nextX += textPaint.measureText(timeSb, 0, timeSb.length()) + r * 0.72f;
+        } else {
+            nextX += r * 0.30f;
+        }
+
+        // 4 ascending vertical signal bars driven strictly by real connected device signal (0..4)
+        boolean hasSig = on && sigBars >= 0;
         float baseY = cy + bh * 0.55f;
         float maxBarH = r * 1.82f;
         float barW = Math.max(1.5f, r * 0.21f);
         float step = r * 0.41f;
         for (int b = 0; b < 4; b++) {
             float bhCurr = maxBarH * (0.24f + b * 0.253f);
-            fillPaint.setColor((on && b < 4) ? 0xFFD0D8E2 : 0x558A96A4);
-            c.drawRect(sx + b * step, baseY - bhCurr, sx + b * step + barW, baseY, fillPaint);
+            boolean lit = hasSig && (b < sigBars);
+            fillPaint.setColor(lit ? 0xFFE4EEF8 : 0x3C8A96A4);
+            c.drawRect(nextX + b * step, baseY - bhCurr, nextX + b * step + barW, baseY, fillPaint);
         }
     }
 

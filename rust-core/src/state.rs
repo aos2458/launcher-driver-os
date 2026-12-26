@@ -140,7 +140,8 @@ pub struct BluetoothState {
     pub enabled: bool,
     pub connected: bool,
     pub device_name: String,
-    pub battery_pct: i32, // -1 if unknown
+    pub battery_pct: i32, // -1 if unknown, 0..=100 real connected device battery
+    pub signal_bars: i32, // -1 if unknown, 0..=4 real connected device signal
 }
 
 impl Default for BluetoothState {
@@ -150,6 +151,7 @@ impl Default for BluetoothState {
             connected: false,
             device_name: "Not Connected".to_string(),
             battery_pct: -1,
+            signal_bars: -1,
         }
     }
 }
@@ -1510,6 +1512,42 @@ impl LauncherEngine {
         arg.push(',');
         arg.push_str(&self.config.virtualizer.to_string());
         self.push_action(action_kind::APPLY_EQ, arg);
+    }
+
+    pub fn update_bluetooth(
+        &mut self,
+        enabled: bool,
+        connected: bool,
+        device_name: String,
+        battery_pct: i32,
+        signal_bars: i32,
+    ) {
+        self.bluetooth.enabled = enabled;
+        self.bluetooth.connected = enabled && connected;
+        self.bluetooth.device_name = if device_name.is_empty() {
+            if self.bluetooth.enabled {
+                "Not Connected".to_string()
+            } else {
+                "Bluetooth Off".to_string()
+            }
+        } else {
+            device_name
+        };
+        if self.bluetooth.connected {
+            self.bluetooth.battery_pct = if battery_pct < 0 {
+                -1
+            } else {
+                battery_pct.clamp(0, 100)
+            };
+            self.bluetooth.signal_bars = if signal_bars < 0 {
+                -1
+            } else {
+                signal_bars.clamp(0, 4)
+            };
+        } else {
+            self.bluetooth.battery_pct = -1;
+            self.bluetooth.signal_bars = -1;
+        }
     }
 
     pub fn display_temp(&self) -> i32 {

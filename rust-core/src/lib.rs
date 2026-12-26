@@ -217,17 +217,17 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeUpdateBlue
     connected: jboolean,
     device_name: jstring,
     battery_pct: jint,
+    signal_bars: jint,
 ) {
     let name = jstring_to_string(env, device_name);
     with_engine(|e| {
-        e.bluetooth.enabled = enabled != JNI_FALSE;
-        e.bluetooth.connected = connected != JNI_FALSE;
-        e.bluetooth.device_name = if name.is_empty() {
-            if e.bluetooth.enabled { "Not Connected".to_string() } else { "Bluetooth Off".to_string() }
-        } else {
-            name
-        };
-        e.bluetooth.battery_pct = battery_pct;
+        e.update_bluetooth(
+            enabled != JNI_FALSE,
+            connected != JNI_FALSE,
+            name,
+            battery_pct,
+            signal_bars,
+        );
     });
 }
 
@@ -562,6 +562,7 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetFrameSt
             e.config.eq_bands[11],
             e.config.eq_bands[12],
             if e.eq_save_mode { 1 } else { 0 },
+            e.bluetooth.signal_bars,
         ];
         (f, i)
     });
@@ -1454,5 +1455,45 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn test_bluetooth_telemetry_real_battery_and_signal_state() {
+        let mut engine = LauncherEngine::new(String::new());
+        // Default disconnected -> unknown (-1) for both battery and signal
+        assert!(!engine.bluetooth.connected);
+        assert_eq!(engine.bluetooth.battery_pct, -1);
+        assert_eq!(engine.bluetooth.signal_bars, -1);
+
+        // Connected device reporting 85% battery and 3/4 signal bars
+        engine.update_bluetooth(true, true, "Tronsmart Bang".to_string(), 85, 3);
+        assert!(engine.bluetooth.connected);
+        assert_eq!(engine.bluetooth.device_name, "Tronsmart Bang");
+        assert_eq!(engine.bluetooth.battery_pct, 85);
+        assert_eq!(engine.bluetooth.signal_bars, 3);
+
+        // Out-of-range positive values clamp cleanly to [0..100] and [0..4]
+        engine.update_bluetooth(true, true, "Pixel Phone".to_string(), 140, 9);
+        assert_eq!(engine.bluetooth.battery_pct, 100);
+        assert_eq!(engine.bluetooth.signal_bars, 4);
+
+        // Unknown telemetry (-1) stays -1 (never faked!)
+        engine.update_bluetooth(true, true, "Classic BT".to_string(), -1, -1);
+        assert_eq!(engine.bluetooth.battery_pct, -1);
+        assert_eq!(engine.bluetooth.signal_bars, -1);
+
+        // Disconnecting clears stale battery & signal back to -1
+        engine.update_bluetooth(true, false, String::new(), 85, 4);
+        assert!(!engine.bluetooth.connected);
+        assert_eq!(engine.bluetooth.device_name, "Not Connected");
+        assert_eq!(engine.bluetooth.battery_pct, -1);
+        assert_eq!(engine.bluetooth.signal_bars, -1);
+
+        // Bluetooth disabled clears connected + telemetry
+        engine.update_bluetooth(false, true, String::new(), 90, 4);
+        assert!(!engine.bluetooth.connected);
+        assert_eq!(engine.bluetooth.device_name, "Bluetooth Off");
+        assert_eq!(engine.bluetooth.battery_pct, -1);
+        assert_eq!(engine.bluetooth.signal_bars, -1);
     }
 }

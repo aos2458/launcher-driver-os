@@ -4,6 +4,11 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothGatt;
+import android.bluetooth.BluetoothGattCallback;
+import android.bluetooth.BluetoothGattCharacteristic;
+import android.bluetooth.BluetoothGattService;
+import android.bluetooth.BluetoothHeadset;
 import android.bluetooth.BluetoothProfile;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
@@ -64,6 +69,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -276,6 +283,124 @@ public final class SystemBridge {
         @Override public void onProviderDisabled(String provider) {}
     };
 
+    // Real Bluetooth Connected Device Telemetry (Battery % + HFP Cellular / BLE RSSI Signal)
+    private static final String ACTION_BT_BATTERY_CHANGED = "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED";
+    private static final String EXTRA_BT_BATTERY_LEVEL = "android.bluetooth.device.extra.BATTERY_LEVEL";
+    private static final String ACTION_HFP_CLIENT_AG_EVENT = "android.bluetooth.headsetclient.profile.action.AG_EVENT";
+    private static final String ACTION_HFP_CLIENT_CONN_CHANGED = "android.bluetooth.headsetclient.profile.action.CONNECTION_STATE_CHANGED";
+    private static final String EXTRA_HFP_CLIENT_BATTERY = "android.bluetooth.headsetclient.extra.BATTERY_LEVEL";
+    private static final String EXTRA_HFP_CLIENT_SIGNAL = "android.bluetooth.headsetclient.extra.NETWORK_SIGNAL_STRENGTH";
+    private static final String EXTRA_HFP_CLIENT_NET_STATUS = "android.bluetooth.headsetclient.extra.NETWORK_STATUS";
+    private static final UUID UUID_BATTERY_SERVICE = UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb");
+    private static final UUID UUID_BATTERY_LEVEL_CHAR = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb");
+
+    private final ConcurrentHashMap<String, Integer> btBatteryByAddr = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Integer> btHfpSignalByAddr = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Integer> btRssiSignalByAddr = new ConcurrentHashMap<>();
+    private volatile boolean btTelemetryReceiverRegistered = false;
+    private volatile BluetoothProfile btHeadsetProxy;
+    private volatile BluetoothProfile btA2dpProxy;
+    private volatile BluetoothGatt activeBtGatt;
+    private volatile String lastGattProbeAddr = "";
+    private volatile long lastGattProbeMs = 0L;
+    private final Runnable closeBtGattTimeoutRunnable = this::closeActiveBtGatt;
+
+    private final BluetoothProfile.ServiceListener btProfileListener = new BluetoothProfile.ServiceListener() {
+        @Override
+        public void onServiceConnected(int profile, BluetoothProfile proxy) {
+            if (profile == BluetoothProfile.HEADSET) {
+                btHeadsetProxy = proxy;
+            } else if (profile == BluetoothProfile.A2DP) {
+                btA2dpProxy = proxy;
+            }
+            refreshBluetoothAsync();
+        }
+
+        @Override
+        public void onServiceDisconnected(int profile) {
+            if (profile == BluetoothProfile.HEADSET) {
+                btHeadsetProxy = null;
+            } else if (profile == BluetoothProfile.A2DP) {
+                btA2dpProxy = null;
+            }
+        }
+    };
+
+    private final BroadcastReceiver btTelemetryReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null || intent.getAction() == null) return;
+            String act = intent.getAction();
+            BluetoothDevice dev = null;
+            try {
+                dev = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+            } catch (Throwable ignored) {}
+            String addr = (dev != null && dev.getAddress() != null) ? dev.getAddress() : "";
+
+            if (ACTION_BT_BATTERY_CHANGED.equals(act)) {
+                int lvl = intent.getIntExtra(EXTRA_BT_BATTERY_LEVEL, -1);
+                if (!addr.isEmpty()) {
+                    if (lvl >= 0 && lvl <= 100) btBatteryByAddr.put(addr, lvl);
+                    else btBatteryByAddr.remove(addr);
+                }
+                refreshBluetoothAsync();
+            } else if (BluetoothHeadset.ACTION_VENDOR_SPECIFIC_HEADSET_EVENT.equals(act)) {
+                int parsedBat = parseVendorHeadsetBattery(intent);
+                if (parsedBat >= 0 && !addr.isEmpty()) {
+                    btBatteryByAddr.put(addr, parsedBat);
+                    refreshBluetoothAsync();
+                }
+            } else if (ACTION_HFP_CLIENT_AG_EVENT.equals(act)) {
+                boolean updated = false;
+                if (intent.hasExtra(EXTRA_HFP_CLIENT_BATTERY)) {
+                    int bLvl = intent.getIntExtra(EXTRA_HFP_CLIENT_BATTERY, -1);
+                    if (bLvl >= 0 && bLvl <= 5 && !addr.isEmpty()) {
+                        btBatteryByAddr.put(addr, bLvl * 20);
+                        updated = true;
+                    }
+                }
+                if (intent.hasExtra(EXTRA_HFP_CLIENT_NET_STATUS)) {
+                    int netSt = intent.getIntExtra(EXTRA_HFP_CLIENT_NET_STATUS, -1);
+                    if (netSt == 0 && !addr.isEmpty()) {
+                        btHfpSignalByAddr.put(addr, 0);
+                        updated = true;
+                    }
+                }
+                if (intent.hasExtra(EXTRA_HFP_CLIENT_SIGNAL)) {
+                    int sLvl = intent.getIntExtra(EXTRA_HFP_CLIENT_SIGNAL, -1);
+                    if (sLvl >= 0 && !addr.isEmpty()) {
+                        btHfpSignalByAddr.put(addr, mapHfpSignalToBars(sLvl));
+                        updated = true;
+                    }
+                }
+                if (updated) {
+                    refreshBluetoothAsync();
+                }
+            } else if (BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(act)) {
+                if (!addr.isEmpty()) {
+                    btBatteryByAddr.remove(addr);
+                    btHfpSignalByAddr.remove(addr);
+                    btRssiSignalByAddr.remove(addr);
+                    if (addr.equals(lastGattProbeAddr)) {
+                        lastGattProbeAddr = "";
+                        lastGattProbeMs = 0L;
+                    }
+                }
+                closeActiveBtGatt();
+                refreshBluetoothAsync();
+            } else if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(act)
+                    || ACTION_HFP_CLIENT_CONN_CHANGED.equals(act)) {
+                if (intent.hasExtra(BluetoothDevice.EXTRA_RSSI) && !addr.isEmpty()) {
+                    short rssi = intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, Short.MIN_VALUE);
+                    if (rssi > Short.MIN_VALUE && rssi < 0) {
+                        btRssiSignalByAddr.put(addr, mapRssiToBars(rssi));
+                    }
+                }
+                refreshBluetoothAsync();
+            }
+        }
+    };
+
     public SystemBridge(Context context, UpdateListener listener) {
         this.appCtx = context.getApplicationContext();
         this.listener = listener;
@@ -296,6 +421,8 @@ public final class SystemBridge {
         initAudioEffects();
         registerPowerAndAccReceiver();
         registerMediaBroadcastReceiver();
+        registerBluetoothTelemetryReceiver();
+        initBluetoothProfiles();
         ensureSessionsListenerRegistered();
         refreshMediaController();
         refreshBluetoothAsync();
@@ -325,6 +452,7 @@ public final class SystemBridge {
     public void pause() {
         isResumed = false;
         mainHandler.removeCallbacks(mediaProgressTicker);
+        closeActiveBtGatt();
         if (!isDeviceScreenInteractive()) {
             onPowerOrScreenOff();
         }
@@ -334,6 +462,7 @@ public final class SystemBridge {
         displayBlackout = blackout;
         if (blackout) {
             mainHandler.removeCallbacks(mediaProgressTicker);
+            closeActiveBtGatt();
             stopWeatherSync();
             pauseLocationUpdates();
         } else if (isDeviceScreenInteractive()) {
@@ -344,16 +473,20 @@ public final class SystemBridge {
                 refreshWeatherAsync(false);
             }
             pushCurrentMediaState();
+            refreshBluetoothAsync();
         }
     }
 
     public void destroy() {
         isResumed = false;
         mainHandler.removeCallbacks(mediaProgressTicker);
+        closeActiveBtGatt();
         stopWeatherSync();
         pauseLocationUpdates();
         unregisterPowerAndAccReceiver();
         unregisterMediaBroadcastReceiver();
+        unregisterBluetoothTelemetryReceiver();
+        closeBluetoothProfiles();
         unregisterSessionsListener();
         detachAllMediaControllers();
         releaseAudioEffects();
@@ -1417,48 +1550,318 @@ public final class SystemBridge {
     }
 
     // -------------------------------------------------------------------------
-    // Bluetooth & Recent Call (Android 7.1 – 16 safe)
+    // Bluetooth Connected Device Telemetry & Recent Call (Android 7.1 – 16 safe)
     // -------------------------------------------------------------------------
+
+    private boolean hasBluetoothConnectPermission() {
+        return Build.VERSION.SDK_INT < 31
+                || appCtx.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void registerBluetoothTelemetryReceiver() {
+        if (btTelemetryReceiverRegistered) return;
+        try {
+            IntentFilter f = new IntentFilter();
+            f.addAction(ACTION_BT_BATTERY_CHANGED);
+            f.addAction(BluetoothHeadset.ACTION_VENDOR_SPECIFIC_HEADSET_EVENT);
+            f.addAction(ACTION_HFP_CLIENT_AG_EVENT);
+            f.addAction(ACTION_HFP_CLIENT_CONN_CHANGED);
+            f.addAction(BluetoothDevice.ACTION_ACL_CONNECTED);
+            f.addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED);
+            if (Build.VERSION.SDK_INT >= 33) {
+                appCtx.registerReceiver(btTelemetryReceiver, f, Context.RECEIVER_EXPORTED);
+            } else {
+                appCtx.registerReceiver(btTelemetryReceiver, f);
+            }
+            btTelemetryReceiverRegistered = true;
+        } catch (Throwable ignored) {}
+    }
+
+    private void unregisterBluetoothTelemetryReceiver() {
+        if (!btTelemetryReceiverRegistered) return;
+        try {
+            appCtx.unregisterReceiver(btTelemetryReceiver);
+        } catch (Throwable ignored) {}
+        btTelemetryReceiverRegistered = false;
+    }
+
+    @SuppressLint("MissingPermission")
+    private void initBluetoothProfiles() {
+        if (!hasBluetoothConnectPermission()) return;
+        try {
+            BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+            if (adapter == null) return;
+            if (btHeadsetProxy == null) {
+                adapter.getProfileProxy(appCtx, btProfileListener, BluetoothProfile.HEADSET);
+            }
+            if (btA2dpProxy == null) {
+                adapter.getProfileProxy(appCtx, btProfileListener, BluetoothProfile.A2DP);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void closeBluetoothProfiles() {
+        try {
+            BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+            if (adapter != null) {
+                if (btHeadsetProxy != null) {
+                    adapter.closeProfileProxy(BluetoothProfile.HEADSET, btHeadsetProxy);
+                    btHeadsetProxy = null;
+                }
+                if (btA2dpProxy != null) {
+                    adapter.closeProfileProxy(BluetoothProfile.A2DP, btA2dpProxy);
+                    btA2dpProxy = null;
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    @SuppressLint("MissingPermission")
+    private void closeActiveBtGatt() {
+        mainHandler.removeCallbacks(closeBtGattTimeoutRunnable);
+        BluetoothGatt g = activeBtGatt;
+        activeBtGatt = null;
+        if (g != null) {
+            try { g.disconnect(); } catch (Throwable ignored) {}
+            try { g.close(); } catch (Throwable ignored) {}
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private void probeBleGattTelemetryIfNeeded(final BluetoothDevice dev) {
+        if (dev == null || !isResumed || displayBlackout || !hasBluetoothConnectPermission()) return;
+        final String addr = safeStr(dev.getAddress());
+        if (addr.isEmpty()) return;
+
+        int type = dev.getType();
+        if (type != BluetoothDevice.DEVICE_TYPE_LE && type != BluetoothDevice.DEVICE_TYPE_DUAL) {
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        boolean hasBat = btBatteryByAddr.containsKey(addr);
+        boolean hasSig = btHfpSignalByAddr.containsKey(addr) || btRssiSignalByAddr.containsKey(addr);
+        if (hasBat && hasSig && addr.equals(lastGattProbeAddr) && (now - lastGattProbeMs) < 30000L) {
+            return;
+        }
+        if (addr.equals(lastGattProbeAddr) && (now - lastGattProbeMs) < 15000L) {
+            return;
+        }
+        lastGattProbeAddr = addr;
+        lastGattProbeMs = now;
+
+        mainHandler.post(() -> {
+            if (!isResumed || displayBlackout || !hasBluetoothConnectPermission()) return;
+            closeActiveBtGatt();
+            try {
+                BluetoothGattCallback cb = new BluetoothGattCallback() {
+                    @Override
+                    public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
+                        if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
+                            try { gatt.readRemoteRssi(); } catch (Throwable ignored) {}
+                            try { gatt.discoverServices(); } catch (Throwable ignored) {}
+                        } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                            closeActiveBtGatt();
+                        }
+                    }
+
+                    @Override
+                    public void onReadRemoteRssi(BluetoothGatt gatt, int rssi, int status) {
+                        if (status == BluetoothGatt.GATT_SUCCESS && rssi < 0) {
+                            btRssiSignalByAddr.put(addr, mapRssiToBars(rssi));
+                            refreshBluetoothAsync();
+                        }
+                    }
+
+                    @Override
+                    public void onServicesDiscovered(BluetoothGatt gatt, int status) {
+                        if (status == BluetoothGatt.GATT_SUCCESS) {
+                            try {
+                                BluetoothGattService svc = gatt.getService(UUID_BATTERY_SERVICE);
+                                if (svc != null) {
+                                    BluetoothGattCharacteristic ch = svc.getCharacteristic(UUID_BATTERY_LEVEL_CHAR);
+                                    if (ch != null && gatt.readCharacteristic(ch)) {
+                                        return;
+                                    }
+                                }
+                            } catch (Throwable ignored) {}
+                        }
+                        closeActiveBtGatt();
+                    }
+
+                    @Override
+                    @SuppressWarnings("deprecation")
+                    public void onCharacteristicRead(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, int status) {
+                        if (status == BluetoothGatt.GATT_SUCCESS
+                                && characteristic != null
+                                && UUID_BATTERY_LEVEL_CHAR.equals(characteristic.getUuid())) {
+                            byte[] val = characteristic.getValue();
+                            if (val != null && val.length > 0) {
+                                int pct = val[0] & 0xFF;
+                                if (pct <= 100) {
+                                    btBatteryByAddr.put(addr, pct);
+                                    refreshBluetoothAsync();
+                                }
+                            }
+                        }
+                        closeActiveBtGatt();
+                    }
+                };
+                activeBtGatt = dev.connectGatt(appCtx, false, cb, BluetoothDevice.TRANSPORT_LE);
+                mainHandler.postDelayed(closeBtGattTimeoutRunnable, 6000L);
+            } catch (Throwable ignored) {
+                closeActiveBtGatt();
+            }
+        });
+    }
+
+    private static int parseVendorHeadsetBattery(Intent intent) {
+        try {
+            String cmd = safeStr(intent.getStringExtra(BluetoothHeadset.EXTRA_VENDOR_SPECIFIC_HEADSET_EVENT_CMD));
+            Object[] args = (Object[]) intent.getSerializableExtra(BluetoothHeadset.EXTRA_VENDOR_SPECIFIC_HEADSET_EVENT_ARGS);
+            if (args == null || args.length < 2) return -1;
+            if ("+IPHONEACCEV".equalsIgnoreCase(cmd)) {
+                // Format: [count, key1, val1, key2, val2, ...] where key=1 is battery level 0..9
+                for (int i = 1; i + 1 < args.length; i += 2) {
+                    int key = toIntArg(args[i], -1);
+                    int val = toIntArg(args[i + 1], -1);
+                    if (key == 1 && val >= 0 && val <= 9) {
+                        return (val + 1) * 10;
+                    }
+                }
+            } else if ("+BIEV".equalsIgnoreCase(cmd)) {
+                int id = toIntArg(args[0], -1);
+                int val = toIntArg(args[1], -1);
+                if (id == 2 && val >= 0 && val <= 100) {
+                    return val;
+                }
+            } else if ("+XEVENT".equalsIgnoreCase(cmd) && args.length >= 3) {
+                String tag = String.valueOf(args[0]);
+                if ("BATTERY".equalsIgnoreCase(tag)) {
+                    int level = toIntArg(args[1], -1);
+                    int max = toIntArg(args[2], 10);
+                    if (level >= 0 && max > 0) {
+                        return Math.max(0, Math.min(100, Math.round((level * 100f) / max)));
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return -1;
+    }
+
+    private static int toIntArg(Object o, int fallback) {
+        if (o instanceof Number) return ((Number) o).intValue();
+        try {
+            return Integer.parseInt(String.valueOf(o).trim());
+        } catch (Throwable ignored) {
+            return fallback;
+        }
+    }
+
+    private static int mapHfpSignalToBars(int level0to5) {
+        if (level0to5 <= 0) return 0;
+        if (level0to5 == 1) return 1;
+        if (level0to5 == 2) return 2;
+        if (level0to5 == 3) return 3;
+        return 4;
+    }
+
+    private static int mapRssiToBars(int rssiDbm) {
+        if (rssiDbm >= -60) return 4;
+        if (rssiDbm >= -72) return 3;
+        if (rssiDbm >= -84) return 2;
+        if (rssiDbm >= -96) return 1;
+        return 0;
+    }
 
     @SuppressLint("MissingPermission")
     public void refreshBluetoothAsync() {
         bgExec.execute(() -> {
             try {
-                if (Build.VERSION.SDK_INT >= 31
-                        && appCtx.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
-                        != PackageManager.PERMISSION_GRANTED) {
-                    NativeBridge.nativeUpdateBluetooth(true, false, "Tap for Bluetooth", -1);
+                if (!hasBluetoothConnectPermission()) {
+                    NativeBridge.nativeUpdateBluetooth(true, false, "Tap for Bluetooth", -1, -1);
                     mainHandler.post(listener::onSystemStateUpdated);
                     return;
                 }
+                initBluetoothProfiles();
                 BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
                 if (adapter == null) {
-                    NativeBridge.nativeUpdateBluetooth(false, false, "No Bluetooth", -1);
+                    NativeBridge.nativeUpdateBluetooth(false, false, "No Bluetooth", -1, -1);
                     mainHandler.post(listener::onSystemStateUpdated);
                     return;
                 }
                 boolean enabled = adapter.isEnabled();
                 boolean connected = false;
                 String devName = "";
+                BluetoothDevice connectedDev = null;
+
                 if (enabled) {
+                    // 1. Official SDK profile proxy connected devices (Headset preferred over A2DP)
+                    if (btHeadsetProxy != null) {
+                        try {
+                            List<BluetoothDevice> devs = btHeadsetProxy.getConnectedDevices();
+                            if (devs != null && !devs.isEmpty()) {
+                                connectedDev = devs.get(0);
+                                connected = true;
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                    if (connectedDev == null && btA2dpProxy != null) {
+                        try {
+                            List<BluetoothDevice> devs = btA2dpProxy.getConnectedDevices();
+                            if (devs != null && !devs.isEmpty()) {
+                                connectedDev = devs.get(0);
+                                connected = true;
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+
+                    // 2. Profile state + bonded devices fallback while proxies bind
                     int hs = adapter.getProfileConnectionState(BluetoothProfile.HEADSET);
                     int a2dp = adapter.getProfileConnectionState(BluetoothProfile.A2DP);
-                    connected = (hs == BluetoothProfile.STATE_CONNECTED || a2dp == BluetoothProfile.STATE_CONNECTED);
-                    Set<BluetoothDevice> bonded = adapter.getBondedDevices();
-                    if (bonded != null) {
-                        for (BluetoothDevice d : bonded) {
-                            if (isDeviceConnected(d)) {
-                                connected = true;
-                                devName = safeStr(d.getName());
-                                break;
+                    if (hs == BluetoothProfile.STATE_CONNECTED || a2dp == BluetoothProfile.STATE_CONNECTED) {
+                        connected = true;
+                    }
+                    if (connectedDev == null) {
+                        Set<BluetoothDevice> bonded = adapter.getBondedDevices();
+                        if (bonded != null) {
+                            for (BluetoothDevice d : bonded) {
+                                if (isDeviceConnected(d)) {
+                                    connectedDev = d;
+                                    connected = true;
+                                    break;
+                                }
                             }
                         }
-                        if (connected && devName.isEmpty() && !bonded.isEmpty()) {
-                            devName = safeStr(bonded.iterator().next().getName());
-                        }
+                    }
+
+                    if (connectedDev != null) {
+                        devName = safeStr(connectedDev.getName());
+                        if (devName.isEmpty()) devName = safeStr(connectedDev.getAddress());
                     }
                 }
-                NativeBridge.nativeUpdateBluetooth(enabled, connected, devName, -1);
+
+                int batPct = -1;
+                int sigBars = -1;
+                if (enabled && connected && connectedDev != null) {
+                    String addr = safeStr(connectedDev.getAddress());
+                    Integer cachedBat = btBatteryByAddr.get(addr);
+                    if (cachedBat != null) {
+                        batPct = cachedBat;
+                    }
+                    Integer hfpSig = btHfpSignalByAddr.get(addr);
+                    Integer rssiSig = btRssiSignalByAddr.get(addr);
+                    if (hfpSig != null) {
+                        sigBars = hfpSig;
+                    } else if (rssiSig != null) {
+                        sigBars = rssiSig;
+                    }
+                    if (batPct < 0 || sigBars < 0) {
+                        probeBleGattTelemetryIfNeeded(connectedDev);
+                    }
+                }
+
+                NativeBridge.nativeUpdateBluetooth(enabled, connected, devName, batPct, sigBars);
                 mainHandler.post(listener::onSystemStateUpdated);
             } catch (Throwable ignored) {}
         });

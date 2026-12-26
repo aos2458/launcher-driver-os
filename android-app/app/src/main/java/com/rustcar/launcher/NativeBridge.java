@@ -86,7 +86,8 @@ public final class NativeBridge {
             boolean enabled,
             boolean connected,
             String deviceName,
-            int batteryPct);
+            int batteryPct,
+            int signalBars);
 
     public static native void nativeUpdateLastCall(
             String number,
