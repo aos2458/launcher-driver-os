@@ -5,9 +5,11 @@ import android.annotation.SuppressLint;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothProfile;
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -112,17 +114,84 @@ public final class SystemBridge {
     private BassBoost bassBoost;
     private Virtualizer virtualizer;
 
-    // Active MediaSession controller
+    // Universal MediaSession observer (tracks ALL active app sessions simultaneously!)
+    private MediaSessionManager mediaSessionManager;
+    private boolean sessionsListenerRegistered = false;
+    private boolean mediaBroadcastRegistered = false;
+    private boolean isResumed = false;
     private MediaController activeMediaController;
-    private final MediaController.Callback mediaCallback = new MediaController.Callback() {
-        @Override
-        public void onMetadataChanged(MediaMetadata metadata) {
-            pushMediaState(activeMediaController);
-        }
+    private final List<MediaController> trackedControllers = new ArrayList<>();
+    private final HashMap<MediaController, MediaController.Callback> controllerCallbacks = new HashMap<>();
 
+    // Bounded cover-art LRU cache (8 recent songs max, ~3MB ceiling, zero flicker)
+    private final LruCache<String, Bitmap> albumArtCache = new LruCache<String, Bitmap>(8) {
         @Override
-        public void onPlaybackStateChanged(PlaybackState state) {
-            pushMediaState(activeMediaController);
+        protected int sizeOf(String key, Bitmap value) {
+            return 1;
+        }
+    };
+    private volatile String currentArtKey = "";
+    private volatile long currentArtRequestId = 0L;
+
+    // Fallback metadata from legacy/OEM music broadcasts (works even before Notification Access)
+    private String bcTitle = "";
+    private String bcArtist = "";
+    private String bcAlbum = "";
+    private String bcPackage = "";
+    private boolean bcPlaying = false;
+    private long bcDurationMs = 0L;
+    private long bcPositionMs = 0L;
+    private long bcUpdateElapsedMs = 0L;
+
+    private final MediaSessionManager.OnActiveSessionsChangedListener sessionsChangedListener =
+            new MediaSessionManager.OnActiveSessionsChangedListener() {
+                @Override
+                public void onActiveSessionsChanged(List<MediaController> controllers) {
+                    applyActiveSessions(controllers);
+                }
+            };
+
+    private final BroadcastReceiver mediaBroadcastReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null || intent.getAction() == null) return;
+            String track = safeStr(intent.getStringExtra("track"));
+            if (track.isEmpty()) track = safeStr(intent.getStringExtra("title"));
+            String artist = safeStr(intent.getStringExtra("artist"));
+            String album = safeStr(intent.getStringExtra("album"));
+            if (!track.isEmpty()) bcTitle = track;
+            if (!artist.isEmpty()) bcArtist = artist;
+            if (!album.isEmpty()) bcAlbum = album;
+            if (intent.hasExtra("playing")) {
+                bcPlaying = intent.getBooleanExtra("playing", bcPlaying);
+            } else if (intent.getAction().endsWith("playbackcomplete")) {
+                bcPlaying = false;
+            }
+            long dur = intent.getLongExtra("duration", 0L);
+            if (dur <= 0L) dur = intent.getIntExtra("duration", 0);
+            if (dur > 0L) bcDurationMs = dur;
+            long pos = intent.getLongExtra("position", -1L);
+            if (pos >= 0L) {
+                bcPositionMs = pos;
+                bcUpdateElapsedMs = SystemClock.elapsedRealtime();
+            }
+            if (intent.getAction().startsWith("com.spotify.")) {
+                bcPackage = "com.spotify.music";
+            }
+            if (activeMediaController == null) {
+                pushCurrentMediaState();
+            }
+        }
+    };
+
+    // Lightweight 1-second progress ticker active ONLY while a track is playing on foreground screen
+    private final Runnable mediaProgressTicker = new Runnable() {
+        @Override
+        public void run() {
+            if (!isResumed) return;
+            if (pushProgressOnlyIfPlaying()) {
+                mainHandler.postDelayed(this, 1000L);
+            }
         }
     };
 
@@ -169,8 +238,11 @@ public final class SystemBridge {
     }
 
     public void start() {
+        isResumed = true;
         loadInstalledAppsAsync();
         initAudioEffects();
+        registerMediaBroadcastReceiver();
+        ensureSessionsListenerRegistered();
         refreshMediaController();
         refreshBluetoothAsync();
         refreshLastCallAsync();
@@ -180,18 +252,29 @@ public final class SystemBridge {
     }
 
     public void resume() {
+        isResumed = true;
+        ensureSessionsListenerRegistered();
         refreshMediaController();
         refreshBluetoothAsync();
         refreshLastCallAsync();
     }
 
+    public void pause() {
+        isResumed = false;
+        mainHandler.removeCallbacks(mediaProgressTicker);
+    }
+
     public void destroy() {
+        isResumed = false;
+        mainHandler.removeCallbacks(mediaProgressTicker);
         try {
             if (locationManager != null) {
                 locationManager.removeUpdates(locationListener);
             }
         } catch (Throwable ignored) {}
-        detachMediaController();
+        unregisterMediaBroadcastReceiver();
+        unregisterSessionsListener();
+        detachAllMediaControllers();
         releaseAudioEffects();
         bgExec.shutdownNow();
         iconExec.shutdownNow();
@@ -277,14 +360,14 @@ public final class SystemBridge {
     public void prewarmIcons(String[] pkgs) {
         if (pkgs == null) return;
         for (String pkg : pkgs) {
-            if (pkg != null && !pkg.isEmpty() && !NativeBridge.INTERNAL_SETTINGS_PKG.equals(pkg)) {
+            if (pkg != null && !pkg.isEmpty() && !pkg.startsWith("internal://")) {
                 getAppIcon(pkg);
             }
         }
     }
 
     public Bitmap getAppIcon(final String pkg) {
-        if (pkg == null || pkg.isEmpty() || NativeBridge.INTERNAL_SETTINGS_PKG.equals(pkg)) {
+        if (pkg == null || pkg.isEmpty() || pkg.startsWith("internal://")) {
             return null;
         }
         Bitmap cached = iconCache.get(pkg);
@@ -558,91 +641,529 @@ public final class SystemBridge {
     }
 
     // -------------------------------------------------------------------------
-    // Media Now Playing & Transport Controls
+    // Universal Media Now Playing (ALL Apps: MediaSession + Notification + Broadcast)
     // -------------------------------------------------------------------------
 
-    public void refreshMediaController() {
+    public boolean isNotificationAccessEnabled() {
+        if (CarNotificationListener.isConnected()) return true;
         try {
-            MediaSessionManager msm = (MediaSessionManager) appCtx.getSystemService(Context.MEDIA_SESSION_SERVICE);
-            if (msm == null) return;
-            ComponentName cn = new ComponentName(appCtx, CarNotificationListener.class);
-            List<MediaController> list = msm.getActiveSessions(cn);
-            MediaController chosen = null;
-            if (list != null && !list.isEmpty()) {
-                chosen = list.get(0);
-                for (MediaController mc : list) {
-                    PlaybackState ps = mc.getPlaybackState();
-                    if (ps != null && ps.getState() == PlaybackState.STATE_PLAYING) {
-                        chosen = mc;
-                        break;
-                    }
-                }
-            }
-            if (chosen != activeMediaController) {
-                detachMediaController();
-                activeMediaController = chosen;
-                if (activeMediaController != null) {
-                    activeMediaController.registerCallback(mediaCallback, mainHandler);
-                }
-            }
-            pushMediaState(activeMediaController);
-        } catch (SecurityException ignored) {
-            // Notification access not yet granted — transport controls still work via AudioManager!
-        } catch (Throwable ignored) {}
-    }
-
-    private void detachMediaController() {
-        if (activeMediaController != null) {
-            try {
-                activeMediaController.unregisterCallback(mediaCallback);
-            } catch (Throwable ignored) {}
-            activeMediaController = null;
+            String flat = Settings.Secure.getString(appCtx.getContentResolver(), "enabled_notification_listeners");
+            return flat != null && flat.contains(appCtx.getPackageName());
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 
-    private void pushMediaState(MediaController mc) {
+    private void registerMediaBroadcastReceiver() {
+        if (mediaBroadcastRegistered) return;
+        try {
+            IntentFilter f = new IntentFilter();
+            f.addAction("com.android.music.metachanged");
+            f.addAction("com.android.music.playstatechanged");
+            f.addAction("com.android.music.playbackcomplete");
+            f.addAction("com.spotify.music.metadatachanged");
+            f.addAction("com.spotify.music.playbackstatechanged");
+            f.addAction("com.htc.music.metachanged");
+            f.addAction("com.miui.player.metachanged");
+            f.addAction("com.sec.android.app.music.metachanged");
+            f.addAction("com.amazon.mp3.metachanged");
+            f.addAction("com.andrew.apollo.metachanged");
+            f.addAction("fm.last.android.metachanged");
+            if (Build.VERSION.SDK_INT >= 33) {
+                appCtx.registerReceiver(mediaBroadcastReceiver, f, Context.RECEIVER_EXPORTED);
+            } else {
+                appCtx.registerReceiver(mediaBroadcastReceiver, f);
+            }
+            mediaBroadcastRegistered = true;
+        } catch (Throwable ignored) {}
+    }
+
+    private void unregisterMediaBroadcastReceiver() {
+        if (!mediaBroadcastRegistered) return;
+        try {
+            appCtx.unregisterReceiver(mediaBroadcastReceiver);
+        } catch (Throwable ignored) {}
+        mediaBroadcastRegistered = false;
+    }
+
+    private void ensureSessionsListenerRegistered() {
+        if (sessionsListenerRegistered) return;
+        try {
+            if (mediaSessionManager == null) {
+                mediaSessionManager = (MediaSessionManager) appCtx.getSystemService(Context.MEDIA_SESSION_SERVICE);
+            }
+            if (mediaSessionManager == null) return;
+            ComponentName cn = new ComponentName(appCtx, CarNotificationListener.class);
+            mediaSessionManager.addOnActiveSessionsChangedListener(sessionsChangedListener, cn, mainHandler);
+            sessionsListenerRegistered = true;
+        } catch (SecurityException ignored) {
+            // Notification access not yet granted
+        } catch (Throwable ignored) {}
+    }
+
+    private void unregisterSessionsListener() {
+        if (!sessionsListenerRegistered || mediaSessionManager == null) return;
+        try {
+            mediaSessionManager.removeOnActiveSessionsChangedListener(sessionsChangedListener);
+        } catch (Throwable ignored) {}
+        sessionsListenerRegistered = false;
+    }
+
+    public void refreshMediaController() {
+        ensureSessionsListenerRegistered();
+        try {
+            if (mediaSessionManager == null) {
+                mediaSessionManager = (MediaSessionManager) appCtx.getSystemService(Context.MEDIA_SESSION_SERVICE);
+            }
+            if (mediaSessionManager != null) {
+                ComponentName cn = new ComponentName(appCtx, CarNotificationListener.class);
+                List<MediaController> list = mediaSessionManager.getActiveSessions(cn);
+                applyActiveSessions(list);
+                return;
+            }
+        } catch (SecurityException ignored) {
+            // Notification access not yet granted; fall through to broadcast / access prompt
+        } catch (Throwable ignored) {}
+        pushCurrentMediaState();
+    }
+
+    private void applyActiveSessions(List<MediaController> list) {
+        detachAllMediaControllers();
+        if (list != null) {
+            for (final MediaController mc : list) {
+                if (mc == null) continue;
+                MediaController.Callback cb = new MediaController.Callback() {
+                    @Override
+                    public void onMetadataChanged(MediaMetadata metadata) {
+                        reselectBestControllerAndPush();
+                    }
+
+                    @Override
+                    public void onPlaybackStateChanged(PlaybackState state) {
+                        reselectBestControllerAndPush();
+                    }
+
+                    @Override
+                    public void onSessionDestroyed() {
+                        mainHandler.post(SystemBridge.this::refreshMediaController);
+                    }
+                };
+                try {
+                    mc.registerCallback(cb, mainHandler);
+                    trackedControllers.add(mc);
+                    controllerCallbacks.put(mc, cb);
+                } catch (Throwable ignored) {}
+            }
+        }
+        reselectBestControllerAndPush();
+    }
+
+    private void detachAllMediaControllers() {
+        for (MediaController mc : trackedControllers) {
+            MediaController.Callback cb = controllerCallbacks.get(mc);
+            if (cb != null) {
+                try {
+                    mc.unregisterCallback(cb);
+                } catch (Throwable ignored) {}
+            }
+        }
+        trackedControllers.clear();
+        controllerCallbacks.clear();
+        activeMediaController = null;
+    }
+
+    private void reselectBestControllerAndPush() {
+        activeMediaController = pickBestController(trackedControllers);
+        pushCurrentMediaState();
+    }
+
+    private MediaController pickBestController(List<MediaController> list) {
+        if (list == null || list.isEmpty()) return null;
+        MediaController best = null;
+        int bestScore = Integer.MIN_VALUE;
+        for (int i = 0; i < list.size(); i++) {
+            MediaController mc = list.get(i);
+            if (mc == null) continue;
+            PlaybackState ps = mc.getPlaybackState();
+            MediaMetadata meta = mc.getMetadata();
+            int state = ps != null ? ps.getState() : PlaybackState.STATE_NONE;
+
+            int score = 0;
+            if (state == PlaybackState.STATE_PLAYING) score += 1000;
+            else if (state == PlaybackState.STATE_BUFFERING
+                    || state == PlaybackState.STATE_CONNECTING
+                    || state == PlaybackState.STATE_FAST_FORWARDING
+                    || state == PlaybackState.STATE_REWINDING) score += 700;
+            else if (state == PlaybackState.STATE_PAUSED) score += 300;
+            else if (state == PlaybackState.STATE_STOPPED) score += 50;
+
+            boolean hasTitle = meta != null && !extractMetaTitle(meta).isEmpty();
+            boolean hasArt = meta != null && hasAnyArtwork(meta);
+            if (hasTitle) score += 150;
+            if (hasArt) score += 60;
+            if (i == 0) score += 10; // slight preference for Android's top-ranked active session
+
+            if (score > bestScore && (score >= 150 || state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_PAUSED)) {
+                bestScore = score;
+                best = mc;
+            }
+        }
+        return best != null ? best : list.get(0);
+    }
+
+    private void pushCurrentMediaState() {
+        mainHandler.removeCallbacks(mediaProgressTicker);
+
+        MediaController mc = activeMediaController;
+
+        // Tier 2 check: if no MediaSession controller is active, inspect active media notifications
+        CarNotificationListener.MediaNotificationInfo notifInfo = null;
         if (mc == null) {
+            notifInfo = CarNotificationListener.findActiveMediaNotification(appCtx);
+            if (notifInfo != null && notifInfo.sessionToken != null) {
+                try {
+                    mc = new MediaController(appCtx, notifInfo.sessionToken);
+                    activeMediaController = mc;
+                } catch (Throwable ignored) {}
+            }
+        }
+
+        if (mc != null) {
+            MediaMetadata meta = mc.getMetadata();
+            PlaybackState ps = mc.getPlaybackState();
+            String pkg = safeStr(mc.getPackageName());
+            String appLbl = getAppLabel(pkg);
+
+            String title = meta != null ? extractMetaTitle(meta) : "";
+            String artist = meta != null ? extractMetaArtist(meta) : "";
+            String album = meta != null ? extractMetaAlbum(meta) : "";
+            long duration = meta != null ? Math.max(0L, meta.getLong(MediaMetadata.METADATA_KEY_DURATION)) : 0L;
+
+            // Fill any missing text fields from active notification if available
+            if (title.isEmpty() || artist.isEmpty()) {
+                CarNotificationListener.MediaNotificationInfo ni = notifInfo != null
+                        ? notifInfo
+                        : CarNotificationListener.findActiveMediaNotification(appCtx);
+                if (ni != null && (pkg.isEmpty() || pkg.equals(ni.packageName))) {
+                    if (title.isEmpty()) title = ni.title;
+                    if (artist.isEmpty()) artist = ni.artist;
+                    if (album.isEmpty()) album = ni.album;
+                }
+            }
+            if (title.isEmpty()) title = appLbl.isEmpty() ? "Media Playing" : appLbl;
+            if (album.isEmpty() && !appLbl.isEmpty() && !appLbl.equalsIgnoreCase(title) && !appLbl.equalsIgnoreCase(artist)) {
+                album = appLbl;
+            }
+
+            boolean playing = isStatePlaying(ps);
+            float progress = computeLiveProgress(ps, duration);
+
+            NativeBridge.nativeUpdateMedia(title, artist, album, pkg, playing, progress);
+            resolveAlbumArtAsync(pkg, title, meta, notifInfo != null ? notifInfo.artwork : null);
+            listener.onSystemStateUpdated();
+
+            if (isResumed && playing && duration > 0L) {
+                mainHandler.postDelayed(mediaProgressTicker, 1000L);
+            }
+            return;
+        }
+
+        // Pure Notification fallback (for players with MediaStyle notification but no token)
+        if (notifInfo != null && !notifInfo.title.isEmpty()) {
             boolean musicActive = audioManager != null && audioManager.isMusicActive();
+            String appLbl = getAppLabel(notifInfo.packageName);
+            String album = !notifInfo.album.isEmpty() ? notifInfo.album : appLbl;
+            NativeBridge.nativeUpdateMedia(
+                    notifInfo.title,
+                    notifInfo.artist,
+                    album,
+                    safeStr(notifInfo.packageName),
+                    musicActive,
+                    0f);
+            resolveAlbumArtAsync(notifInfo.packageName, notifInfo.title, null, notifInfo.artwork);
+            listener.onSystemStateUpdated();
+            return;
+        }
+
+        // Tier 3: Legacy/OEM Broadcast metadata fallback (works even before Notification Access!)
+        if (!bcTitle.isEmpty()) {
+            boolean playing = bcPlaying || (audioManager != null && audioManager.isMusicActive());
+            float progress = 0f;
+            if (bcDurationMs > 0L && bcPositionMs >= 0L) {
+                long pos = bcPositionMs;
+                if (playing && bcUpdateElapsedMs > 0L) {
+                    pos += (SystemClock.elapsedRealtime() - bcUpdateElapsedMs);
+                }
+                progress = Math.max(0f, Math.min(1f, (float) pos / (float) bcDurationMs));
+            }
+            NativeBridge.nativeUpdateMedia(bcTitle, bcArtist, bcAlbum, bcPackage, playing, progress);
+            resolveAlbumArtAsync(bcPackage, bcTitle, null, null);
+            listener.onSystemStateUpdated();
+            return;
+        }
+
+        // Idle / Permission guidance state
+        boolean musicActive = audioManager != null && audioManager.isMusicActive();
+        boolean hasAccess = isNotificationAccessEnabled();
+        currentArtKey = "";
+        currentArtRequestId++;
+        listener.onAlbumArtUpdated(null);
+
+        if (!hasAccess) {
+            NativeBridge.nativeUpdateMedia(
+                    musicActive ? "Audio Playing" : "Enable Media Access",
+                    "Tap here to allow song & cover art",
+                    "Supports Spotify, YouTube, all apps",
+                    "",
+                    musicActive,
+                    0f);
+        } else {
             NativeBridge.nativeUpdateMedia(
                     musicActive ? "Audio Playing" : "No Media Playing",
-                    musicActive ? "Enable Media Access in Settings for track info" : "Tap to open music player",
+                    musicActive ? "Active audio stream" : "Tap to open music player",
                     "",
                     "",
                     musicActive,
                     0f);
-            listener.onSystemStateUpdated();
-            return;
         }
-        MediaMetadata meta = mc.getMetadata();
-        PlaybackState ps = mc.getPlaybackState();
-        String title = "";
-        String artist = "";
-        String album = "";
-        long duration = 0;
-        Bitmap art = null;
+        listener.onSystemStateUpdated();
+    }
 
+    private boolean pushProgressOnlyIfPlaying() {
+        MediaController mc = activeMediaController;
+        if (mc == null) return false;
+        PlaybackState ps = mc.getPlaybackState();
+        MediaMetadata meta = mc.getMetadata();
+        if (!isStatePlaying(ps) || meta == null) return false;
+        long duration = Math.max(0L, meta.getLong(MediaMetadata.METADATA_KEY_DURATION));
+        if (duration <= 0L) return false;
+
+        String pkg = safeStr(mc.getPackageName());
+        String appLbl = getAppLabel(pkg);
+        String title = extractMetaTitle(meta);
+        String artist = extractMetaArtist(meta);
+        String album = extractMetaAlbum(meta);
+        if (title.isEmpty()) title = appLbl.isEmpty() ? "Media Playing" : appLbl;
+        if (album.isEmpty() && !appLbl.isEmpty() && !appLbl.equalsIgnoreCase(title) && !appLbl.equalsIgnoreCase(artist)) {
+            album = appLbl;
+        }
+        float progress = computeLiveProgress(ps, duration);
+        NativeBridge.nativeUpdateMedia(title, artist, album, pkg, true, progress);
+        listener.onSystemStateUpdated();
+        return true;
+    }
+
+    private void resolveAlbumArtAsync(final String pkg, final String title, MediaMetadata meta, final Bitmap notifArt) {
+        Bitmap directBmp = null;
+        String artUri = "";
         if (meta != null) {
-            title = safeStr(meta.getString(MediaMetadata.METADATA_KEY_TITLE));
-            artist = safeStr(meta.getString(MediaMetadata.METADATA_KEY_ARTIST));
-            album = safeStr(meta.getString(MediaMetadata.METADATA_KEY_ALBUM));
-            duration = meta.getLong(MediaMetadata.METADATA_KEY_DURATION);
-            Bitmap rawArt = meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
-            if (rawArt == null) rawArt = meta.getBitmap(MediaMetadata.METADATA_KEY_ART);
-            if (rawArt != null && !rawArt.isRecycled()) {
-                art = (rawArt.getWidth() > 256 || rawArt.getHeight() > 256)
-                        ? Bitmap.createScaledBitmap(rawArt, 256, 256, true)
-                        : rawArt;
+            directBmp = meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
+            if (directBmp == null) directBmp = meta.getBitmap(MediaMetadata.METADATA_KEY_ART);
+            if (directBmp == null) directBmp = meta.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON);
+            artUri = firstNonEmpty(
+                    meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI),
+                    meta.getString(MediaMetadata.METADATA_KEY_ART_URI),
+                    meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI));
+        }
+
+        final String key = safeStr(pkg) + "|" + safeStr(title) + "|" + artUri;
+        if (directBmp != null && !directBmp.isRecycled()) {
+            Bitmap sq = cropSquareBitmap(directBmp, 320);
+            if (sq != null) {
+                currentArtKey = key;
+                albumArtCache.put(key, sq);
+                listener.onAlbumArtUpdated(sq);
+                return;
             }
         }
-        boolean playing = ps != null && ps.getState() == PlaybackState.STATE_PLAYING;
-        float progress = 0f;
-        if (ps != null && duration > 0) {
-            progress = Math.max(0f, Math.min(1f, (float) ps.getPosition() / (float) duration));
+
+        Bitmap cached = albumArtCache.get(key);
+        if (cached != null && !cached.isRecycled()) {
+            currentArtKey = key;
+            listener.onAlbumArtUpdated(cached);
+            return;
         }
 
-        NativeBridge.nativeUpdateMedia(title, artist, album, safeStr(mc.getPackageName()), playing, progress);
-        listener.onAlbumArtUpdated(art);
-        listener.onSystemStateUpdated();
+        if (notifArt != null && !notifArt.isRecycled() && artUri.isEmpty()) {
+            Bitmap sq = cropSquareBitmap(notifArt, 320);
+            if (sq != null) {
+                currentArtKey = key;
+                albumArtCache.put(key, sq);
+                listener.onAlbumArtUpdated(sq);
+                return;
+            }
+        }
+
+        if (key.equals(currentArtKey)) {
+            return;
+        }
+        currentArtKey = key;
+        final long reqId = ++currentArtRequestId;
+        final String finalArtUri = artUri;
+
+        bgExec.execute(() -> {
+            Bitmap loaded = null;
+            if (!finalArtUri.isEmpty()) {
+                loaded = loadArtworkFromUri(finalArtUri, 320);
+            }
+            if (loaded == null && notifArt != null && !notifArt.isRecycled()) {
+                loaded = cropSquareBitmap(notifArt, 320);
+            }
+            if (loaded == null && pkg != null && !pkg.isEmpty()) {
+                Bitmap nArt = CarNotificationListener.findNotificationArtwork(appCtx, pkg);
+                if (nArt != null && !nArt.isRecycled()) {
+                    loaded = cropSquareBitmap(nArt, 320);
+                }
+            }
+            final Bitmap finalBmp = loaded;
+            mainHandler.post(() -> {
+                if (reqId != currentArtRequestId) return;
+                if (finalBmp != null && !finalBmp.isRecycled()) {
+                    albumArtCache.put(key, finalBmp);
+                    listener.onAlbumArtUpdated(finalBmp);
+                } else {
+                    listener.onAlbumArtUpdated(null);
+                }
+            });
+        });
+    }
+
+    private Bitmap loadArtworkFromUri(String uriStr, int targetSize) {
+        if (uriStr == null || uriStr.isEmpty()) return null;
+        try {
+            if (uriStr.startsWith("http://") || uriStr.startsWith("https://")) {
+                HttpURLConnection conn = null;
+                try {
+                    conn = (HttpURLConnection) new URL(uriStr).openConnection();
+                    conn.setConnectTimeout(4500);
+                    conn.setReadTimeout(4500);
+                    conn.setInstanceFollowRedirects(true);
+                    if (conn.getResponseCode() == 200) {
+                        try (InputStream is = conn.getInputStream()) {
+                            Bitmap raw = BitmapFactory.decodeStream(is);
+                            return cropSquareBitmap(raw, targetSize);
+                        }
+                    }
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            } else {
+                Uri uri = Uri.parse(uriStr);
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                try (InputStream is = appCtx.getContentResolver().openInputStream(uri)) {
+                    if (is == null) return null;
+                    BitmapFactory.decodeStream(is, null, bounds);
+                }
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
+                int sample = 1;
+                while ((bounds.outWidth / (sample * 2)) >= targetSize && (bounds.outHeight / (sample * 2)) >= targetSize) {
+                    sample *= 2;
+                }
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inSampleSize = sample;
+                try (InputStream is = appCtx.getContentResolver().openInputStream(uri)) {
+                    if (is == null) return null;
+                    Bitmap raw = BitmapFactory.decodeStream(is, null, opts);
+                    return cropSquareBitmap(raw, targetSize);
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static Bitmap cropSquareBitmap(Bitmap src, int sizePx) {
+        if (src == null || src.isRecycled()) return null;
+        int w = src.getWidth();
+        int h = src.getHeight();
+        if (w <= 0 || h <= 0) return null;
+        int side = Math.min(w, h);
+        int x0 = (w - side) / 2;
+        int y0 = (h - side) / 2;
+        Bitmap cropped = (w == h) ? src : Bitmap.createBitmap(src, x0, y0, side, side);
+        if (side <= sizePx) {
+            return cropped == src ? src.copy(Bitmap.Config.ARGB_8888, false) : cropped;
+        }
+        Bitmap scaled = Bitmap.createScaledBitmap(cropped, sizePx, sizePx, true);
+        if (cropped != src && cropped != scaled) {
+            cropped.recycle();
+        }
+        return scaled;
+    }
+
+    private static boolean isStatePlaying(PlaybackState ps) {
+        if (ps == null) return false;
+        int st = ps.getState();
+        return st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING;
+    }
+
+    private static float computeLiveProgress(PlaybackState ps, long duration) {
+        if (ps == null || duration <= 0L) return 0f;
+        long pos = Math.max(0L, ps.getPosition());
+        if (ps.getState() == PlaybackState.STATE_PLAYING && ps.getLastPositionUpdateTime() > 0L) {
+            long elapsed = Math.max(0L, SystemClock.elapsedRealtime() - ps.getLastPositionUpdateTime());
+            float speed = ps.getPlaybackSpeed();
+            if (speed <= 0f) speed = 1f;
+            pos += Math.round(elapsed * speed);
+        }
+        return Math.max(0f, Math.min(1f, (float) pos / (float) duration));
+    }
+
+    private static String extractMetaTitle(MediaMetadata meta) {
+        return firstNonEmpty(
+                meta.getString(MediaMetadata.METADATA_KEY_TITLE),
+                meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE));
+    }
+
+    private static String extractMetaArtist(MediaMetadata meta) {
+        return firstNonEmpty(
+                meta.getString(MediaMetadata.METADATA_KEY_ARTIST),
+                meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST),
+                meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE),
+                meta.getString(MediaMetadata.METADATA_KEY_AUTHOR),
+                meta.getString(MediaMetadata.METADATA_KEY_WRITER));
+    }
+
+    private static String extractMetaAlbum(MediaMetadata meta) {
+        return firstNonEmpty(
+                meta.getString(MediaMetadata.METADATA_KEY_ALBUM),
+                meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION));
+    }
+
+    private static boolean hasAnyArtwork(MediaMetadata meta) {
+        if (meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) != null) return true;
+        if (meta.getBitmap(MediaMetadata.METADATA_KEY_ART) != null) return true;
+        if (meta.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON) != null) return true;
+        return !firstNonEmpty(
+                meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI),
+                meta.getString(MediaMetadata.METADATA_KEY_ART_URI),
+                meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)).isEmpty();
+    }
+
+    private static String firstNonEmpty(String... vals) {
+        if (vals == null) return "";
+        for (String v : vals) {
+            if (v != null) {
+                String t = v.trim();
+                if (!t.isEmpty()) return t;
+            }
+        }
+        return "";
+    }
+
+    private String getAppLabel(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return "";
+        synchronized (appMap) {
+            AppEntry e = appMap.get(pkg);
+            if (e != null && e.label != null && !e.label.isEmpty()) return e.label;
+        }
+        try {
+            PackageManager pm = appCtx.getPackageManager();
+            ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+            CharSequence cs = pm.getApplicationLabel(ai);
+            if (cs != null) return cs.toString().trim();
+        } catch (Throwable ignored) {}
+        return "";
     }
 
     public void mediaControl(int action) {
@@ -657,7 +1178,7 @@ public final class SystemBridge {
                     return;
                 } else if (action == NativeBridge.ACTION_MEDIA_PLAY_PAUSE) {
                     PlaybackState ps = activeMediaController.getPlaybackState();
-                    if (ps != null && ps.getState() == PlaybackState.STATE_PLAYING) {
+                    if (isStatePlaying(ps)) {
                         tc.pause();
                     } else {
                         tc.play();
@@ -678,10 +1199,14 @@ public final class SystemBridge {
         audioManager.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
 
         // Re-check music active state shortly after toggle
-        mainHandler.postDelayed(() -> pushMediaState(activeMediaController), 250);
+        mainHandler.postDelayed(this::refreshMediaController, 300);
     }
 
     public void openMediaApp(String pkg) {
+        if ((pkg == null || pkg.isEmpty()) && !isNotificationAccessEnabled()) {
+            openNotificationAccessSettings();
+            return;
+        }
         if (pkg != null && !pkg.isEmpty() && launchPackage(pkg)) return;
         try {
             Intent i = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC);

@@ -111,6 +111,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
     protected void onPause() {
         super.onPause();
         handler.removeCallbacks(clockTicker);
+        if (systemBridge != null) {
+            systemBridge.pause();
+        }
     }
 
     @Override
