@@ -79,6 +79,7 @@ pub mod action_kind {
     pub const REBUILD_BG: i32 = 19;
     pub const OPEN_SYSTEM_SETTINGS: i32 = 20;
     pub const SET_SCREEN_OFF: i32 = 21;
+    pub const MEDIA_SEEK: i32 = 22;
 }
 
 #[derive(Debug, Clone)]
@@ -88,7 +89,9 @@ pub struct MediaState {
     pub album: String,
     pub package_name: String,
     pub is_playing: bool,
-    pub progress: f32, // 0.0 ..= 1.0
+    pub progress: f32,    // 0.0 ..= 1.0
+    pub position_ms: i64, // current elapsed position in ms
+    pub duration_ms: i64, // total track duration in ms (0 if unknown/live)
 }
 
 impl Default for MediaState {
@@ -100,6 +103,8 @@ impl Default for MediaState {
             package_name: String::new(),
             is_playing: false,
             progress: 0.0,
+            position_ms: 0,
+            duration_ms: 0,
         }
     }
 }
@@ -184,6 +189,7 @@ enum DragMode {
     Pending,
     HorizontalPage,
     VerticalOverlay,
+    MediaSeek,
     EqBand(usize),
     EqBass,
     EqVirt,
@@ -503,6 +509,29 @@ impl LauncherEngine {
         active
     }
 
+    pub fn is_media_seeking(&self) -> bool {
+        self.drag_mode == DragMode::MediaSeek
+    }
+
+    fn media_seek_hit_rect(&self) -> Rect {
+        let bar = self.layout.media_progress;
+        let pad_x = (14.0 * self.layout.density).max(14.0);
+        let half_h = (self.layout.media_card.h * 0.068).max(22.0);
+        let top = (bar.cy() - half_h).max(self.layout.media_card.y);
+        let max_bot = (self.layout.media_play_btn.y - 4.0).max(bar.bottom() + 8.0);
+        let bot = (bar.cy() + half_h).min(max_bot);
+        Rect::new(bar.x - pad_x, top, bar.w + pad_x * 2.0, (bot - top).max(20.0))
+    }
+
+    fn update_media_seek_from_x(&mut self, x: f32) {
+        let bar = self.layout.media_progress;
+        let ratio = ((x - bar.x) / bar.w.max(1.0)).clamp(0.0, 1.0);
+        self.media.progress = ratio;
+        if self.media.duration_ms > 0 {
+            self.media.position_ms = (ratio * self.media.duration_ms as f32).round() as i64;
+        }
+    }
+
     /// Touch event entry point: action 0=DOWN, 1=MOVE, 2=UP, 3=CANCEL.
     pub fn on_touch(&mut self, action: i32, x: f32, y: f32, now_ms: i64) {
         // Any touch while Display Blackout is active wakes the screen cleanly
@@ -534,6 +563,18 @@ impl LauncherEngine {
                 self.long_press_fired = false;
                 self.drag_mode = DragMode::Pending;
                 self.pressed_sidebar = self.hit_sidebar(x, y);
+
+                // Immediate Media Progress Bar scrub/tap capture on Page 1 (prevents accidental page swipe!)
+                if self.overlay == Overlay::None
+                    && self.pager.is_settled()
+                    && self.pager.target_page == 0
+                    && self.media_seek_hit_rect().contains(x, y)
+                {
+                    self.drag_mode = DragMode::MediaSeek;
+                    self.pressed_sidebar = -1;
+                    self.update_media_seek_from_x(x);
+                    return;
+                }
 
                 // Immediate EQ slider capture if touching an EQ slider on Page 2
                 if self.overlay == Overlay::None && self.pager.is_settled() && self.pager.target_page == 1 {
@@ -590,6 +631,9 @@ impl LauncherEngine {
                     DragMode::VerticalOverlay => {
                         self.overlay_scroll.drag(dy, dt);
                     }
+                    DragMode::MediaSeek => {
+                        self.update_media_seek_from_x(x);
+                    }
                     DragMode::EqBand(i) => {
                         self.update_eq_band_from_y(i, y);
                     }
@@ -620,6 +664,13 @@ impl LauncherEngine {
                     }
                     DragMode::VerticalOverlay => {
                         self.overlay_scroll.release();
+                    }
+                    DragMode::MediaSeek => {
+                        self.update_media_seek_from_x(x);
+                        if self.media.duration_ms > 0 {
+                            let target_ms = self.media.position_ms.clamp(0, self.media.duration_ms);
+                            self.push_action(action_kind::MEDIA_SEEK, target_ms.to_string());
+                        }
                     }
                     DragMode::EqBand(_) | DragMode::EqBass | DragMode::EqVirt => {
                         self.save_config();

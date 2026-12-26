@@ -77,6 +77,7 @@ public final class LauncherView extends View {
     private final RectF rTmp3 = new RectF();
     private final Path pathTmp = new Path();
     private final Path eqCurvePath = new Path();
+    private final StringBuilder timeSb = new StringBuilder(10);
     private final Date dateTmp = new Date();
     private final SimpleDateFormat fmtTime24 = new SimpleDateFormat("HH:mm", Locale.getDefault());
     private final SimpleDateFormat fmtTime12 = new SimpleDateFormat("h:mm", Locale.getDefault());
@@ -667,26 +668,50 @@ public final class LauncherView extends View {
         canvas.drawText(ellAlbum, 0, ellAlbum.length(), titleX, rTmp.top + cardH * 0.522f, textPaint);
         textPaint.setTypeface(tfRegular);
 
-        // Proportional Scrub Bar with Pioneer Glowing Optical Tip Flare
+        // Proportional Interactive Scrub Bar with Glowing Optical Tip Flare + Elapsed/Total Timestamps
         setRect(rTmp2, 96);
+        boolean isSeeking = iState[33] == 1;
         float barCy = rTmp2.centerY();
-        float halfH = Math.max(1.8f, rTmp2.height() * 0.50f);
+        float halfH = Math.max(1.8f, rTmp2.height() * (isSeeking ? 0.65f : 0.50f));
         fillPaint.setShader(null);
-        fillPaint.setColor(0x48FFFFFF);
+        fillPaint.setColor(isSeeking ? 0x5EFFFFFF : 0x48FFFFFF);
         canvas.drawRoundRect(rTmp2.left, barCy - halfH, rTmp2.right, barCy + halfH, halfH, halfH, fillPaint);
 
-        float prog = Math.max(0.015f, Math.min(1f, fState[2]));
+        float prog = Math.max(0f, Math.min(1f, fState[2]));
         float fillRight = rTmp2.left + rTmp2.width() * prog;
         fillPaint.setColor(0xFF52C6F0);
-        canvas.drawRoundRect(rTmp2.left, barCy - halfH, fillRight, barCy + halfH, halfH, halfH, fillPaint);
+        if (fillRight > rTmp2.left + 0.5f) {
+            canvas.drawRoundRect(rTmp2.left, barCy - halfH, fillRight, barCy + halfH, halfH, halfH, fillPaint);
+        }
 
-        // Layered soft white-cyan horizontal optical flare at tip (zero allocs)
-        fillPaint.setColor(0x3652C6F0);
-        canvas.drawOval(fillRight - halfH * 9.5f, barCy - halfH * 2.8f, fillRight + halfH * 9.5f, barCy + halfH * 2.8f, fillPaint);
+        // Layered soft white-cyan horizontal optical flare at tip (expands slightly when scrubbing)
+        float flareMul = isSeeking ? 1.35f : 1.0f;
+        fillPaint.setColor(isSeeking ? 0x4C52C6F0 : 0x3652C6F0);
+        canvas.drawOval(fillRight - halfH * 9.5f * flareMul, barCy - halfH * 2.8f * flareMul,
+                fillRight + halfH * 9.5f * flareMul, barCy + halfH * 2.8f * flareMul, fillPaint);
         fillPaint.setColor(0x90B8ECFF);
-        canvas.drawOval(fillRight - halfH * 5.2f, barCy - halfH * 1.7f, fillRight + halfH * 5.2f, barCy + halfH * 1.7f, fillPaint);
+        canvas.drawOval(fillRight - halfH * 5.2f * flareMul, barCy - halfH * 1.7f * flareMul,
+                fillRight + halfH * 5.2f * flareMul, barCy + halfH * 1.7f * flareMul, fillPaint);
         fillPaint.setColor(0xFFFFFFFF);
-        canvas.drawOval(fillRight - halfH * 2.4f, barCy - halfH * 1.15f, fillRight + halfH * 2.4f, barCy + halfH * 1.15f, fillPaint);
+        canvas.drawOval(fillRight - halfH * 2.4f * flareMul, barCy - halfH * 1.15f * flareMul,
+                fillRight + halfH * 2.4f * flareMul, barCy + halfH * 1.15f * flareMul, fillPaint);
+
+        // Elapsed time (left corner) and Total duration (right corner) directly beneath scrub bar
+        int posSec = Math.max(0, iState[34]);
+        int durSec = Math.max(0, iState[35]);
+        float timeY = barCy + cardH * 0.058f;
+        textPaint.setTypeface(tfRegular);
+        textPaint.setTextSize(cardH * 0.047f);
+
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setColor(isSeeking ? 0xFF52C6F0 : 0xDCDCE6F0);
+        formatTimeSeconds(posSec, false);
+        canvas.drawText(timeSb, 0, timeSb.length(), rTmp2.left, timeY, textPaint);
+
+        textPaint.setTextAlign(Paint.Align.RIGHT);
+        textPaint.setColor(0xB4B0BCC8);
+        formatTimeSeconds(durSec, durSec <= 0);
+        canvas.drawText(timeSb, 0, timeSb.length(), rTmp2.right, timeY, textPaint);
 
         // Transport Buttons: Solid White Prev | Glowing White-Ring Play/Pause | Solid White Next
         float skipW = cardH * 0.044f;
@@ -2093,6 +2118,25 @@ public final class LauncherView extends View {
         }
         CharSequence ell = TextUtils.ellipsize(label, textPaint, availW, TextUtils.TruncateAt.END);
         canvasDrawCenteredText(c, ell.toString(), r.centerX(), r.centerY());
+    }
+
+    private void formatTimeSeconds(int totalSec, boolean unknown) {
+        timeSb.setLength(0);
+        if (unknown) {
+            timeSb.append("--:--");
+            return;
+        }
+        int s = Math.max(0, totalSec);
+        int hrs = s / 3600;
+        int mins = (s % 3600) / 60;
+        int secs = s % 60;
+        if (hrs > 0) {
+            timeSb.append(hrs).append(':');
+            if (mins < 10) timeSb.append('0');
+        }
+        timeSb.append(mins).append(':');
+        if (secs < 10) timeSb.append('0');
+        timeSb.append(secs);
     }
 
     private void canvasDrawCenteredText(Canvas c, String text, float cx, float cy) {

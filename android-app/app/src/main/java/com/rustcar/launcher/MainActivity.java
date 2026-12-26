@@ -338,6 +338,11 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             case NativeBridge.ACTION_SET_SCREEN_OFF:
                 applyDisplayBlackout("1".equals(arg));
                 break;
+            case NativeBridge.ACTION_MEDIA_SEEK:
+                try {
+                    systemBridge.mediaSeekTo(Long.parseLong(arg));
+                } catch (Throwable ignored) {}
+                break;
             default:
                 break;
         }

@@ -164,6 +164,8 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeUpdateMedi
     pkg: jstring,
     is_playing: jboolean,
     progress: jfloat,
+    position_ms: jlong,
+    duration_ms: jlong,
 ) {
     let t = jstring_to_string(env, title);
     let a = jstring_to_string(env, artist);
@@ -175,7 +177,17 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeUpdateMedi
         e.media.album = al;
         e.media.package_name = p;
         e.media.is_playing = is_playing != JNI_FALSE;
-        e.media.progress = progress.clamp(0.0, 1.0);
+        let dur = duration_ms.max(0);
+        e.media.duration_ms = dur;
+        // Do not overwrite live user scrub thumb while finger is dragging on the seek bar
+        if !e.is_media_seeking() {
+            e.media.progress = progress.clamp(0.0, 1.0);
+            e.media.position_ms = if dur > 0 {
+                position_ms.clamp(0, dur)
+            } else {
+                position_ms.max(0)
+            };
+        }
     });
 }
 
@@ -516,6 +528,9 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetFrameSt
             e.config.home_slot_count() as i32,
             e.config.page3_slot_count() as i32,
             if e.screen_off { 1 } else { 0 },
+            if e.is_media_seeking() { 1 } else { 0 },
+            (e.media.position_ms / 1000).clamp(0, i32::MAX as i64) as i32,
+            (e.media.duration_ms / 1000).clamp(0, i32::MAX as i64) as i32,
         ];
         (f, i)
     });
@@ -983,5 +998,41 @@ mod tests {
         engine.on_touch(0, clk.cx(), clk.cy(), 500);
         engine.on_touch(2, clk.cx(), clk.cy(), 550);
         assert_ne!(engine.config.use_24h, before_24h);
+    }
+
+    #[test]
+    fn test_media_progress_scrub_and_replay_seek() {
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1575.0, 836.0, 2.0);
+        engine.media.duration_ms = 200_000;
+        engine.media.position_ms = 100_000;
+        engine.media.progress = 0.5;
+        engine.media.is_playing = true;
+        while engine.pop_action().is_some() {}
+
+        let bar = engine.layout.media_progress;
+        // 1. Tap at 75% of the scrub bar -> jumps to ~150s without opening media app or swiping page
+        let x75 = bar.x + bar.w * 0.75;
+        engine.on_touch(0, x75, bar.cy(), 100);
+        assert!(engine.is_media_seeking());
+        assert!((engine.media.progress - 0.75).abs() < 0.02);
+        engine.on_touch(2, x75, bar.cy(), 140);
+        assert!(!engine.is_media_seeking());
+        let act = engine.pop_action().expect("Expected MEDIA_SEEK action");
+        assert_eq!(act.kind, state::action_kind::MEDIA_SEEK);
+        let seek_ms: i64 = act.arg.parse().expect("seek arg should be integer ms");
+        assert!((seek_ms - 150_000).abs() < 2_000, "got seek_ms={}", seek_ms);
+        assert!(engine.pop_action().is_none(), "Scrub tap must not also emit OPEN_MEDIA_APP");
+        assert_eq!(engine.pager.scroll_x, 0.0);
+
+        // 2. Drag back to the left edge (replay from 0:00) without swiping pages
+        engine.on_touch(0, x75, bar.cy(), 200);
+        engine.on_touch(1, bar.x, bar.cy(), 240);
+        assert_eq!(engine.media.position_ms, 0);
+        assert_eq!(engine.pager.scroll_x, 0.0, "Dragging seek bar must not drag pager");
+        engine.on_touch(2, bar.x, bar.cy(), 280);
+        let replay = engine.pop_action().expect("Expected replay MEDIA_SEEK action");
+        assert_eq!(replay.kind, state::action_kind::MEDIA_SEEK);
+        assert_eq!(replay.arg, "0");
     }
 }

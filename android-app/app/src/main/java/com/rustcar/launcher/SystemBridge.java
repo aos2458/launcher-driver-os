@@ -931,9 +931,12 @@ public final class SystemBridge {
             }
 
             boolean playing = isStatePlaying(ps);
-            float progress = computeLiveProgress(ps, duration);
+            long livePosMs = computeLivePositionMs(ps, duration);
+            float progress = duration > 0L
+                    ? Math.max(0f, Math.min(1f, (float) livePosMs / (float) duration))
+                    : 0f;
 
-            NativeBridge.nativeUpdateMedia(title, artist, album, pkg, playing, progress);
+            NativeBridge.nativeUpdateMedia(title, artist, album, pkg, playing, progress, livePosMs, duration);
             resolveAlbumArtAsync(pkg, title, meta, notifInfo != null ? notifInfo.artwork : null);
             listener.onSystemStateUpdated();
 
@@ -954,7 +957,9 @@ public final class SystemBridge {
                     album,
                     safeStr(notifInfo.packageName),
                     musicActive,
-                    0f);
+                    0f,
+                    0L,
+                    0L);
             resolveAlbumArtAsync(notifInfo.packageName, notifInfo.title, null, notifInfo.artwork);
             listener.onSystemStateUpdated();
             return;
@@ -963,15 +968,15 @@ public final class SystemBridge {
         // Tier 3: Legacy/OEM Broadcast metadata fallback (works even before Notification Access!)
         if (!bcTitle.isEmpty()) {
             boolean playing = bcPlaying || (audioManager != null && audioManager.isMusicActive());
-            float progress = 0f;
-            if (bcDurationMs > 0L && bcPositionMs >= 0L) {
-                long pos = bcPositionMs;
-                if (playing && bcUpdateElapsedMs > 0L) {
-                    pos += (SystemClock.elapsedRealtime() - bcUpdateElapsedMs);
-                }
-                progress = Math.max(0f, Math.min(1f, (float) pos / (float) bcDurationMs));
+            long pos = Math.max(0L, bcPositionMs);
+            if (playing && bcUpdateElapsedMs > 0L) {
+                pos += (SystemClock.elapsedRealtime() - bcUpdateElapsedMs);
             }
-            NativeBridge.nativeUpdateMedia(bcTitle, bcArtist, bcAlbum, bcPackage, playing, progress);
+            if (bcDurationMs > 0L) pos = Math.min(pos, bcDurationMs);
+            float progress = bcDurationMs > 0L
+                    ? Math.max(0f, Math.min(1f, (float) pos / (float) bcDurationMs))
+                    : 0f;
+            NativeBridge.nativeUpdateMedia(bcTitle, bcArtist, bcAlbum, bcPackage, playing, progress, pos, bcDurationMs);
             resolveAlbumArtAsync(bcPackage, bcTitle, null, null);
             listener.onSystemStateUpdated();
             return;
@@ -991,7 +996,9 @@ public final class SystemBridge {
                     "Supports Spotify, YouTube, all apps",
                     "",
                     musicActive,
-                    0f);
+                    0f,
+                    0L,
+                    0L);
         } else {
             NativeBridge.nativeUpdateMedia(
                     musicActive ? "Audio Playing" : "No Media Playing",
@@ -999,7 +1006,9 @@ public final class SystemBridge {
                     "",
                     "",
                     musicActive,
-                    0f);
+                    0f,
+                    0L,
+                    0L);
         }
         listener.onSystemStateUpdated();
     }
@@ -1022,8 +1031,9 @@ public final class SystemBridge {
         if (album.isEmpty() && !appLbl.isEmpty() && !appLbl.equalsIgnoreCase(title) && !appLbl.equalsIgnoreCase(artist)) {
             album = appLbl;
         }
-        float progress = computeLiveProgress(ps, duration);
-        NativeBridge.nativeUpdateMedia(title, artist, album, pkg, true, progress);
+        long livePosMs = computeLivePositionMs(ps, duration);
+        float progress = Math.max(0f, Math.min(1f, (float) livePosMs / (float) duration));
+        NativeBridge.nativeUpdateMedia(title, artist, album, pkg, true, progress, livePosMs, duration);
         listener.onSystemStateUpdated();
         return true;
     }
@@ -1172,8 +1182,8 @@ public final class SystemBridge {
         return st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING;
     }
 
-    private static float computeLiveProgress(PlaybackState ps, long duration) {
-        if (ps == null || duration <= 0L) return 0f;
+    private static long computeLivePositionMs(PlaybackState ps, long duration) {
+        if (ps == null) return 0L;
         long pos = Math.max(0L, ps.getPosition());
         if (ps.getState() == PlaybackState.STATE_PLAYING && ps.getLastPositionUpdateTime() > 0L) {
             long elapsed = Math.max(0L, SystemClock.elapsedRealtime() - ps.getLastPositionUpdateTime());
@@ -1181,7 +1191,10 @@ public final class SystemBridge {
             if (speed <= 0f) speed = 1f;
             pos += Math.round(elapsed * speed);
         }
-        return Math.max(0f, Math.min(1f, (float) pos / (float) duration));
+        if (duration > 0L) {
+            pos = Math.min(pos, duration);
+        }
+        return pos;
     }
 
     private static String extractMetaTitle(MediaMetadata meta) {
@@ -1239,6 +1252,28 @@ public final class SystemBridge {
             if (cs != null) return cs.toString().trim();
         } catch (Throwable ignored) {}
         return "";
+    }
+
+    public void mediaSeekTo(long positionMs) {
+        long target = Math.max(0L, positionMs);
+        if (activeMediaController != null) {
+            try {
+                MediaController.TransportControls tc = activeMediaController.getTransportControls();
+                tc.seekTo(target);
+                PlaybackState ps = activeMediaController.getPlaybackState();
+                // If track had ended/stopped and user seeks back to replay, resume playback automatically
+                if (ps != null && (ps.getState() == PlaybackState.STATE_STOPPED
+                        || ps.getState() == PlaybackState.STATE_NONE)) {
+                    tc.play();
+                }
+                mainHandler.postDelayed(this::pushCurrentMediaState, 220);
+                return;
+            } catch (Throwable ignored) {}
+        }
+        // Fallback when only broadcast metadata exists
+        bcPositionMs = target;
+        bcUpdateElapsedMs = SystemClock.elapsedRealtime();
+        pushCurrentMediaState();
     }
 
     public void mediaControl(int action) {

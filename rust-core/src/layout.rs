@@ -255,7 +255,7 @@ impl Layout {
         let prog_h = (upper_h * 0.0115).max(3.0);
         let media_progress = Rect::new(
             right_x,
-            media_card.y + upper_h * 0.641 - prog_h * 0.5,
+            media_card.y + upper_h * 0.628 - prog_h * 0.5,
             right_w,
             prog_h,
         );
