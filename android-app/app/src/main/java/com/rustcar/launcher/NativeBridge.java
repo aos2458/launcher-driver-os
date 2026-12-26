@@ -35,6 +35,12 @@ public final class NativeBridge {
     public static final int ACTION_REBUILD_BG = 19;
     public static final int ACTION_OPEN_SYSTEM_SETTINGS = 20;
 
+    public static final String INTERNAL_CARPLAY_PKG = "internal://carplay";
+    public static final String INTERNAL_ANDROID_AUTO_PKG = "internal://android_auto";
+    public static final String INTERNAL_DAB_PKG = "internal://dab";
+    public static final String INTERNAL_RADIO_PKG = "internal://radio";
+    public static final String INTERNAL_BT_AUDIO_PKG = "internal://bt_audio";
+    public static final String INTERNAL_PHONE_PKG = "internal://phone";
     public static final String INTERNAL_SETTINGS_PKG = "internal://settings";
 
     private NativeBridge() {}

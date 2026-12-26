@@ -11,7 +11,13 @@ pub const MAX_HOME_SLOTS: usize = 7;
 /// Fixed 7-slot user custom app grid on Page 3.
 pub const MAX_PAGE3_SLOTS: usize = 7;
 
-/// Special internal package identifier for opening Launcher Settings directly.
+/// Internal package identifiers for the 7 default Pioneer automotive dock slots.
+pub const INTERNAL_CARPLAY_PKG: &str = "internal://carplay";
+pub const INTERNAL_ANDROID_AUTO_PKG: &str = "internal://android_auto";
+pub const INTERNAL_DAB_PKG: &str = "internal://dab";
+pub const INTERNAL_RADIO_PKG: &str = "internal://radio";
+pub const INTERNAL_BT_AUDIO_PKG: &str = "internal://bt_audio";
+pub const INTERNAL_PHONE_PKG: &str = "internal://phone";
 pub const INTERNAL_SETTINGS_PKG: &str = "internal://settings";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -179,7 +179,7 @@ fn render_beam_theme(
     }
 }
 
-/// Fast analytical diagonal silk-beam shader matching the Kenwood/Pioneer aesthetic.
+/// Fast analytical diagonal smoked-glass & sapphire light-beam shader matching the Pioneer DMH photo.
 fn fill_beam_row(
     row: &mut [u8],
     w: usize,
@@ -189,33 +189,40 @@ fn fill_beam_row(
     highlight: (f32, f32, f32),
 ) {
     let inv_w = 1.0 / (w.max(1) as f32);
-    let bottom_glow = ((ny - 0.72).max(0.0) / 0.28).powi(2);
+    let bottom_glow = ((ny - 0.76).max(0.0) / 0.24).powi(2);
 
     for x in 0..w {
         let nx = x as f32 * inv_w;
 
-        // Subtle architectural glass diagonal plane (top-left glossy cut like real Pioneer glass!)
-        let cut = nx * 0.68 + ny * 0.48;
-        let glass_sheen = if cut < 0.46 {
-            (0.46 - cut) * 0.75
+        // Top-left glossy architectural glass plane (crisp diagonal cut sweeping down-left)
+        let cut = nx * 0.84 + ny * 0.41;
+        let glass_plane = if cut < 0.44 {
+            let edge = 1.0 - (0.44 - cut).min(0.44) / 0.44;
+            let left_lift = (1.0 - (nx / 0.14).min(1.0)).powi(2) * 0.35;
+            (0.18 + edge * 0.42 + left_lift) * (1.0 - ny * 0.45)
         } else {
             0.0
         };
 
-        // Diagonal smoked-silver ribbon sweeping across center-right
-        let d1 = (nx * 0.75 + ny * 0.62 - 0.92).abs();
-        let b1 = (1.0 - (d1 * 3.8).min(1.0)).powi(3) * 0.65;
+        // Two subtle diagonal smoked-silver glass beams sweeping across center and right
+        let d1 = (nx * 0.72 + ny * 0.56 - 0.84).abs();
+        let b1 = (1.0 - (d1 * 4.4).min(1.0)).powi(3) * 0.58;
+        let d2 = (nx * 0.68 + ny * 0.62 - 1.12).abs();
+        let b2 = (1.0 - (d2 * 5.2).min(1.0)).powi(2) * 0.36;
 
-        // Soft sapphire bottom-right ambient reflection (matching the photo's bottom edge glow!)
+        // Soft sapphire ambient bloom along bottom-right edge (centered around x ~ 0.68)
         let dx_bot = (nx - 0.68).abs();
-        let bot = bottom_glow * (1.0 - (dx_bot * 2.1).min(1.0)).max(0.0);
+        let bot = bottom_glow * (1.0 - (dx_bot * 2.2).min(1.0)).max(0.0).powi(2);
+        // Secondary faint blue shimmer near bottom-left under Media Card
+        let dx_bl = (nx - 0.26).abs();
+        let bl = ((ny - 0.55).max(0.0) / 0.45) * (1.0 - (dx_bl * 3.0).min(1.0)).max(0.0).powi(2) * 0.22;
 
-        let p_amt = (b1 + glass_sheen * 0.55).clamp(0.0, 1.0);
-        let h_amt = (bot * 0.85).clamp(0.0, 1.0);
+        let p_amt = (b1 + b2 + glass_plane * 0.62).clamp(0.0, 1.0);
+        let h_amt = (bot * 0.95 + bl).clamp(0.0, 1.0);
 
-        let r = (base.0 + primary.0 * p_amt + highlight.0 * h_amt + glass_sheen * 18.0).clamp(0.0, 255.0) as u8;
-        let g = (base.1 + primary.1 * p_amt + highlight.1 * h_amt + glass_sheen * 20.0).clamp(0.0, 255.0) as u8;
-        let b = (base.2 + primary.2 * p_amt + highlight.2 * h_amt + glass_sheen * 24.0).clamp(0.0, 255.0) as u8;
+        let r = (base.0 + primary.0 * p_amt + highlight.0 * h_amt + glass_plane * 24.0).clamp(0.0, 255.0) as u8;
+        let g = (base.1 + primary.1 * p_amt + highlight.1 * h_amt + glass_plane * 26.0).clamp(0.0, 255.0) as u8;
+        let b = (base.2 + primary.2 * p_amt + highlight.2 * h_amt + glass_plane * 30.0).clamp(0.0, 255.0) as u8;
 
         let o = x * 4;
         row[o] = r;

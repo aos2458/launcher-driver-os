@@ -4,7 +4,9 @@
 use std::collections::VecDeque;
 
 use crate::config::{
-    AppSlot, BgMode, LauncherConfig, INTERNAL_SETTINGS_PKG, MAX_HOME_SLOTS, MAX_PAGE3_SLOTS,
+    AppSlot, BgMode, LauncherConfig, INTERNAL_ANDROID_AUTO_PKG, INTERNAL_BT_AUDIO_PKG,
+    INTERNAL_CARPLAY_PKG, INTERNAL_DAB_PKG, INTERNAL_PHONE_PKG, INTERNAL_RADIO_PKG,
+    INTERNAL_SETTINGS_PKG, MAX_HOME_SLOTS, MAX_PAGE3_SLOTS,
 };
 use crate::dsp_matcher::{
     build_default_home_slots, build_default_page3_slots, detect_best_dsp_app, detect_best_map_app,
@@ -670,7 +672,23 @@ impl LauncherEngine {
             return;
         }
 
-        // 3. Bottom Navigation Bar controls
+        // 3. Top Header Bar controls (6-dot menu -> Settings, Clock -> 24H/12H toggle)
+        if self.layout.top_menu_btn.contains(x, y) {
+            self.open_overlay(Overlay::Settings);
+            return;
+        }
+        if self.layout.clock_rect.contains(x, y) {
+            self.config.use_24h = !self.config.use_24h;
+            self.save_config();
+            self.show_toast(if self.config.use_24h {
+                "Clock: 24-Hour"
+            } else {
+                "Clock: 12-Hour"
+            });
+            return;
+        }
+
+        // 4. Bottom Navigation Bar controls
         if self.edit_mode && self.layout.done_edit_btn.contains(x, y) {
             self.edit_mode = false;
             self.show_toast("Grid saved");
@@ -707,30 +725,81 @@ impl LauncherEngine {
     fn handle_sidebar_tap(&mut self, index: usize) {
         match index {
             0 => {
-                // Page Switch / Split View icon -> cycles cleanly between Page 1 -> 2 -> 3
+                // Exit / Return / Home icon ([->])
+                if self.overlay != Overlay::None {
+                    self.overlay = Overlay::None;
+                } else if self.edit_mode {
+                    self.edit_mode = false;
+                    self.show_toast("Edit Mode finished");
+                } else if self.pager.target_page != 0 {
+                    self.pager.snap_to(0);
+                } else {
+                    self.open_overlay(Overlay::Settings);
+                }
+            }
+            1 => {
+                // Microphone / Voice Assistant
+                self.overlay = Overlay::None;
+                self.push_action(action_kind::LAUNCH_VOICE, self.config.voice_package.clone());
+            }
+            2 => {
+                // Page Switch (overlapping cards icon) -> cycles Page 1 -> 2 -> 3
                 self.overlay = Overlay::None;
                 let next_page = (self.pager.target_page + 1) % 3;
                 self.pager.snap_to(next_page);
             }
-            1 => {
-                // Apps Drawer (grid icon)
+            3 => {
+                // App Drawer (Pioneer asymmetric grid icon)
                 if self.overlay == Overlay::AppDrawer {
                     self.overlay = Overlay::None;
                 } else {
                     self.open_overlay(Overlay::AppDrawer);
                 }
             }
-            2 => {
+            4 => {
                 // Volume +
                 self.push_action(action_kind::VOLUME_UP, String::new());
                 self.volume_osd_timer = 1.8;
             }
-            3 => {
+            5 => {
                 // Volume -
                 self.push_action(action_kind::VOLUME_DOWN, String::new());
                 self.volume_osd_timer = 1.8;
             }
             _ => {}
+        }
+    }
+
+    fn launch_dock_slot(&mut self, pkg: &str, label: &str, target: PickerTarget) {
+        match pkg {
+            INTERNAL_SETTINGS_PKG => {
+                self.open_overlay(Overlay::Settings);
+            }
+            INTERNAL_PHONE_PKG => {
+                self.push_action(action_kind::LAUNCH_PHONE, self.config.phone_package.clone());
+            }
+            INTERNAL_BT_AUDIO_PKG => {
+                if !self.media.package_name.is_empty() {
+                    self.push_action(action_kind::OPEN_MEDIA_APP, self.media.package_name.clone());
+                } else {
+                    self.push_action(action_kind::OPEN_BLUETOOTH, String::new());
+                }
+            }
+            INTERNAL_ANDROID_AUTO_PKG => {
+                if !self.config.map_package.is_empty() {
+                    self.push_action(action_kind::LAUNCH_MAP, self.config.map_package.clone());
+                } else {
+                    self.show_toast("Select Android Auto or Map app");
+                    self.open_overlay(Overlay::AppPicker(target));
+                }
+            }
+            INTERNAL_CARPLAY_PKG | INTERNAL_DAB_PKG | INTERNAL_RADIO_PKG => {
+                self.show_toast(format!("Assign app to {} slot", label));
+                self.open_overlay(Overlay::AppPicker(target));
+            }
+            _ => {
+                self.push_action(action_kind::LAUNCH_PACKAGE, pkg.to_string());
+            }
         }
     }
 
@@ -754,7 +823,17 @@ impl LauncherEngine {
         }
 
         // Right Status Cards
-        if self.layout.info_date_card.contains(x, y) || self.layout.info_weather_card.contains(x, y) {
+        if self.layout.info_date_card.contains(x, y) {
+            self.config.use_24h = !self.config.use_24h;
+            self.save_config();
+            self.show_toast(if self.config.use_24h {
+                "Clock: 24-Hour"
+            } else {
+                "Clock: 12-Hour"
+            });
+            return;
+        }
+        if self.layout.info_weather_card.contains(x, y) {
             self.show_toast("Refreshing weather...");
             self.push_action(action_kind::REFRESH_WEATHER, String::new());
             return;
@@ -792,13 +871,13 @@ impl LauncherEngine {
                     self.open_overlay(Overlay::AppPicker(PickerTarget::HomeSlot(i)));
                     return;
                 }
-                match &self.config.home_slots[i] {
+                match self.config.home_slots[i].clone() {
                     Some(slot) => {
-                        if slot.package_name == INTERNAL_SETTINGS_PKG {
-                            self.open_overlay(Overlay::Settings);
-                        } else {
-                            self.push_action(action_kind::LAUNCH_PACKAGE, slot.package_name.clone());
-                        }
+                        self.launch_dock_slot(
+                            &slot.package_name,
+                            &slot.label,
+                            PickerTarget::HomeSlot(i),
+                        );
                     }
                     None => {
                         // Empty slot -> let user add an app into this exact grid slot!
@@ -882,13 +961,13 @@ impl LauncherEngine {
                     self.open_overlay(Overlay::AppPicker(PickerTarget::Page3Slot(i)));
                     return;
                 }
-                match &self.config.page3_slots[i] {
+                match self.config.page3_slots[i].clone() {
                     Some(slot) => {
-                        if slot.package_name == INTERNAL_SETTINGS_PKG {
-                            self.open_overlay(Overlay::Settings);
-                        } else {
-                            self.push_action(action_kind::LAUNCH_PACKAGE, slot.package_name.clone());
-                        }
+                        self.launch_dock_slot(
+                            &slot.package_name,
+                            &slot.label,
+                            PickerTarget::Page3Slot(i),
+                        );
                     }
                     None => {
                         self.open_overlay(Overlay::AppPicker(PickerTarget::Page3Slot(i)));

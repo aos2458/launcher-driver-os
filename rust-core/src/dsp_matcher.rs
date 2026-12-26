@@ -4,7 +4,11 @@
 //! AOSP MusicFX, Dolby, Viper4Android, Wavelet, JamesDSP), Navigation/Map apps,
 //! CarPlay/Android Auto bridge apps, Radio/DAB, Bluetooth Music, and Phone apps.
 
-use crate::config::{AppSlot, INTERNAL_SETTINGS_PKG, MAX_HOME_SLOTS, MAX_PAGE3_SLOTS};
+use crate::config::{
+    AppSlot, INTERNAL_ANDROID_AUTO_PKG, INTERNAL_BT_AUDIO_PKG, INTERNAL_CARPLAY_PKG,
+    INTERNAL_DAB_PKG, INTERNAL_PHONE_PKG, INTERNAL_RADIO_PKG, INTERNAL_SETTINGS_PKG,
+    MAX_HOME_SLOTS, MAX_PAGE3_SLOTS,
+};
 
 #[derive(Debug, Clone)]
 pub struct InstalledApp {
@@ -213,29 +217,35 @@ pub fn build_default_home_slots(apps: &[InstalledApp]) -> [Option<AppSlot>; MAX_
         })
     };
 
-    // Slot 0: CarPlay / ZLink / CarLink / TLink / AutoKit / Headunit Reloaded
+    // Slot 0: Apple CarPlay (binds installed CarPlay/ZLink/CarLink bridge or falls back to internal slot)
     slots[0] = pick(
         apps,
         &mut used,
         &["zlink", "carlink", "tlink", "autokit", "carplay", "speedplay", "phonelink", "easyconnection", "headunit"],
         &["carplay", "zlink", "carlink", "tlink", "autokit"],
-    );
+    )
+    .map(|s| AppSlot::new(s.package_name, "Apple CarPlay"))
+    .or_else(|| Some(AppSlot::new(INTERNAL_CARPLAY_PKG, "Apple CarPlay")));
 
-    // Slot 1: Android Auto / Navigation
+    // Slot 1: Android Auto (binds installed Android Auto projection app or falls back to internal slot)
     slots[1] = pick(
         apps,
         &mut used,
-        &["projection.gearhead", "androidauto", "headunit", "apps.maps", "waze"],
-        &["android auto", "maps", "waze"],
-    );
+        &["projection.gearhead", "androidauto", "headunit"],
+        &["android auto"],
+    )
+    .map(|s| AppSlot::new(s.package_name, "Android Auto"))
+    .or_else(|| Some(AppSlot::new(INTERNAL_ANDROID_AUTO_PKG, "Android Auto")));
 
-    // Slot 2: Digital Radio / DAB / Streaming Music (Spotify, YouTube Music, Joox)
+    // Slot 2: Digital Radio / DAB+
     slots[2] = pick(
         apps,
         &mut used,
-        &["dab", "spotify", "youtube.music", "youtubemusic", "tunein", "joox", "apple.android.music"],
-        &["dab", "digital radio", "spotify", "yt music", "youtube music"],
-    );
+        &["dab", "digitalradio", "tunein"],
+        &["dab", "dab+", "digital radio"],
+    )
+    .map(|s| AppSlot::new(s.package_name, "Digital Radio"))
+    .or_else(|| Some(AppSlot::new(INTERNAL_DAB_PKG, "Digital Radio")));
 
     // Slot 3: Radio / FM
     slots[3] = pick(
@@ -243,40 +253,32 @@ pub fn build_default_home_slots(apps: &[InstalledApp]) -> [Option<AppSlot>; MAX_
         &mut used,
         &[".radio", "fmradio", "syu.radio", "tw.radio", "microntek.radio", "ts.radio", "xyauto.radio"],
         &["radio", "fm", "วิทยุ"],
-    );
+    )
+    .map(|s| AppSlot::new(s.package_name, "Radio"))
+    .or_else(|| Some(AppSlot::new(INTERNAL_RADIO_PKG, "Radio")));
 
-    // Slot 4: Bluetooth Audio / Local Music
+    // Slot 4: Bluetooth Audio
     slots[4] = pick(
         apps,
         &mut used,
-        &["btmusic", "btav", "bluetoothmusic", "a2dp", "syu.music", "music", "poweramp", "vlc"],
-        &["bt music", "bluetooth audio", "bluetooth music", "music", "เพลง"],
-    );
+        &["btmusic", "btav", "bluetoothmusic", "a2dp", "syu.music"],
+        &["bt music", "bluetooth audio", "bluetooth music"],
+    )
+    .map(|s| AppSlot::new(s.package_name, "Bluetooth Audio"))
+    .or_else(|| Some(AppSlot::new(INTERNAL_BT_AUDIO_PKG, "Bluetooth Audio")));
 
     // Slot 5: Phone / BT Dialer
     slots[5] = pick(
         apps,
         &mut used,
-        &["btphone", "syu.bt", "tw.bt", "dialer", "telecom", "contacts", "phone"],
-        &["phone", "bluetooth", "dialer", "โทรศัพท์", "โทร"],
-    );
+        &["btphone", "syu.bt", "tw.bt", "dialer", "telecom", "phone"],
+        &["phone", "bt phone", "dialer", "โทรศัพท์", "โทร"],
+    )
+    .map(|s| AppSlot::new(s.package_name, "Phone"))
+    .or_else(|| Some(AppSlot::new(INTERNAL_PHONE_PKG, "Phone")));
 
     // Slot 6: Launcher Settings (always works out of the box!)
     slots[6] = Some(AppSlot::new(INTERNAL_SETTINGS_PKG, "Settings"));
-
-    // Fill any still-empty slots (0..6) with top user-friendly media/browser/video apps if installed,
-    // or leave empty so user sees clean "+ Add App" slots!
-    let fallback_candidates = [
-        (&["youtube", "netflix", "chrome", "browser", "camera", "dvr", "dashcam", "gallery"][..],
-         &["youtube", "chrome", "dvr", "camera", "video"][..]),
-    ];
-    for i in 0..6 {
-        if slots[i].is_none() {
-            if let Some(found) = pick(apps, &mut used, fallback_candidates[0].0, fallback_candidates[0].1) {
-                slots[i] = Some(found);
-            }
-        }
-    }
 
     slots
 }

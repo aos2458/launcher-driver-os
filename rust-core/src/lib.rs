@@ -792,4 +792,128 @@ mod tests {
         }
         assert!(engine.pop_action().is_none());
     }
+
+    #[test]
+    fn test_pioneer_reference_layout_proportions() {
+        // Exact inner LCD viewport of the Pioneer DMH reference image (1575x836)
+        let w = 1575.0_f32;
+        let h = 836.0_f32;
+        let l = layout::Layout::compute(w, h, 2.0);
+
+        // 1. Left rail must have all 6 capacitive buttons matching the photo
+        assert_eq!(layout::SIDEBAR_COUNT, 6);
+        assert_eq!(l.sidebar_items.len(), 6);
+        // Sidebar width ~7.4% of W; icons centered near x = 0.037 * W
+        assert!((l.sidebar.w / w - 0.074).abs() < 0.008, "sidebar w ratio {}", l.sidebar.w / w);
+        // Rail icons strictly ordered top to bottom without overlapping
+        for i in 0..5 {
+            assert!(
+                l.sidebar_items[i].bottom() <= l.sidebar_items[i + 1].y + 0.5,
+                "sidebar items {} and {} overlap",
+                i,
+                i + 1
+            );
+        }
+
+        // 2. Top bar must expose Pioneer brand, header date/clock, AND top-right 6-dot menu
+        assert!(l.brand_rect.w > 100.0 && l.brand_rect.h > 20.0);
+        assert!(l.clock_rect.w > 200.0 && l.clock_rect.h > 40.0, "header clock missing");
+        assert!(l.top_menu_btn.w > 40.0 && l.top_menu_btn.h > 40.0, "top-right 6-dot menu missing");
+        // Pioneer logo left edge aligns with Album Art left edge
+        assert!(
+            (l.brand_rect.x - l.album_art.x).abs() < 8.0,
+            "brand x {} vs album_art x {}",
+            l.brand_rect.x,
+            l.album_art.x
+        );
+
+        // 3. Vertical rhythm: top bar ~15.4%, upper cards ~53.0%, dock ~20.2%, bottom bar ~8.3%
+        assert!((l.media_card.y / h - 0.154).abs() < 0.012, "media y {}", l.media_card.y / h);
+        assert!((l.media_card.h / h - 0.530).abs() < 0.015, "media h {}", l.media_card.h / h);
+        assert!((l.home_dock_bg.h / h - 0.202).abs() < 0.012, "dock h {}", l.home_dock_bg.h / h);
+        assert!((l.bottom_bar.h / h - 0.083).abs() < 0.010, "bot h {}", l.bottom_bar.h / h);
+
+        // 4. Media card internals: album art sits higher than vertical center (top ~7.9%, size ~69.1%)
+        assert!((l.album_art.w - l.album_art.h).abs() < 1.0, "album art must be square");
+        let art_top_ratio = (l.album_art.y - l.media_card.y) / l.media_card.h;
+        assert!(
+            (art_top_ratio - 0.079).abs() < 0.02,
+            "album art top ratio {} should match photo ~0.079",
+            art_top_ratio
+        );
+        // Progress bar at ~64.1% of media card height; play ring at ~82.4%
+        let prog_cy_ratio = (l.media_progress.cy() - l.media_card.y) / l.media_card.h;
+        assert!((prog_cy_ratio - 0.641).abs() < 0.02, "progress cy ratio {}", prog_cy_ratio);
+        let play_cy_ratio = (l.media_play_btn.cy() - l.media_card.y) / l.media_card.h;
+        assert!((play_cy_ratio - 0.824).abs() < 0.02, "play cy ratio {}", play_cy_ratio);
+
+        // 5. Status cards 3 & 4 phone buttons align vertically on left & right edges
+        assert!((l.info_bt_call_btn.x - l.info_call_btn.x).abs() < 1.0);
+        assert!((l.info_bt_call_btn.right() - l.info_call_btn.right()).abs() < 1.0);
+
+        // 6. All 7 home dock slots tile dock width edge-to-edge without gaps
+        let sum_w: f32 = l.home_slots.iter().map(|s| s.w).sum();
+        assert!((sum_w - l.home_dock_bg.w).abs() < 1.0);
+    }
+
+    #[test]
+    fn test_layout_safe_across_automotive_resolutions() {
+        for &(w, h, d) in &[
+            (1024.0, 600.0, 1.0),
+            (1280.0, 720.0, 1.5),
+            (1575.0, 836.0, 2.0),
+            (1920.0, 1080.0, 2.0),
+            (2000.0, 1200.0, 2.0),
+            (2400.0, 1080.0, 2.5),
+        ] {
+            let l = layout::Layout::compute(w, h, d);
+            assert!(l.media_card.right() < l.info_date_card.x);
+            assert!(l.info_call_card.bottom() <= l.home_dock_bg.y);
+            assert!(l.home_dock_bg.bottom() <= l.bottom_bar.y + 1.0);
+            assert!(l.media_prev_btn.right() < l.media_play_btn.x);
+            assert!(l.media_play_btn.right() < l.media_next_btn.x);
+            assert!(l.clock_rect.right() < l.top_menu_btn.x);
+            assert!(l.brand_rect.right() < l.clock_rect.x);
+        }
+    }
+
+    #[test]
+    fn test_default_home_slots_populate_all_7_pioneer_icons() {
+        // Even with zero installed third-party apps, first launch must populate all 7 Pioneer dock slots
+        let slots = dsp_matcher::build_default_home_slots(&[]);
+        assert_eq!(slots.iter().filter(|s| s.is_some()).count(), 7);
+        assert_eq!(slots[0].as_ref().unwrap().label, "Apple CarPlay");
+        assert_eq!(slots[1].as_ref().unwrap().label, "Android Auto");
+        assert_eq!(slots[2].as_ref().unwrap().label, "Digital Radio");
+        assert_eq!(slots[3].as_ref().unwrap().label, "Radio");
+        assert_eq!(slots[4].as_ref().unwrap().label, "Bluetooth Audio");
+        assert_eq!(slots[5].as_ref().unwrap().label, "Phone");
+        assert_eq!(slots[6].as_ref().unwrap().label, "Settings");
+    }
+
+    #[test]
+    fn test_top_menu_and_sidebar_voice_actions() {
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1575.0, 836.0, 2.0);
+        while engine.pop_action().is_some() {}
+
+        // Tap top-right 6-dot menu -> opens Settings overlay
+        let tm = engine.layout.top_menu_btn;
+        engine.on_touch(0, tm.cx(), tm.cy(), 100);
+        engine.on_touch(2, tm.cx(), tm.cy(), 150);
+        assert_eq!(engine.overlay, Overlay::Settings);
+
+        // Tap left rail[0] (Exit/Home) -> closes overlay cleanly
+        let r0 = engine.layout.sidebar_items[0];
+        engine.on_touch(0, r0.cx(), r0.cy(), 200);
+        engine.on_touch(2, r0.cx(), r0.cy(), 250);
+        assert_eq!(engine.overlay, Overlay::None);
+
+        // Tap left rail[1] (Microphone) -> emits LAUNCH_VOICE action
+        let r1 = engine.layout.sidebar_items[1];
+        engine.on_touch(0, r1.cx(), r1.cy(), 300);
+        engine.on_touch(2, r1.cx(), r1.cy(), 350);
+        let act = engine.pop_action().expect("Expected LAUNCH_VOICE action");
+        assert_eq!(act.kind, state::action_kind::LAUNCH_VOICE);
+    }
 }
