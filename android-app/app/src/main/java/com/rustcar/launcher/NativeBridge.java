@@ -37,6 +37,7 @@ public final class NativeBridge {
     public static final int ACTION_SET_SCREEN_OFF = 21;
     public static final int ACTION_MEDIA_SEEK = 22;
     public static final int ACTION_OPEN_RECENTS = 23;
+    public static final int ACTION_OPEN_WIFI = 24;
 
     public static final String INTERNAL_CARPLAY_PKG = "internal://carplay";
     public static final String INTERNAL_ANDROID_AUTO_PKG = "internal://android_auto";
@@ -88,6 +89,11 @@ public final class NativeBridge {
             String deviceName,
             int batteryPct,
             int signalBars);
+
+    public static native void nativeUpdateWifi(
+            boolean enabled,
+            boolean connected,
+            int level);
 
     public static native void nativeUpdateLastCall(
             String number,

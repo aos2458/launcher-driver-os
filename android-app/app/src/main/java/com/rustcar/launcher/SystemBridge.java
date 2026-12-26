@@ -38,7 +38,15 @@ import android.media.audiofx.Virtualizer;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkInfo;
+import android.net.NetworkRequest;
 import android.net.Uri;
+import android.net.wifi.SupplicantState;
+import android.net.wifi.WifiInfo;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -401,11 +409,72 @@ public final class SystemBridge {
         }
     };
 
+    // Real head-unit Wi-Fi signal tracker (Android 7.1 API 25 -> Android 16 API 36)
+    private final WifiManager wifiManager;
+    private final ConnectivityManager connectivityManager;
+    private volatile boolean wifiReceiverRegistered = false;
+    private volatile boolean wifiCallbackRegistered = false;
+    private volatile boolean wifiCallbackConnected = false;
+    private volatile int wifiCallbackRssi = Integer.MIN_VALUE;
+
+    private final BroadcastReceiver wifiStateReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null || intent.getAction() == null) return;
+            String act = intent.getAction();
+            if (WifiManager.RSSI_CHANGED_ACTION.equals(act)) {
+                int newRssi = intent.getIntExtra(WifiManager.EXTRA_NEW_RSSI, Integer.MIN_VALUE);
+                if (newRssi > -127 && newRssi < 0) {
+                    wifiCallbackRssi = newRssi;
+                }
+            }
+            refreshWifiAsync();
+        }
+    };
+
+    private final ConnectivityManager.NetworkCallback wifiNetworkCallback =
+            new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network network) {
+                    wifiCallbackConnected = true;
+                    refreshWifiAsync();
+                }
+
+                @Override
+                public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                    wifiCallbackConnected = true;
+                    if (caps != null && Build.VERSION.SDK_INT >= 29) {
+                        int sig = caps.getSignalStrength();
+                        if (sig > -127 && sig < 0) {
+                            wifiCallbackRssi = sig;
+                        } else {
+                            Object ti = caps.getTransportInfo();
+                            if (ti instanceof WifiInfo) {
+                                int rssi = ((WifiInfo) ti).getRssi();
+                                if (rssi > -127 && rssi < 0) {
+                                    wifiCallbackRssi = rssi;
+                                }
+                            }
+                        }
+                    }
+                    refreshWifiAsync();
+                }
+
+                @Override
+                public void onLost(Network network) {
+                    wifiCallbackConnected = false;
+                    wifiCallbackRssi = Integer.MIN_VALUE;
+                    refreshWifiAsync();
+                }
+            };
+
     public SystemBridge(Context context, UpdateListener listener) {
         this.appCtx = context.getApplicationContext();
         this.listener = listener;
         this.audioManager = (AudioManager) appCtx.getSystemService(Context.AUDIO_SERVICE);
         this.locationManager = (LocationManager) appCtx.getSystemService(Context.LOCATION_SERVICE);
+        this.wifiManager = (WifiManager) appCtx.getSystemService(Context.WIFI_SERVICE);
+        this.connectivityManager = (ConnectivityManager) appCtx.getSystemService(Context.CONNECTIVITY_SERVICE);
 
         CarNotificationListener.setCallback(() -> mainHandler.post(this::refreshMediaController));
     }
@@ -422,10 +491,12 @@ public final class SystemBridge {
         registerPowerAndAccReceiver();
         registerMediaBroadcastReceiver();
         registerBluetoothTelemetryReceiver();
+        registerWifiTrackers();
         initBluetoothProfiles();
         ensureSessionsListenerRegistered();
         refreshMediaController();
         refreshBluetoothAsync();
+        refreshWifiAsync();
         refreshLastCallAsync();
         startLocationUpdates();
         startWeatherSync(true);
@@ -438,6 +509,7 @@ public final class SystemBridge {
         ensureSessionsListenerRegistered();
         refreshMediaController();
         refreshBluetoothAsync();
+        refreshWifiAsync();
         refreshLastCallAsync();
         if (isDeviceScreenInteractive()) {
             weatherSyncAllowed = true;
@@ -474,6 +546,7 @@ public final class SystemBridge {
             }
             pushCurrentMediaState();
             refreshBluetoothAsync();
+            refreshWifiAsync();
         }
     }
 
@@ -486,6 +559,7 @@ public final class SystemBridge {
         unregisterPowerAndAccReceiver();
         unregisterMediaBroadcastReceiver();
         unregisterBluetoothTelemetryReceiver();
+        unregisterWifiTrackers();
         closeBluetoothProfiles();
         unregisterSessionsListener();
         detachAllMediaControllers();
@@ -737,6 +811,16 @@ public final class SystemBridge {
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             appCtx.startActivity(i);
         } catch (Throwable ignored) {}
+    }
+
+    public void openWifiSettings() {
+        try {
+            Intent i = new Intent(Settings.ACTION_WIFI_SETTINGS);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            appCtx.startActivity(i);
+        } catch (Throwable ignored) {
+            openSystemSettings();
+        }
     }
 
     public void openHomeSettings() {
@@ -1908,6 +1992,156 @@ public final class SystemBridge {
     }
 
     // -------------------------------------------------------------------------
+    // Live Head-Unit Wi-Fi Signal Tracker (Android 7.1 API 25 – Android 16 API 36)
+    // -------------------------------------------------------------------------
+
+    @SuppressWarnings("deprecation")
+    private void registerWifiTrackers() {
+        if (!wifiReceiverRegistered) {
+            try {
+                IntentFilter f = new IntentFilter();
+                f.addAction(WifiManager.WIFI_STATE_CHANGED_ACTION);
+                f.addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION);
+                f.addAction(WifiManager.RSSI_CHANGED_ACTION);
+                f.addAction(ConnectivityManager.CONNECTIVITY_ACTION);
+                if (Build.VERSION.SDK_INT >= 33) {
+                    appCtx.registerReceiver(wifiStateReceiver, f, Context.RECEIVER_EXPORTED);
+                } else {
+                    appCtx.registerReceiver(wifiStateReceiver, f);
+                }
+                wifiReceiverRegistered = true;
+            } catch (Throwable ignored) {}
+        }
+        if (!wifiCallbackRegistered && connectivityManager != null) {
+            try {
+                NetworkRequest req = new NetworkRequest.Builder()
+                        .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                        .build();
+                connectivityManager.registerNetworkCallback(req, wifiNetworkCallback);
+                wifiCallbackRegistered = true;
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private void unregisterWifiTrackers() {
+        if (wifiReceiverRegistered) {
+            try {
+                appCtx.unregisterReceiver(wifiStateReceiver);
+            } catch (Throwable ignored) {}
+            wifiReceiverRegistered = false;
+        }
+        if (wifiCallbackRegistered && connectivityManager != null) {
+            try {
+                connectivityManager.unregisterNetworkCallback(wifiNetworkCallback);
+            } catch (Throwable ignored) {}
+            wifiCallbackRegistered = false;
+        }
+        wifiCallbackConnected = false;
+        wifiCallbackRssi = Integer.MIN_VALUE;
+    }
+
+    @SuppressWarnings("deprecation")
+    public void refreshWifiAsync() {
+        bgExec.execute(() -> {
+            boolean enabled = false;
+            boolean connected = false;
+            int rssi = Integer.MIN_VALUE;
+
+            try {
+                if (wifiManager != null) {
+                    enabled = wifiManager.isWifiEnabled();
+                }
+            } catch (Throwable ignored) {}
+
+            if (!enabled) {
+                NativeBridge.nativeUpdateWifi(false, false, -1);
+                mainHandler.post(listener::onSystemStateUpdated);
+                return;
+            }
+
+            if (wifiCallbackConnected) {
+                connected = true;
+                if (wifiCallbackRssi > -127 && wifiCallbackRssi < 0) {
+                    rssi = wifiCallbackRssi;
+                }
+            }
+
+            if (connectivityManager != null) {
+                try {
+                    Network activeNet = connectivityManager.getActiveNetwork();
+                    if (activeNet != null) {
+                        NetworkCapabilities caps = connectivityManager.getNetworkCapabilities(activeNet);
+                        if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                            connected = true;
+                            if (Build.VERSION.SDK_INT >= 29) {
+                                int sig = caps.getSignalStrength();
+                                if (sig > -127 && sig < 0) {
+                                    rssi = sig;
+                                } else {
+                                    Object ti = caps.getTransportInfo();
+                                    if (ti instanceof WifiInfo) {
+                                        int infoRssi = ((WifiInfo) ti).getRssi();
+                                        if (infoRssi > -127 && infoRssi < 0) {
+                                            rssi = infoRssi;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {}
+
+                if (!connected) {
+                    try {
+                        NetworkInfo ni = connectivityManager.getNetworkInfo(ConnectivityManager.TYPE_WIFI);
+                        if (ni != null && ni.isConnected()) {
+                            connected = true;
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            }
+
+            if (wifiManager != null) {
+                try {
+                    WifiInfo info = wifiManager.getConnectionInfo();
+                    if (info != null) {
+                        int infoRssi = info.getRssi();
+                        boolean validRssi = infoRssi > -127 && infoRssi < 0;
+                        if (!connected && validRssi
+                                && (info.getSupplicantState() == SupplicantState.COMPLETED
+                                || info.getNetworkId() != -1
+                                || info.getLinkSpeed() > 0)) {
+                            connected = true;
+                        }
+                        if (connected && (rssi <= -127 || rssi >= 0) && validRssi) {
+                            rssi = infoRssi;
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
+
+            int level;
+            if (!connected) {
+                level = 0;
+            } else if (rssi > -127 && rssi < 0) {
+                level = mapWifiRssiToLevel(rssi);
+            } else {
+                level = 3;
+            }
+
+            NativeBridge.nativeUpdateWifi(true, connected, level);
+            mainHandler.post(listener::onSystemStateUpdated);
+        });
+    }
+
+    private static int mapWifiRssiToLevel(int rssiDbm) {
+        if (rssiDbm >= -55) return 4;
+        if (rssiDbm >= -67) return 3;
+        if (rssiDbm >= -78) return 2;
+        return 1;
+    }
+
+    // -------------------------------------------------------------------------
     // GPS & Automotive Power-Aware Weather Sync (Open-Meteo, 50-min interval, ACC/Screen aware)
     // -------------------------------------------------------------------------
 
@@ -1978,6 +2212,7 @@ public final class SystemBridge {
         scheduleNextWeatherSync();
         if (isResumed) {
             refreshMediaController();
+            refreshWifiAsync();
         }
     }
 

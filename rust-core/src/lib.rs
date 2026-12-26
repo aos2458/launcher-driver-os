@@ -232,6 +232,19 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeUpdateBlue
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeUpdateWifi(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    enabled: jboolean,
+    connected: jboolean,
+    level: jint,
+) {
+    with_engine(|e| {
+        e.update_wifi(enabled != JNI_FALSE, connected != JNI_FALSE, level);
+    });
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeUpdateLastCall(
     env: *mut JNIEnv,
     _class: jclass,
@@ -352,7 +365,7 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetLayoutR
 ) -> jint {
     let buf = with_engine(|e| {
         let l = &e.layout;
-        let mut v = Vec::with_capacity(452);
+        let mut v = Vec::with_capacity(456);
         push_rect(&mut v, l.sidebar);
         for i in 0..8 {
             if i < l.sidebar_items.len() {
@@ -431,6 +444,7 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetLayoutR
         }
         push_rect(&mut v, l.eq_save_custom1_btn);
         push_rect(&mut v, l.eq_save_custom2_btn);
+        push_rect(&mut v, l.wifi_status_btn);
         v
     });
     write_float_array(env, out_arr, &buf)
@@ -563,6 +577,7 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetFrameSt
             e.config.eq_bands[12],
             if e.eq_save_mode { 1 } else { 0 },
             e.bluetooth.signal_bars,
+            e.wifi.level,
         ];
         (f, i)
     });
@@ -1495,5 +1510,44 @@ mod tests {
         assert_eq!(engine.bluetooth.device_name, "Bluetooth Off");
         assert_eq!(engine.bluetooth.battery_pct, -1);
         assert_eq!(engine.bluetooth.signal_bars, -1);
+    }
+
+    #[test]
+    fn test_wifi_status_indicator_and_tap_action() {
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1575.0, 836.0, 2.0);
+        while engine.pop_action().is_some() {}
+
+        // 1. Top-left Wi-Fi indicator sits inside top-left corner of left rail, cleanly above rail[0]
+        let wf = engine.layout.wifi_status_btn;
+        assert!(wf.w > 40.0 && wf.h > 40.0, "wifi_status_btn must be sized");
+        assert_eq!(wf.x, 0.0);
+        assert_eq!(wf.y, 0.0);
+        assert!(wf.bottom() < engine.layout.sidebar_items[0].y, "wifi_status_btn must not overlap screen-off button");
+
+        // 2. Wi-Fi state transitions: OFF (-1), ON/Disconnected (0), Connected (1..=4 clamped)
+        engine.update_wifi(false, true, 4);
+        assert!(!engine.wifi.enabled);
+        assert!(!engine.wifi.connected);
+        assert_eq!(engine.wifi.level, -1);
+
+        engine.update_wifi(true, false, 3);
+        assert!(engine.wifi.enabled);
+        assert!(!engine.wifi.connected);
+        assert_eq!(engine.wifi.level, 0);
+
+        engine.update_wifi(true, true, 3);
+        assert!(engine.wifi.enabled);
+        assert!(engine.wifi.connected);
+        assert_eq!(engine.wifi.level, 3);
+
+        engine.update_wifi(true, true, 9);
+        assert_eq!(engine.wifi.level, 4);
+
+        // 3. Tapping the top-left Wi-Fi status icon emits OPEN_WIFI
+        engine.on_touch(0, wf.cx(), wf.cy(), 100);
+        engine.on_touch(2, wf.cx(), wf.cy(), 140);
+        let act = engine.pop_action().expect("Expected OPEN_WIFI action");
+        assert_eq!(act.kind, state::action_kind::OPEN_WIFI);
     }
 }

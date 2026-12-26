@@ -59,6 +59,7 @@ pub struct Layout {
     pub density: f32,
 
     pub sidebar: Rect,
+    pub wifi_status_btn: Rect,
     pub sidebar_items: [Rect; SIDEBAR_COUNT],
 
     pub main_area: Rect,
@@ -160,9 +161,10 @@ impl Layout {
         let content_x = main_x + pad_l;
         let content_w = (main_w - pad_l - pad_r).max(320.0);
 
-        // Top Header Bar (15.43% height: Pioneer logo + date/clock + top-right 6-dot menu)
+        // Top Header Bar (15.43% height: Driver-os logo + far-right date/clock) & Top-Left Wi-Fi indicator
         let top_h = h * 0.1543;
         let top_bar = Rect::new(content_x, 0.0, content_w, top_h);
+        let wifi_status_btn = Rect::new(0.0, 0.0, sb_w, top_h);
 
         // Bottom Bar (8.25% height: 3 pagination dots left & < 1/3 > right)
         let bot_h = h * 0.0825;
@@ -436,6 +438,7 @@ impl Layout {
             height: h,
             density: d,
             sidebar,
+            wifi_status_btn,
             sidebar_items,
             main_area,
             page_viewport,

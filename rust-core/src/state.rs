@@ -87,6 +87,7 @@ pub mod action_kind {
     pub const SET_SCREEN_OFF: i32 = 21;
     pub const MEDIA_SEEK: i32 = 22;
     pub const OPEN_RECENTS: i32 = 23;
+    pub const OPEN_WIFI: i32 = 24;
 }
 
 #[derive(Debug, Clone)]
@@ -152,6 +153,23 @@ impl Default for BluetoothState {
             device_name: "Not Connected".to_string(),
             battery_pct: -1,
             signal_bars: -1,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct WifiState {
+    pub enabled: bool,
+    pub connected: bool,
+    pub level: i32, // -1 = off, 0 = on/disconnected, 1..=4 = connected signal strength
+}
+
+impl Default for WifiState {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            connected: false,
+            level: -1,
         }
     }
 }
@@ -250,6 +268,7 @@ pub struct LauncherEngine {
     pub media: MediaState,
     pub weather: WeatherState,
     pub bluetooth: BluetoothState,
+    pub wifi: WifiState,
     pub last_call: CallState,
     pub gps: GpsState,
 
@@ -297,6 +316,7 @@ impl LauncherEngine {
             media: MediaState::default(),
             weather: WeatherState::default(),
             bluetooth: BluetoothState::default(),
+            wifi: WifiState::default(),
             last_call: CallState::default(),
             gps: GpsState::default(),
             volume_pct: 50,
@@ -793,6 +813,15 @@ impl LauncherEngine {
     }
 
     fn handle_tap(&mut self, x: f32, y: f32) {
+        // 0. Top-left Wi-Fi indicator shortcut -> opens Android Wi-Fi settings
+        if self.layout.wifi_status_btn.contains(x, y) {
+            self.overlay = Overlay::None;
+            self.edit_mode = false;
+            self.eq_save_mode = false;
+            self.push_action(action_kind::OPEN_WIFI, String::new());
+            return;
+        }
+
         // 1. Always allow Left Sidebar taps even when an overlay is open!
         let sb = self.hit_sidebar(x, y);
         if sb >= 0 {
@@ -1548,6 +1577,18 @@ impl LauncherEngine {
             self.bluetooth.battery_pct = -1;
             self.bluetooth.signal_bars = -1;
         }
+    }
+
+    pub fn update_wifi(&mut self, enabled: bool, connected: bool, level: i32) {
+        self.wifi.enabled = enabled;
+        self.wifi.connected = enabled && connected;
+        self.wifi.level = if !enabled {
+            -1
+        } else if !self.wifi.connected {
+            0
+        } else {
+            level.clamp(1, 4)
+        };
     }
 
     pub fn display_temp(&self) -> i32 {

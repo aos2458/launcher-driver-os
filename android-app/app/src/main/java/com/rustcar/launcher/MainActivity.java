@@ -346,6 +346,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             case NativeBridge.ACTION_OPEN_RECENTS:
                 systemBridge.openRecentApps();
                 break;
+            case NativeBridge.ACTION_OPEN_WIFI:
+                systemBridge.openWifiSettings();
+                break;
             default:
                 break;
         }

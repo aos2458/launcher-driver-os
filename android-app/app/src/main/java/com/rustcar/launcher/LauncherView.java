@@ -454,6 +454,12 @@ public final class LauncherView extends View {
         int pressed = iState[4];
         float screenH = Math.max(360f, rects[3]);
 
+        // Top-left live Wi-Fi signal status icon (aligned vertically with Driver-os logo & clock)
+        setRect(rTmp, 452);
+        if (rTmp.width() > 10f && rTmp.height() > 10f) {
+            drawWifiStatusGlyph(canvas, rTmp.centerX(), rTmp.centerY(), screenH, iState[51]);
+        }
+
         for (int i = 0; i < 5; i++) {
             setRect(rTmp, 4 + i * 4);
             boolean isPressed = (pressed == i);
@@ -474,6 +480,45 @@ public final class LauncherView extends View {
             float cy = rTmp.centerY();
             int fg = (isPressed || active) ? 0xFFFFFFFF : 0xF0FFFFFF;
             drawLeftRailGlyph(canvas, i, cx, cy, screenH, fg);
+        }
+    }
+
+    private void drawWifiStatusGlyph(Canvas c, float cx, float cy, float screenH, int level) {
+        // Real head-unit Wi-Fi signal icon: -1=OFF (dim+slash), 0=ON/disconnected (all dim), 1..4=signal arcs
+        float maxR = screenH * 0.032f;
+        float dotY = cy + maxR * 0.42f;
+        float sw = Math.max(2.0f, screenH * 0.0040f);
+        int litColor = 0xF5FFFFFF;
+        int dimColor = (level < 0) ? 0x38FFFFFF : 0x3EFFFFFF;
+
+        fillPaint.setShader(null);
+        fillPaint.setColor(level >= 1 ? litColor : dimColor);
+        c.drawCircle(cx, dotY, Math.max(2.2f, sw * 0.72f), fillPaint);
+
+        strokePaint.setShader(null);
+        strokePaint.setStrokeWidth(sw);
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+
+        float r1 = maxR * 0.42f;
+        rTmp3.set(cx - r1, dotY - r1, cx + r1, dotY + r1);
+        strokePaint.setColor(level >= 2 ? litColor : dimColor);
+        c.drawArc(rTmp3, -135f, 90f, false, strokePaint);
+
+        float r2 = maxR * 0.72f;
+        rTmp3.set(cx - r2, dotY - r2, cx + r2, dotY + r2);
+        strokePaint.setColor(level >= 3 ? litColor : dimColor);
+        c.drawArc(rTmp3, -135f, 90f, false, strokePaint);
+
+        float r3 = maxR * 1.02f;
+        rTmp3.set(cx - r3, dotY - r3, cx + r3, dotY + r3);
+        strokePaint.setColor(level >= 4 ? litColor : dimColor);
+        c.drawArc(rTmp3, -135f, 90f, false, strokePaint);
+
+        if (level < 0) {
+            // Diagonal slash when Wi-Fi is turned OFF
+            strokePaint.setColor(0xA8FFFFFF);
+            strokePaint.setStrokeWidth(Math.max(1.8f, sw * 0.88f));
+            c.drawLine(cx - maxR * 0.68f, dotY - maxR * 0.96f, cx + maxR * 0.68f, dotY + maxR * 0.14f, strokePaint);
         }
     }
 

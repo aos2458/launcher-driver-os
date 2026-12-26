@@ -2,9 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.rustcar.launcher">
 
-    <!-- Network for optional Open-Meteo weather refresh -->
+    <!-- Network & live Wi-Fi status indicator -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
 
     <!-- GPS Speedometer & Weather location (optional, degrades gracefully) -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
