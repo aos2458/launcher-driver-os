@@ -2,7 +2,7 @@
 
 Ultra-lightweight **Rust-powered Android Car Head Unit Launcher** engineered for smooth, responsive performance from **Android 7.1 (API 25)** all the way through **Android 16 (API 36)**, including older 1 GB RAM 32-bit `armeabi-v7a` car head units and modern 64-bit `arm64-v8a` displays (with full 16 KB ELF page alignment).
 
-## Design Inspiration / แรงบันดาลใจในการออกแบบ
+## Design Inspiration
 
 **Launcher Driver OS** takes visual and ergonomic inspiration from flagship automotive head-unit interfaces such as **Pioneer DMH / AVH series** and **Kenwood DMX series**:
 
