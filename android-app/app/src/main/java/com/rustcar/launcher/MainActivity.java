@@ -1,0 +1,365 @@
+package com.rustcar.launcher;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.WindowManager;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Ultra-lightweight Fullscreen Immersive Car Home Launcher Activity.
+ * Zero AndroidX/Compose overhead — delegates all UI math, physics, and state to Rust.
+ */
+public class MainActivity extends Activity implements SystemBridge.UpdateListener {
+
+    private static final int REQ_PICK_WALLPAPER = 401;
+    private static final int REQ_PERMISSIONS = 402;
+
+    private LauncherView launcherView;
+    private SystemBridge systemBridge;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private boolean receiversRegistered = false;
+
+    private final Runnable clockTicker = new Runnable() {
+        @Override
+        public void run() {
+            if (launcherView != null) {
+                launcherView.invalidate();
+            }
+            // Align next tick to the exact top of the next minute (0% CPU waste!)
+            long now = System.currentTimeMillis();
+            long delay = 60000L - (now % 60000L) + 50L;
+            handler.postDelayed(this, delay);
+        }
+    };
+
+    private final BroadcastReceiver packageAndBtReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null || intent.getAction() == null) return;
+            String act = intent.getAction();
+            if (Intent.ACTION_PACKAGE_ADDED.equals(act)
+                    || Intent.ACTION_PACKAGE_REMOVED.equals(act)
+                    || Intent.ACTION_PACKAGE_REPLACED.equals(act)) {
+                if (systemBridge != null) systemBridge.loadInstalledAppsAsync();
+            } else {
+                if (systemBridge != null) systemBridge.refreshBluetoothAsync();
+            }
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        // Initialize Rust core with app's private files directory for atomic config persistence
+        NativeBridge.nativeInit(getFilesDir().getAbsolutePath());
+
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        applyImmersiveMode();
+
+        systemBridge = new SystemBridge(this, this);
+        launcherView = new LauncherView(this, systemBridge, this::dispatchRustAction);
+        setContentView(launcherView);
+
+        registerSystemReceivers();
+        systemBridge.start();
+        requestOptionalPermissionsIfNeeded();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        // Pressing hardware Home button returns smoothly to Page 1!
+        NativeBridge.nativeOnHomePressed();
+        if (launcherView != null) {
+            launcherView.syncFromRust();
+            launcherView.kickAnimation();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        applyImmersiveMode();
+        if (systemBridge != null) {
+            systemBridge.resume();
+        }
+        handler.removeCallbacks(clockTicker);
+        handler.post(clockTicker);
+        if (launcherView != null) {
+            launcherView.syncFromRust();
+            launcherView.invalidate();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        handler.removeCallbacks(clockTicker);
+    }
+
+    @Override
+    protected void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
+        unregisterSystemReceivers();
+        if (systemBridge != null) {
+            systemBridge.destroy();
+        }
+        if (launcherView != null) {
+            launcherView.releaseBitmaps();
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            applyImmersiveMode();
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        // Handled by Rust: closes overlays / edit mode / returns to Page 1
+        NativeBridge.nativeOnBackPressed();
+        if (launcherView != null) {
+            launcherView.syncFromRust();
+            launcherView.kickAnimation();
+        }
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP && systemBridge != null) {
+            systemBridge.adjustVolume(true);
+            return true;
+        } else if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && systemBridge != null) {
+            systemBridge.adjustVolume(false);
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
+    }
+
+    private void applyImmersiveMode() {
+        View decor = getWindow().getDecorView();
+        decor.setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+    }
+
+    private void registerSystemReceivers() {
+        if (receiversRegistered) return;
+        try {
+            IntentFilter pkgFilter = new IntentFilter();
+            pkgFilter.addAction(Intent.ACTION_PACKAGE_ADDED);
+            pkgFilter.addAction(Intent.ACTION_PACKAGE_REMOVED);
+            pkgFilter.addAction(Intent.ACTION_PACKAGE_REPLACED);
+            pkgFilter.addDataScheme("package");
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(packageAndBtReceiver, pkgFilter, Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(packageAndBtReceiver, pkgFilter);
+            }
+
+            IntentFilter btFilter = new IntentFilter();
+            btFilter.addAction("android.bluetooth.adapter.action.STATE_CHANGED");
+            btFilter.addAction("android.bluetooth.device.action.ACL_CONNECTED");
+            btFilter.addAction("android.bluetooth.device.action.ACL_DISCONNECTED");
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(packageAndBtReceiver, btFilter, Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(packageAndBtReceiver, btFilter);
+            }
+            receiversRegistered = true;
+        } catch (Throwable ignored) {}
+    }
+
+    private void unregisterSystemReceivers() {
+        if (!receiversRegistered) return;
+        try {
+            unregisterReceiver(packageAndBtReceiver);
+        } catch (Throwable ignored) {}
+        receiversRegistered = false;
+    }
+
+    private void requestOptionalPermissionsIfNeeded() {
+        List<String> needed = new ArrayList<>();
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.ACCESS_FINE_LOCATION);
+        }
+        if (Build.VERSION.SDK_INT >= 31
+                && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.BLUETOOTH_CONNECT);
+        }
+        if (checkSelfPermission(Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.READ_CALL_LOG);
+        }
+        if (!needed.isEmpty()) {
+            try {
+                requestPermissions(needed.toArray(new String[0]), REQ_PERMISSIONS);
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_PERMISSIONS && systemBridge != null) {
+            systemBridge.startLocationUpdates();
+            systemBridge.refreshBluetoothAsync();
+            systemBridge.refreshLastCallAsync();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PICK_WALLPAPER && resultCode == RESULT_OK && data != null) {
+            final Uri uri = data.getData();
+            if (uri != null && systemBridge != null && launcherView != null) {
+                final int w = Math.max(launcherView.getWidth(), 1024);
+                final int h = Math.max(launcherView.getHeight(), 600);
+                new Thread(() -> {
+                    String savedPath = systemBridge.importWallpaperUri(uri, w, h);
+                    if (savedPath != null) {
+                        handler.post(() -> {
+                            NativeBridge.nativeSetCustomBgImage(savedPath);
+                            launcherView.drainRustActions();
+                            launcherView.syncFromRust();
+                            launcherView.invalidate();
+                        });
+                    }
+                }).start();
+            }
+        }
+    }
+
+    private void openWallpaperPicker() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("image/*");
+            startActivityForResult(intent, REQ_PICK_WALLPAPER);
+        } catch (Throwable e) {
+            try {
+                Intent fallback = new Intent(Intent.ACTION_GET_CONTENT);
+                fallback.setType("image/*");
+                startActivityForResult(fallback, REQ_PICK_WALLPAPER);
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private void dispatchRustAction(int kind, String arg) {
+        if (systemBridge == null) return;
+        switch (kind) {
+            case NativeBridge.ACTION_LAUNCH_PACKAGE:
+                systemBridge.launchPackage(arg);
+                break;
+            case NativeBridge.ACTION_LAUNCH_DSP:
+                systemBridge.launchDspApp(arg);
+                break;
+            case NativeBridge.ACTION_LAUNCH_MAP:
+                systemBridge.launchMapApp(arg);
+                break;
+            case NativeBridge.ACTION_LAUNCH_VOICE:
+                systemBridge.launchVoice(arg);
+                break;
+            case NativeBridge.ACTION_LAUNCH_PHONE:
+                systemBridge.launchPhone(arg);
+                break;
+            case NativeBridge.ACTION_VOLUME_UP:
+                systemBridge.adjustVolume(true);
+                break;
+            case NativeBridge.ACTION_VOLUME_DOWN:
+                systemBridge.adjustVolume(false);
+                break;
+            case NativeBridge.ACTION_MEDIA_PREV:
+            case NativeBridge.ACTION_MEDIA_PLAY_PAUSE:
+            case NativeBridge.ACTION_MEDIA_NEXT:
+                systemBridge.mediaControl(kind);
+                break;
+            case NativeBridge.ACTION_OPEN_MEDIA_APP:
+                systemBridge.openMediaApp(arg);
+                break;
+            case NativeBridge.ACTION_OPEN_BLUETOOTH:
+                systemBridge.openBluetoothSettings();
+                break;
+            case NativeBridge.ACTION_REFRESH_WEATHER:
+                systemBridge.refreshWeatherAsync(true);
+                break;
+            case NativeBridge.ACTION_PICK_GALLERY_IMAGE:
+                openWallpaperPicker();
+                break;
+            case NativeBridge.ACTION_OPEN_HOME_SETTINGS:
+                systemBridge.openHomeSettings();
+                break;
+            case NativeBridge.ACTION_OPEN_NOTIFICATION_ACCESS:
+                systemBridge.openNotificationAccessSettings();
+                break;
+            case NativeBridge.ACTION_REQUEST_PERMISSIONS:
+                requestOptionalPermissionsIfNeeded();
+                break;
+            case NativeBridge.ACTION_APPLY_EQ:
+                systemBridge.applyEqParams(arg);
+                break;
+            case NativeBridge.ACTION_REBUILD_BG:
+                if (launcherView != null) {
+                    launcherView.rebuildBackgroundBitmap();
+                }
+                break;
+            case NativeBridge.ACTION_OPEN_SYSTEM_SETTINGS:
+                systemBridge.openSystemSettings();
+                break;
+            default:
+                break;
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // SystemBridge.UpdateListener
+    // -------------------------------------------------------------------------
+
+    @Override
+    public void onSystemStateUpdated() {
+        if (launcherView != null) {
+            launcherView.syncFromRust();
+            launcherView.invalidate();
+        }
+    }
+
+    @Override
+    public void onAlbumArtUpdated(Bitmap art) {
+        if (launcherView != null) {
+            launcherView.setAlbumArt(art);
+        }
+    }
+
+    @Override
+    public void onAppsLoaded() {
+        if (launcherView != null) {
+            launcherView.syncFromRust();
+            launcherView.drainRustActions();
+            launcherView.invalidate();
+        }
+    }
+}

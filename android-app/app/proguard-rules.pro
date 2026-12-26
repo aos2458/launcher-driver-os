@@ -1,0 +1,2 @@
+-keep class com.rustcar.launcher.NativeBridge { *; }
+-keep class com.rustcar.launcher.CarNotificationListener { *; }

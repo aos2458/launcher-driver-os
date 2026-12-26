@@ -1,0 +1,16 @@
+[package]
+name = "car_launcher_core"
+version = "1.0.0"
+edition = "2021"
+description = "Ultra-lightweight Rust core engine for Android 7.1+ Car Head Unit Launcher"
+
+[lib]
+name = "carlauncher"
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = "z"       # Smallest binary size + best instruction cache locality on low-end ARMv7
+lto = true            # Whole-program Link-Time Optimization
+codegen-units = 1     # Maximum cross-module optimization
+panic = "abort"       # Eliminates unwinding tables (saves RAM and APK size)
+strip = "symbols"     # Strip debug symbols for minimal .so footprint

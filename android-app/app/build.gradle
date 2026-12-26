@@ -1,0 +1,51 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.rustcar.launcher'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.rustcar.launcher"
+        // Supports Android 7.1 (Nougat MR1, API 25) all the way through Android 16 (API 36)
+        minSdk 25
+        targetSdk 34
+        versionCode 1
+        versionName "1.0.0"
+
+        ndk {
+            abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            // Signed with debug key by default for direct sideloading onto Android car head units
+            signingConfig signingConfigs.debug
+        }
+        debug {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+
+    packagingOptions {
+        jniLibs {
+            // Keep uncompressed aligned .so libs for fast mmap loading & Android 15/16 16KB page compatibility
+            useLegacyPackaging = false
+        }
+    }
+}
+
+dependencies {
+    // Intentionally ZERO external dependencies!
+    // No AndroidX, no Material, no Kotlin stdlib, no Compose — pure Rust native engine + minimal Android framework bridge.
+}

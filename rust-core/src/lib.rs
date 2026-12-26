@@ -1,0 +1,795 @@
+//! Native Rust Core Library (`libcarlauncher.so`) for Android 7.1+ Car Launcher.
+//! Exposes a zero-allocation JNI interface to `com.rustcar.launcher.NativeBridge`.
+
+pub mod bg_render;
+pub mod config;
+pub mod dsp_matcher;
+pub mod jni_sys;
+pub mod layout;
+pub mod physics;
+pub mod state;
+
+use std::sync::{Mutex, OnceLock};
+
+#[cfg(target_os = "android")]
+use crate::config::BgMode;
+use crate::config::{MAX_HOME_SLOTS, MAX_PAGE3_SLOTS};
+use crate::dsp_matcher::InstalledApp;
+use crate::jni_sys::*;
+use crate::layout::Rect;
+use crate::state::{LauncherEngine, Overlay, PickerTarget};
+
+static ENGINE: OnceLock<Mutex<LauncherEngine>> = OnceLock::new();
+
+fn with_engine<F, R>(f: F) -> R
+where
+    F: FnOnce(&mut LauncherEngine) -> R,
+{
+    let mutex = ENGINE.get_or_init(|| Mutex::new(LauncherEngine::new(String::new())));
+    let mut guard = mutex.lock().unwrap_or_else(|e| e.into_inner());
+    f(&mut guard)
+}
+
+#[inline]
+fn push_rect(out: &mut Vec<f32>, r: Rect) {
+    out.push(r.x);
+    out.push(r.y);
+    out.push(r.w);
+    out.push(r.h);
+}
+
+// ===========================================================================
+// JNI Exports for `com.rustcar.launcher.NativeBridge`
+// ===========================================================================
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeInit(
+    env: *mut JNIEnv,
+    _class: jclass,
+    config_dir: jstring,
+) {
+    let dir = jstring_to_string(env, config_dir);
+    let mutex = ENGINE.get_or_init(|| Mutex::new(LauncherEngine::new(dir.clone())));
+    if let Ok(mut guard) = mutex.lock() {
+        if guard.config_dir != dir {
+            *guard = LauncherEngine::new(dir);
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeResize(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    width: jfloat,
+    height: jfloat,
+    density: jfloat,
+) {
+    with_engine(|e| e.resize(width, height, density));
+}
+
+/// Pass all installed apps as a newline-separated list: "pkg\tlabel\tis_system(0|1)"
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeSetInstalledApps(
+    env: *mut JNIEnv,
+    _class: jclass,
+    serialized: jstring,
+) {
+    let text = jstring_to_string(env, serialized);
+    let mut apps = Vec::new();
+    for line in text.lines() {
+        let mut parts = line.splitn(3, '\t');
+        let pkg = parts.next().unwrap_or("").trim();
+        let label = parts.next().unwrap_or("").trim();
+        let sys = parts.next().unwrap_or("0") == "1";
+        if !pkg.is_empty() {
+            apps.push(InstalledApp {
+                package_name: pkg.to_string(),
+                label: if label.is_empty() { pkg.to_string() } else { label.to_string() },
+                is_system: sys,
+            });
+        }
+    }
+    with_engine(|e| e.set_installed_apps(apps));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeOnTouch(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    action: jint,
+    x: jfloat,
+    y: jfloat,
+    now_ms: jlong,
+) {
+    with_engine(|e| e.on_touch(action, x, y, now_ms));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeTick(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    dt_sec: jfloat,
+    now_ms: jlong,
+) -> jboolean {
+    let active = with_engine(|e| e.tick(dt_sec, now_ms));
+    if active { JNI_TRUE } else { JNI_FALSE }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeOnHomePressed(
+    _env: *mut JNIEnv,
+    _class: jclass,
+) {
+    with_engine(|e| e.on_home_pressed());
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeOnBackPressed(
+    _env: *mut JNIEnv,
+    _class: jclass,
+) -> jboolean {
+    if with_engine(|e| e.on_back_pressed()) {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeSetCustomBgImage(
+    env: *mut JNIEnv,
+    _class: jclass,
+    path: jstring,
+) {
+    let p = jstring_to_string(env, path);
+    with_engine(|e| e.set_custom_bg_image(p));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeUpdateMedia(
+    env: *mut JNIEnv,
+    _class: jclass,
+    title: jstring,
+    artist: jstring,
+    album: jstring,
+    pkg: jstring,
+    is_playing: jboolean,
+    progress: jfloat,
+) {
+    let t = jstring_to_string(env, title);
+    let a = jstring_to_string(env, artist);
+    let al = jstring_to_string(env, album);
+    let p = jstring_to_string(env, pkg);
+    with_engine(|e| {
+        e.media.title = if t.is_empty() { "No Media Playing".to_string() } else { t };
+        e.media.artist = if a.is_empty() { "Tap to open music player".to_string() } else { a };
+        e.media.album = al;
+        e.media.package_name = p;
+        e.media.is_playing = is_playing != JNI_FALSE;
+        e.media.progress = progress.clamp(0.0, 1.0);
+    });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeUpdateWeather(
+    env: *mut JNIEnv,
+    _class: jclass,
+    temp_c: jint,
+    cond_code: jint,
+    location: jstring,
+    has_data: jboolean,
+) {
+    let loc = jstring_to_string(env, location);
+    with_engine(|e| {
+        e.weather.temp_c = temp_c;
+        e.weather.condition_code = cond_code;
+        if !loc.is_empty() {
+            e.weather.location = loc;
+        }
+        e.weather.has_data = has_data != JNI_FALSE;
+    });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeUpdateBluetooth(
+    env: *mut JNIEnv,
+    _class: jclass,
+    enabled: jboolean,
+    connected: jboolean,
+    device_name: jstring,
+    battery_pct: jint,
+) {
+    let name = jstring_to_string(env, device_name);
+    with_engine(|e| {
+        e.bluetooth.enabled = enabled != JNI_FALSE;
+        e.bluetooth.connected = connected != JNI_FALSE;
+        e.bluetooth.device_name = if name.is_empty() {
+            if e.bluetooth.enabled { "Not Connected".to_string() } else { "Bluetooth Off".to_string() }
+        } else {
+            name
+        };
+        e.bluetooth.battery_pct = battery_pct;
+    });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeUpdateLastCall(
+    env: *mut JNIEnv,
+    _class: jclass,
+    number: jstring,
+    date_str: jstring,
+    call_type: jint,
+) {
+    let num = jstring_to_string(env, number);
+    let dt = jstring_to_string(env, date_str);
+    with_engine(|e| {
+        if !num.is_empty() {
+            e.last_call.number = num;
+            e.last_call.date_str = dt;
+            e.last_call.call_type = call_type;
+        }
+    });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeUpdateGps(
+    env: *mut JNIEnv,
+    _class: jclass,
+    speed_kmh: jfloat,
+    bearing_deg: jfloat,
+    has_fix: jboolean,
+    coords: jstring,
+) {
+    let c = jstring_to_string(env, coords);
+    with_engine(|e| {
+        e.gps.speed_kmh = speed_kmh.max(0.0);
+        e.gps.bearing_deg = bearing_deg;
+        e.gps.has_fix = has_fix != JNI_FALSE;
+        if !c.is_empty() {
+            e.gps.coords_str = c;
+        }
+    });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeUpdateVolume(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    volume_pct: jint,
+) {
+    with_engine(|e| {
+        e.volume_pct = volume_pct.clamp(0, 100);
+        e.volume_osd_timer = 1.8;
+    });
+}
+
+/// Poll next pending OS action: returns "kind|arg" or empty string if queue is empty.
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativePollAction(
+    env: *mut JNIEnv,
+    _class: jclass,
+) -> jstring {
+    let next = with_engine(|e| e.pop_action());
+    match next {
+        Some(a) => string_to_jstring(env, &format!("{}|{}", a.kind, a.arg)),
+        None => string_to_jstring(env, ""),
+    }
+}
+
+/// Fill pre-allocated Java float[] with all current layout rects (0 GC allocations per frame!).
+/// Layout packing order (4 floats per rect: x, y, w, h):
+/// [0..4]    sidebar
+/// [4..36]   sidebar_items[0..8]
+/// [36..40]  top_bar
+/// [40..44]  brand_rect
+/// [44..48]  clock_rect
+/// [48..52]  top_menu_btn
+/// [52..56]  page_viewport
+/// [56..60]  bottom_bar
+/// [60..72]  page_dots[0..3]
+/// [72..76]  done_edit_btn
+/// [76..80]  prev_page_btn
+/// [80..84]  page_counter_rect
+/// [84..88]  next_page_btn
+/// [88..92]  media_card
+/// [92..96]  album_art
+/// [96..100] media_progress
+/// [100..104] media_prev_btn
+/// [104..108] media_play_btn
+/// [108..112] media_next_btn
+/// [112..116] info_date_card
+/// [116..120] info_weather_card
+/// [120..124] info_bt_card
+/// [124..128] info_call_card
+/// [128..132] info_call_btn
+/// [132..136] home_dock_bg
+/// [136..164] home_slots[0..7]
+/// [164..192] home_slot_delete[0..7]
+/// [192..196] eq_header_card
+/// [196..200] eq_launch_btn
+/// [200..204] eq_auto_toggle
+/// [204..208] eq_pick_btn
+/// [208..212] eq_panel_card
+/// [212..236] eq_presets[0..6]
+/// [236..256] eq_sliders[0..5]
+/// [256..260] eq_bass_slider
+/// [260..264] eq_virt_slider
+/// [264..268] map_hero_card
+/// [268..272] map_speedo_area
+/// [272..276] map_launch_btn
+/// [276..280] map_pick_btn
+/// [280..284] map_auto_toggle
+/// [284..288] page3_dock_bg
+/// [288..316] page3_slots[0..7]
+/// [316..344] page3_slot_delete[0..7]
+/// [344..348] modal_panel
+/// [348..352] modal_close_btn
+/// [352..356] modal_content
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetLayoutRects(
+    env: *mut JNIEnv,
+    _class: jclass,
+    out_arr: jfloatArray,
+) -> jint {
+    let buf = with_engine(|e| {
+        let l = &e.layout;
+        let mut v = Vec::with_capacity(360);
+        push_rect(&mut v, l.sidebar);
+        for i in 0..8 {
+            if i < l.sidebar_items.len() {
+                push_rect(&mut v, l.sidebar_items[i]);
+            } else {
+                push_rect(&mut v, Rect::default());
+            }
+        }
+        push_rect(&mut v, l.top_bar);
+        push_rect(&mut v, l.brand_rect);
+        push_rect(&mut v, l.clock_rect);
+        push_rect(&mut v, l.top_menu_btn);
+        push_rect(&mut v, l.page_viewport);
+        push_rect(&mut v, l.bottom_bar);
+        for r in l.page_dots {
+            push_rect(&mut v, r);
+        }
+        push_rect(&mut v, l.done_edit_btn);
+        push_rect(&mut v, l.prev_page_btn);
+        push_rect(&mut v, l.page_counter_rect);
+        push_rect(&mut v, l.next_page_btn);
+        push_rect(&mut v, l.media_card);
+        push_rect(&mut v, l.album_art);
+        push_rect(&mut v, l.media_progress);
+        push_rect(&mut v, l.media_prev_btn);
+        push_rect(&mut v, l.media_play_btn);
+        push_rect(&mut v, l.media_next_btn);
+        push_rect(&mut v, l.info_date_card);
+        push_rect(&mut v, l.info_weather_card);
+        push_rect(&mut v, l.info_bt_card);
+        push_rect(&mut v, l.info_call_card);
+        push_rect(&mut v, l.info_call_btn);
+        push_rect(&mut v, l.home_dock_bg);
+        for r in l.home_slots {
+            push_rect(&mut v, r);
+        }
+        for r in l.home_slot_delete {
+            push_rect(&mut v, r);
+        }
+        push_rect(&mut v, l.eq_header_card);
+        push_rect(&mut v, l.eq_launch_btn);
+        push_rect(&mut v, l.eq_auto_toggle);
+        push_rect(&mut v, l.eq_pick_btn);
+        push_rect(&mut v, l.eq_panel_card);
+        for r in l.eq_presets {
+            push_rect(&mut v, r);
+        }
+        for r in l.eq_sliders {
+            push_rect(&mut v, r);
+        }
+        push_rect(&mut v, l.eq_bass_slider);
+        push_rect(&mut v, l.eq_virt_slider);
+        push_rect(&mut v, l.map_hero_card);
+        push_rect(&mut v, l.map_speedo_area);
+        push_rect(&mut v, l.map_launch_btn);
+        push_rect(&mut v, l.map_pick_btn);
+        push_rect(&mut v, l.map_auto_toggle);
+        push_rect(&mut v, l.page3_dock_bg);
+        for r in l.page3_slots {
+            push_rect(&mut v, r);
+        }
+        for r in l.page3_slot_delete {
+            push_rect(&mut v, r);
+        }
+        push_rect(&mut v, l.modal_panel);
+        push_rect(&mut v, l.modal_close_btn);
+        push_rect(&mut v, l.modal_content);
+        push_rect(&mut v, l.info_bt_call_btn);
+        v
+    });
+    write_float_array(env, out_arr, &buf)
+}
+
+/// Fill pre-allocated Java float[] and int[] with frame snapshot (zero allocations per frame!).
+/// out_floats (16):
+///   [0] scroll_x (0.0..2.0)
+///   [1] overlay_scroll_y
+///   [2] media_progress (0.0..1.0)
+///   [3] gps_speed_kmh
+///   [4] gps_bearing_deg
+///   [5] toast_timer
+///   [6] volume_osd_timer
+///   [7] app_grid_cell_height
+/// out_ints (24):
+///   [0] target_page (0..2)
+///   [1] overlay_code (0=None, 1=Settings, 2=AppDrawer, 3=PickerHome, 4=PickerPage3, 5=PickerDsp, 6=PickerMap)
+///   [2] picker_slot_index (-1 if N/A)
+///   [3] edit_mode (0/1)
+///   [4] pressed_sidebar (-1..7)
+///   [5] bg_mode (0..6)
+///   [6] bg_solid_color (ARGB)
+///   [7] media_is_playing (0/1)
+///   [8] display_temp
+///   [9] weather_cond_code
+///   [10] bt_enabled (0/1)
+///   [11] bt_connected (0/1)
+///   [12] bt_battery_pct (-1..100)
+///   [13] call_type
+///   [14] gps_has_fix (0/1)
+///   [15] auto_launch_dsp (0/1)
+///   [16] auto_launch_map (0/1)
+///   [17] use_24h (0/1)
+///   [18] use_celsius (0/1)
+///   [19] volume_pct (0..100)
+///   [20] eq_preset (0..6)
+///   [21] eq_band0..[25] eq_band4
+///   [26] bass_boost (0..100)
+///   [27] virtualizer (0..100)
+///   [28] app_grid_cols
+///   [29] picker_extra_count
+///   [30] home_slot_count (0..7)
+///   [31] page3_slot_count (0..7)
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetFrameState(
+    env: *mut JNIEnv,
+    _class: jclass,
+    out_floats: jfloatArray,
+    out_ints: jintArray,
+) {
+    let (floats, ints) = with_engine(|e| {
+        let f = [
+            e.pager.scroll_x,
+            e.overlay_scroll.scroll_y,
+            e.media.progress,
+            e.gps.speed_kmh,
+            e.gps.bearing_deg,
+            e.toast_timer,
+            e.volume_osd_timer,
+            e.app_grid_cell_height(),
+        ];
+        let (ov_code, picker_slot) = match e.overlay {
+            Overlay::None => (0, -1),
+            Overlay::Settings => (1, -1),
+            Overlay::AppDrawer => (2, -1),
+            Overlay::AppPicker(PickerTarget::HomeSlot(s)) => (3, s as i32),
+            Overlay::AppPicker(PickerTarget::Page3Slot(s)) => (4, s as i32),
+            Overlay::AppPicker(PickerTarget::DspApp) => (5, -1),
+            Overlay::AppPicker(PickerTarget::MapApp) => (6, -1),
+        };
+        let i = [
+            e.pager.target_page as i32,
+            ov_code,
+            picker_slot,
+            if e.edit_mode { 1 } else { 0 },
+            e.pressed_sidebar,
+            e.config.bg_mode as i32,
+            e.config.bg_solid_color as i32,
+            if e.media.is_playing { 1 } else { 0 },
+            e.display_temp(),
+            e.weather.condition_code,
+            if e.bluetooth.enabled { 1 } else { 0 },
+            if e.bluetooth.connected { 1 } else { 0 },
+            e.bluetooth.battery_pct,
+            e.last_call.call_type,
+            if e.gps.has_fix { 1 } else { 0 },
+            if e.config.auto_launch_dsp { 1 } else { 0 },
+            if e.config.auto_launch_map { 1 } else { 0 },
+            if e.config.use_24h { 1 } else { 0 },
+            if e.config.use_celsius { 1 } else { 0 },
+            e.volume_pct,
+            e.config.eq_preset,
+            e.config.eq_bands[0],
+            e.config.eq_bands[1],
+            e.config.eq_bands[2],
+            e.config.eq_bands[3],
+            e.config.eq_bands[4],
+            e.config.bass_boost,
+            e.config.virtualizer,
+            e.app_grid_cols() as i32,
+            e.picker_extra_count() as i32,
+            e.config.home_slot_count() as i32,
+            e.config.page3_slot_count() as i32,
+        ];
+        (f, i)
+    });
+    write_float_array(env, out_floats, &floats);
+    write_int_array(env, out_ints, &ints);
+}
+
+/// Pack Settings item layout rects (id, x, y, w, h) = 5 floats per item.
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetSettingsItems(
+    env: *mut JNIEnv,
+    _class: jclass,
+    out_arr: jfloatArray,
+) -> jint {
+    let data = with_engine(|e| {
+        let (items, _) = e.compute_settings_layout();
+        let mut v = Vec::with_capacity(items.len() * 5);
+        for it in items {
+            v.push(it.id as f32);
+            v.push(it.rect.x);
+            v.push(it.rect.y);
+            v.push(it.rect.w);
+            v.push(it.rect.h);
+        }
+        v
+    });
+    write_float_array(env, out_arr, &data)
+}
+
+/// Returns dynamic text snapshot separated by '\n' so Java never makes 20 separate JNI string calls.
+/// Lines:
+///   0: brand_title
+///   1: media_title
+///   2: media_artist
+///   3: media_album
+///   4: weather_location
+///   5: bt_device_name
+///   6: call_number
+///   7: call_date
+///   8: dsp_package
+///   9: dsp_label
+///  10: map_package
+///  11: map_label
+///  12: gps_coords
+///  13: toast_msg
+///  14: bg_image_path
+///  15..22: home_slots[0..7] ("pkg\tlabel" or "")
+///  22..29: page3_slots[0..7] ("pkg\tlabel" or "")
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetStringsSnapshot(
+    env: *mut JNIEnv,
+    _class: jclass,
+) -> jstring {
+    let s = with_engine(|e| {
+        let clean = |v: &str| v.replace('\n', " ").replace('\r', "");
+        let mut out = String::with_capacity(1024);
+        let push = |out: &mut String, val: &str| {
+            out.push_str(&clean(val));
+            out.push('\n');
+        };
+        push(&mut out, &e.config.brand_title);
+        push(&mut out, &e.media.title);
+        push(&mut out, &e.media.artist);
+        push(&mut out, &e.media.album);
+        push(&mut out, &e.weather.location);
+        push(&mut out, &e.bluetooth.device_name);
+        push(&mut out, &e.last_call.number);
+        push(&mut out, &e.last_call.date_str);
+        push(&mut out, &e.config.dsp_package);
+        push(
+            &mut out,
+            if e.config.dsp_label.is_empty() {
+                "Android System EQ / DSP"
+            } else {
+                &e.config.dsp_label
+            },
+        );
+        push(&mut out, &e.config.map_package);
+        push(
+            &mut out,
+            if e.config.map_label.is_empty() {
+                "Select Map / Navigation App"
+            } else {
+                &e.config.map_label
+            },
+        );
+        push(&mut out, &e.gps.coords_str);
+        push(&mut out, &e.toast_msg);
+        push(&mut out, &e.config.bg_image_path);
+
+        for i in 0..MAX_HOME_SLOTS {
+            if let Some(slot) = &e.config.home_slots[i] {
+                out.push_str(&clean(&slot.package_name));
+                out.push('\t');
+                out.push_str(&clean(&slot.label));
+            }
+            out.push('\n');
+        }
+        for i in 0..MAX_PAGE3_SLOTS {
+            if let Some(slot) = &e.config.page3_slots[i] {
+                out.push_str(&clean(&slot.package_name));
+                out.push('\t');
+                out.push_str(&clean(&slot.label));
+            }
+            out.push('\n');
+        }
+        out
+    });
+    string_to_jstring(env, &s)
+}
+
+/// Directly render the active background theme into an Android Bitmap's native pixel buffer
+/// using `libjnigraphics` (zero Java array copies, zero GC allocations!).
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeRenderBackground(
+    env: *mut JNIEnv,
+    _class: jclass,
+    bitmap: jobject,
+    mode_override: jint,
+) -> jboolean {
+    if env.is_null() || bitmap.is_null() {
+        return JNI_FALSE;
+    }
+    let mut info = AndroidBitmapInfo::default();
+    if AndroidBitmap_getInfo(env, bitmap, &mut info) != ANDROID_BITMAP_RESULT_SUCCESS {
+        return JNI_FALSE;
+    }
+    let mut pixels: *mut std::os::raw::c_void = std::ptr::null_mut();
+    if AndroidBitmap_lockPixels(env, bitmap, &mut pixels) != ANDROID_BITMAP_RESULT_SUCCESS
+        || pixels.is_null()
+    {
+        return JNI_FALSE;
+    }
+
+    let (mode, solid) = with_engine(|e| {
+        let m = if mode_override >= 0 {
+            BgMode::from_i32(mode_override)
+        } else {
+            e.config.bg_mode
+        };
+        (m, e.config.bg_solid_color)
+    });
+
+    let total_bytes = (info.stride as usize) * (info.height as usize);
+    let slice = std::slice::from_raw_parts_mut(pixels as *mut u8, total_bytes);
+
+    if info.format == ANDROID_BITMAP_FORMAT_RGB_565 {
+        bg_render::render_bg_rgb565(slice, info.width, info.height, info.stride, mode, solid);
+    } else if info.format == ANDROID_BITMAP_FORMAT_RGBA_8888 {
+        bg_render::render_bg_rgba8888(slice, info.width, info.height, info.stride, mode, solid);
+    }
+
+    AndroidBitmap_unlockPixels(env, bitmap);
+    JNI_TRUE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{AppSlot, BgMode, LauncherConfig, MAX_HOME_SLOTS};
+    use crate::dsp_matcher::{detect_best_dsp_app, detect_best_map_app, InstalledApp};
+
+    #[test]
+    fn test_first_launch_default_is_pure_black() {
+        let cfg = LauncherConfig::default();
+        assert_eq!(cfg.bg_mode, BgMode::PureBlack);
+        assert_eq!(cfg.bg_solid_color, 0xFF000000);
+        assert!(cfg.auto_launch_dsp);
+    }
+
+    #[test]
+    fn test_strict_7_slot_grid_limit() {
+        let mut cfg = LauncherConfig::default();
+        for i in 0..MAX_HOME_SLOTS {
+            let res = cfg.add_to_first_empty_home_slot(AppSlot::new(
+                format!("com.test.app{}", i),
+                format!("App {}", i),
+            ));
+            assert_eq!(res, Ok(i));
+        }
+        assert_eq!(cfg.home_slot_count(), 7);
+        // 8th app MUST be rejected!
+        let overflow = cfg.add_to_first_empty_home_slot(AppSlot::new("com.test.overflow", "Overflow"));
+        assert!(overflow.is_err());
+
+        // Removing slot 2 opens exactly 1 slot and allows adding 1 app back into slot 2
+        cfg.set_home_slot(2, None).unwrap();
+        assert_eq!(cfg.home_slot_count(), 6);
+        let added = cfg.add_to_first_empty_home_slot(AppSlot::new("com.test.new", "New App"));
+        assert_eq!(added, Ok(2));
+        assert_eq!(cfg.home_slot_count(), 7);
+    }
+
+    #[test]
+    fn test_config_roundtrip_with_thai_utf8() {
+        let mut cfg = LauncherConfig::default();
+        cfg.bg_mode = BgMode::MidnightBlue;
+        cfg.dsp_package = "com.syu.eq".to_string();
+        cfg.dsp_label = "ปรับเสียง DSP".to_string();
+        cfg.home_slots[0] = Some(AppSlot::new("com.google.android.apps.maps", "แผนที่ Google"));
+        let raw = cfg.serialize();
+        let parsed = LauncherConfig::deserialize(&raw);
+        assert_eq!(parsed.bg_mode, BgMode::MidnightBlue);
+        assert_eq!(parsed.dsp_package, "com.syu.eq");
+        assert_eq!(parsed.dsp_label, "ปรับเสียง DSP");
+        assert_eq!(
+            parsed.home_slots[0].as_ref().unwrap().label,
+            "แผนที่ Google"
+        );
+    }
+
+    #[test]
+    fn test_dsp_and_map_auto_detection() {
+        let apps = vec![
+            InstalledApp {
+                package_name: "com.android.settings".into(),
+                label: "Settings".into(),
+                is_system: true,
+            },
+            InstalledApp {
+                package_name: "com.syu.eq".into(),
+                label: "Equalizer".into(),
+                is_system: true,
+            },
+            InstalledApp {
+                package_name: "com.google.android.apps.maps".into(),
+                label: "Maps".into(),
+                is_system: false,
+            },
+            InstalledApp {
+                package_name: "com.spotify.music".into(),
+                label: "Spotify".into(),
+                is_system: false,
+            },
+        ];
+        assert_eq!(detect_best_dsp_app(&apps).unwrap().package_name, "com.syu.eq");
+        assert_eq!(
+            detect_best_map_app(&apps).unwrap().package_name,
+            "com.google.android.apps.maps"
+        );
+    }
+
+    #[test]
+    fn test_bg_renderer_pure_black_and_beams() {
+        let mut rgba = vec![42u8; 64 * 32 * 4];
+        bg_render::render_bg_rgba8888(&mut rgba, 64, 32, 64 * 4, BgMode::PureBlack, 0xFF000000);
+        assert_eq!(rgba[0], 0);
+        assert_eq!(rgba[1], 0);
+        assert_eq!(rgba[2], 0);
+        assert_eq!(rgba[3], 255);
+
+        bg_render::render_bg_rgba8888(&mut rgba, 64, 32, 64 * 4, BgMode::MidnightBlue, 0);
+        // Should have visible blue channel luminosity
+        let max_b = rgba.chunks_exact(4).map(|p| p[2]).max().unwrap_or(0);
+        assert!(max_b > 80);
+    }
+
+    #[test]
+    fn test_page_swipe_spring_and_auto_dsp() {
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1280.0, 720.0, 1.5);
+        engine.pager.snap_to(1);
+        for _ in 0..40 {
+            engine.tick(0.016, 1000);
+        }
+        assert!(engine.pager.is_settled());
+        assert_eq!(engine.pager.target_page, 1);
+
+        // Drain initial REBUILD_BG action
+        while engine.pop_action().is_some() {}
+
+        // After 0.45s settle on Page 2, auto-launch DSP action should fire exactly once
+        for _ in 0..30 {
+            engine.tick(0.02, 2000);
+        }
+        let act = engine.pop_action().expect("Expected auto-launch DSP action");
+        assert_eq!(act.kind, state::action_kind::LAUNCH_DSP);
+
+        // Should NOT fire a second time while staying on Page 2
+        for _ in 0..30 {
+            engine.tick(0.02, 3000);
+        }
+        assert!(engine.pop_action().is_none());
+    }
+}

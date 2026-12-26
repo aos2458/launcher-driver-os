@@ -1,0 +1,18 @@
+# Rust build outputs
+rust-core/target/
+
+# Android SDK & Gradle build outputs
+build/
+android-app/.gradle/
+android-app/build/
+android-app/app/build/
+android-app/local.properties
+
+# Compiled native binaries (rebuilt via ./build_apk.sh)
+android-app/app/src/main/jniLibs/
+
+# Local release keystore & built APK (distributed via GitHub Releases)
+*.keystore
+*.jks
+*.apk
+*.idsig

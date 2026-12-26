@@ -1,0 +1,1347 @@
+//! Complete Launcher State Machine, Gesture Routing, Settings Layout, and Action Queue.
+//! Runs entirely in native Rust for deterministic low-latency response on Android 7.1+.
+
+use std::collections::VecDeque;
+
+use crate::config::{
+    AppSlot, BgMode, LauncherConfig, INTERNAL_SETTINGS_PKG, MAX_HOME_SLOTS, MAX_PAGE3_SLOTS,
+};
+use crate::dsp_matcher::{
+    build_default_home_slots, build_default_page3_slots, detect_best_dsp_app, detect_best_map_app,
+    detect_best_phone_app, detect_best_voice_app, InstalledApp,
+};
+use crate::layout::{Layout, Rect};
+use crate::physics::{ListScroller, PagerPhysics};
+
+pub const EQ_PRESET_NAMES: [&str; 6] = ["Flat", "Bass", "Rock", "Pop", "Jazz", "Vocal"];
+pub const EQ_PRESET_VALUES: [[i32; 5]; 6] = [
+    [0, 0, 0, 0, 0],        // Flat
+    [80, 50, 0, 15, 30],    // Bass
+    [55, 25, -15, 35, 60],  // Rock
+    [-15, 30, 50, 35, -10], // Pop
+    [40, 20, -20, 35, 50],  // Jazz
+    [-25, 10, 65, 45, 10],  // Vocal
+];
+
+pub const SOLID_COLOR_SWATCHES: [u32; 6] = [
+    0xFF000000, // Pure Black
+    0xFF061224, // Deep Midnight Navy
+    0xFF14161A, // Dark Gunmetal
+    0xFF1E080E, // Dark Burgundy
+    0xFF061B17, // Deep Forest Teal
+    0xFF120B24, // Deep Royal Indigo
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickerTarget {
+    HomeSlot(usize),
+    Page3Slot(usize),
+    DspApp,
+    MapApp,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Overlay {
+    None,
+    Settings,
+    AppDrawer,
+    AppPicker(PickerTarget),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Action {
+    pub kind: i32,
+    pub arg: String,
+}
+
+pub mod action_kind {
+    pub const NONE: i32 = 0;
+    pub const LAUNCH_PACKAGE: i32 = 1;
+    pub const LAUNCH_DSP: i32 = 2;
+    pub const LAUNCH_MAP: i32 = 3;
+    pub const LAUNCH_VOICE: i32 = 4;
+    pub const LAUNCH_PHONE: i32 = 5;
+    pub const VOLUME_UP: i32 = 6;
+    pub const VOLUME_DOWN: i32 = 7;
+    pub const MEDIA_PREV: i32 = 8;
+    pub const MEDIA_PLAY_PAUSE: i32 = 9;
+    pub const MEDIA_NEXT: i32 = 10;
+    pub const OPEN_MEDIA_APP: i32 = 11;
+    pub const OPEN_BLUETOOTH: i32 = 12;
+    pub const REFRESH_WEATHER: i32 = 13;
+    pub const PICK_GALLERY_IMAGE: i32 = 14;
+    pub const OPEN_HOME_SETTINGS: i32 = 15;
+    pub const OPEN_NOTIFICATION_ACCESS: i32 = 16;
+    pub const REQUEST_PERMISSIONS: i32 = 17;
+    pub const APPLY_EQ: i32 = 18;
+    pub const REBUILD_BG: i32 = 19;
+    pub const OPEN_SYSTEM_SETTINGS: i32 = 20;
+}
+
+#[derive(Debug, Clone)]
+pub struct MediaState {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub package_name: String,
+    pub is_playing: bool,
+    pub progress: f32, // 0.0 ..= 1.0
+}
+
+impl Default for MediaState {
+    fn default() -> Self {
+        Self {
+            title: "No Media Playing".to_string(),
+            artist: "Tap to open music player".to_string(),
+            album: "Ready".to_string(),
+            package_name: String::new(),
+            is_playing: false,
+            progress: 0.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct WeatherState {
+    pub temp_c: i32,
+    pub has_data: bool,
+    pub condition_code: i32, // 0=Clear/Sun, 1=PartlyCloudy, 2=Cloudy, 3=Rain, 4=Storm, 5=Night
+    pub location: String,
+}
+
+impl Default for WeatherState {
+    fn default() -> Self {
+        Self {
+            temp_c: 28,
+            has_data: false,
+            condition_code: 0,
+            location: "Tap to update".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct BluetoothState {
+    pub enabled: bool,
+    pub connected: bool,
+    pub device_name: String,
+    pub battery_pct: i32, // -1 if unknown
+}
+
+impl Default for BluetoothState {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            connected: false,
+            device_name: "Not Connected".to_string(),
+            battery_pct: -1,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct CallState {
+    pub number: String,
+    pub date_str: String,
+    pub call_type: i32, // 1=incoming, 2=outgoing, 3=missed, 0=none
+}
+
+impl Default for CallState {
+    fn default() -> Self {
+        Self {
+            number: "Quick Dial".to_string(),
+            date_str: "Tap to call".to_string(),
+            call_type: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct GpsState {
+    pub speed_kmh: f32,
+    pub bearing_deg: f32,
+    pub has_fix: bool,
+    pub coords_str: String,
+}
+
+impl Default for GpsState {
+    fn default() -> Self {
+        Self {
+            speed_kmh: 0.0,
+            bearing_deg: 0.0,
+            has_fix: false,
+            coords_str: "Waiting for GPS...".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DragMode {
+    None,
+    Pending,
+    HorizontalPage,
+    VerticalOverlay,
+    EqBand(usize),
+    EqBass,
+    EqVirt,
+}
+
+#[derive(Debug, Clone)]
+pub struct SettingsHitItem {
+    pub id: i32,
+    pub rect: Rect,
+}
+
+pub mod settings_id {
+    pub const BG_BLACK: i32 = 100;
+    pub const BG_MIDNIGHT: i32 = 101;
+    pub const BG_CARBON: i32 = 102;
+    pub const BG_CRIMSON: i32 = 103;
+    pub const BG_EMERALD: i32 = 104;
+    pub const BG_GALLERY: i32 = 106;
+    pub const SWATCH_BASE: i32 = 120; // 120..125
+
+    pub const TOGGLE_AUTO_DSP: i32 = 200;
+    pub const PICK_DSP_APP: i32 = 201;
+    pub const TOGGLE_AUTO_MAP: i32 = 202;
+    pub const PICK_MAP_APP: i32 = 203;
+
+    pub const EDIT_HOME_GRID: i32 = 300;
+    pub const EDIT_PAGE3_GRID: i32 = 301;
+    pub const TOGGLE_24H: i32 = 302;
+    pub const TOGGLE_CELSIUS: i32 = 303;
+    pub const SET_DEFAULT_LAUNCHER: i32 = 304;
+    pub const MEDIA_ACCESS: i32 = 305;
+    pub const SYSTEM_SETTINGS: i32 = 306;
+    pub const RESET_GRIDS: i32 = 307;
+}
+
+pub struct LauncherEngine {
+    pub config_dir: String,
+    pub config: LauncherConfig,
+    pub layout: Layout,
+    pub pager: PagerPhysics,
+    pub overlay_scroll: ListScroller,
+    pub overlay: Overlay,
+    pub edit_mode: bool,
+
+    pub installed_apps: Vec<InstalledApp>,
+    pub media: MediaState,
+    pub weather: WeatherState,
+    pub bluetooth: BluetoothState,
+    pub last_call: CallState,
+    pub gps: GpsState,
+
+    pub volume_pct: i32,
+    pub volume_osd_timer: f32,
+    pub toast_msg: String,
+    pub toast_timer: f32,
+
+    // Page 2 DSP / Page 3 Map smart auto-launch settle timers
+    dsp_visit_armed: bool,
+    dsp_settle_timer: f32,
+    map_visit_armed: bool,
+    map_settle_timer: f32,
+    last_settled_page: usize,
+
+    // Touch gesture tracking
+    drag_mode: DragMode,
+    down_x: f32,
+    down_y: f32,
+    last_x: f32,
+    last_y: f32,
+    down_time_ms: i64,
+    last_time_ms: i64,
+    long_press_fired: bool,
+    pub pressed_sidebar: i32,
+
+    pub actions: VecDeque<Action>,
+}
+
+impl LauncherEngine {
+    pub fn new(config_dir: String) -> Self {
+        let config = LauncherConfig::load_from_dir(&config_dir);
+        let mut engine = Self {
+            config_dir,
+            config,
+            layout: Layout::default(),
+            pager: PagerPhysics::default(),
+            overlay_scroll: ListScroller::default(),
+            overlay: Overlay::None,
+            edit_mode: false,
+            installed_apps: Vec::new(),
+            media: MediaState::default(),
+            weather: WeatherState::default(),
+            bluetooth: BluetoothState::default(),
+            last_call: CallState::default(),
+            gps: GpsState::default(),
+            volume_pct: 50,
+            volume_osd_timer: 0.0,
+            toast_msg: String::new(),
+            toast_timer: 0.0,
+            dsp_visit_armed: true,
+            dsp_settle_timer: 0.0,
+            map_visit_armed: true,
+            map_settle_timer: 0.0,
+            last_settled_page: 0,
+            drag_mode: DragMode::None,
+            down_x: 0.0,
+            down_y: 0.0,
+            last_x: 0.0,
+            last_y: 0.0,
+            down_time_ms: 0,
+            last_time_ms: 0,
+            long_press_fired: false,
+            pressed_sidebar: -1,
+            actions: VecDeque::with_capacity(8),
+        };
+        // Trigger initial background build (Pure Black #000000 on first launch!)
+        engine.push_action(action_kind::REBUILD_BG, String::new());
+        engine
+    }
+
+    pub fn resize(&mut self, width: f32, height: f32, density: f32) {
+        self.layout = Layout::compute(width, height, density);
+        self.update_overlay_max_scroll();
+    }
+
+    pub fn set_installed_apps(&mut self, apps: Vec<InstalledApp>) {
+        self.installed_apps = apps;
+
+        // Auto-detect DSP/EQ app if not configured yet
+        if self.config.dsp_package.is_empty() {
+            if let Some(dsp) = detect_best_dsp_app(&self.installed_apps) {
+                self.config.dsp_package = dsp.package_name.clone();
+                self.config.dsp_label = dsp.label.clone();
+            }
+        }
+        // Auto-detect Map/Navigation app if not configured yet
+        if self.config.map_package.is_empty() {
+            if let Some(map) = detect_best_map_app(&self.installed_apps) {
+                self.config.map_package = map.package_name.clone();
+                self.config.map_label = map.label.clone();
+            }
+        }
+        if self.config.phone_package.is_empty() {
+            if let Some(ph) = detect_best_phone_app(&self.installed_apps) {
+                self.config.phone_package = ph.package_name.clone();
+            }
+        }
+        if self.config.voice_package.is_empty() {
+            if let Some(v) = detect_best_voice_app(&self.installed_apps) {
+                self.config.voice_package = v.package_name.clone();
+            }
+        }
+
+        // First launch initialization: populate default 7-slot grids while keeping bg_mode = PureBlack!
+        if !self.config.initialized {
+            self.config.home_slots = build_default_home_slots(&self.installed_apps);
+            self.config.page3_slots =
+                build_default_page3_slots(&self.installed_apps, &self.config.map_package);
+            self.config.bg_mode = BgMode::PureBlack;
+            self.config.initialized = true;
+            self.save_config();
+        }
+        self.update_overlay_max_scroll();
+    }
+
+    pub fn save_config(&self) {
+        let _ = self.config.save_to_dir(&self.config_dir);
+    }
+
+    pub fn push_action(&mut self, kind: i32, arg: String) {
+        self.actions.push_back(Action { kind, arg });
+    }
+
+    pub fn pop_action(&mut self) -> Option<Action> {
+        self.actions.pop_front()
+    }
+
+    pub fn show_toast(&mut self, msg: impl Into<String>) {
+        self.toast_msg = msg.into();
+        self.toast_timer = 2.6;
+    }
+
+    pub fn set_custom_bg_image(&mut self, path: String) {
+        if !path.is_empty() {
+            self.config.bg_image_path = path;
+            self.config.bg_mode = BgMode::CustomImage;
+            self.save_config();
+            self.push_action(action_kind::REBUILD_BG, String::new());
+            self.show_toast("Wallpaper updated");
+        }
+    }
+
+    pub fn on_home_pressed(&mut self) {
+        self.overlay = Overlay::None;
+        self.edit_mode = false;
+        self.pager.snap_to(0);
+    }
+
+    pub fn on_back_pressed(&mut self) -> bool {
+        if self.overlay != Overlay::None {
+            self.overlay = Overlay::None;
+            return true;
+        }
+        if self.edit_mode {
+            self.edit_mode = false;
+            return true;
+        }
+        if self.pager.target_page != 0 {
+            self.pager.snap_to(0);
+            return true;
+        }
+        // Launcher consumes back on home page (standard Android launcher behavior)
+        true
+    }
+
+    /// Advance animation & timers by `dt` seconds. Returns `true` if another frame should be rendered.
+    /// Returns `false` when completely idle (0% CPU!).
+    pub fn tick(&mut self, dt: f32, now_ms: i64) -> bool {
+        let mut active = false;
+
+        if self.pager.tick(dt) {
+            active = true;
+        }
+        if self.overlay_scroll.tick(dt) {
+            active = true;
+        }
+
+        if self.toast_timer > 0.0 {
+            self.toast_timer = (self.toast_timer - dt).max(0.0);
+            active = true;
+        }
+        if self.volume_osd_timer > 0.0 {
+            self.volume_osd_timer = (self.volume_osd_timer - dt).max(0.0);
+            active = true;
+        }
+
+        // Check long-press while finger is still down & stationary
+        if self.drag_mode == DragMode::Pending && !self.long_press_fired {
+            if now_ms - self.down_time_ms >= 520 {
+                self.long_press_fired = true;
+                self.handle_long_press(self.down_x, self.down_y);
+                active = true;
+            } else {
+                // Keep ticking softly while touch is held pending long-press
+                active = true;
+            }
+        }
+
+        // Smart Page 2 DSP / Page 3 Map Auto-Launch settle logic:
+        // Wait 0.40s after settling on Page 2 before launching DSP app so fast swiping 1 -> 2 -> 3
+        // is NEVER hijacked by the external activity!
+        if self.overlay == Overlay::None && !self.edit_mode && self.pager.is_settled() {
+            let page = self.pager.target_page;
+            if page != self.last_settled_page {
+                if page != 1 {
+                    self.dsp_visit_armed = true;
+                    self.dsp_settle_timer = 0.0;
+                }
+                if page != 2 {
+                    self.map_visit_armed = true;
+                    self.map_settle_timer = 0.0;
+                }
+                self.last_settled_page = page;
+            }
+
+            if page == 1 && self.config.auto_launch_dsp && self.dsp_visit_armed {
+                self.dsp_settle_timer += dt;
+                active = true;
+                if self.dsp_settle_timer >= 0.40 {
+                    self.dsp_visit_armed = false;
+                    self.dsp_settle_timer = 0.0;
+                    self.show_toast("Opening DSP / EQ...");
+                    self.push_action(action_kind::LAUNCH_DSP, self.config.dsp_package.clone());
+                }
+            } else if page == 2 && self.config.auto_launch_map && self.map_visit_armed {
+                self.map_settle_timer += dt;
+                active = true;
+                if self.map_settle_timer >= 0.40 {
+                    self.map_visit_armed = false;
+                    self.map_settle_timer = 0.0;
+                    self.show_toast("Opening Navigation...");
+                    self.push_action(action_kind::LAUNCH_MAP, self.config.map_package.clone());
+                }
+            }
+        } else {
+            self.dsp_settle_timer = 0.0;
+            self.map_settle_timer = 0.0;
+        }
+
+        active
+    }
+
+    /// Touch event entry point: action 0=DOWN, 1=MOVE, 2=UP, 3=CANCEL.
+    pub fn on_touch(&mut self, action: i32, x: f32, y: f32, now_ms: i64) {
+        let slop = (12.0 * self.layout.density).max(12.0);
+        match action {
+            0 => {
+                // DOWN
+                self.down_x = x;
+                self.down_y = y;
+                self.last_x = x;
+                self.last_y = y;
+                self.down_time_ms = now_ms;
+                self.last_time_ms = now_ms;
+                self.long_press_fired = false;
+                self.drag_mode = DragMode::Pending;
+                self.pressed_sidebar = self.hit_sidebar(x, y);
+
+                // Immediate EQ slider capture if touching an EQ slider on Page 2
+                if self.overlay == Overlay::None && self.pager.is_settled() && self.pager.target_page == 1 {
+                    let page_dx = (1.0 - self.pager.scroll_x) * self.layout.page_viewport.w;
+                    let lx = x - page_dx;
+                    for i in 0..5 {
+                        if self.layout.eq_sliders[i].contains(lx, y) {
+                            self.drag_mode = DragMode::EqBand(i);
+                            self.update_eq_band_from_y(i, y);
+                            return;
+                        }
+                    }
+                    if self.layout.eq_bass_slider.contains(lx, y) {
+                        self.drag_mode = DragMode::EqBass;
+                        self.update_bass_from_x(lx);
+                        return;
+                    }
+                    if self.layout.eq_virt_slider.contains(lx, y) {
+                        self.drag_mode = DragMode::EqVirt;
+                        self.update_virt_from_x(lx);
+                        return;
+                    }
+                }
+            }
+            1 => {
+                // MOVE
+                let dt = ((now_ms - self.last_time_ms).max(1) as f32) / 1000.0;
+                let dx = x - self.last_x;
+                let dy = y - self.last_y;
+                let total_dx = x - self.down_x;
+                let total_dy = y - self.down_y;
+
+                match self.drag_mode {
+                    DragMode::Pending => {
+                        if self.overlay != Overlay::None {
+                            if total_dy.abs() > slop && self.layout.modal_content.contains(self.down_x, self.down_y) {
+                                self.drag_mode = DragMode::VerticalOverlay;
+                                self.pressed_sidebar = -1;
+                                self.overlay_scroll.drag(dy, dt);
+                            }
+                        } else if !self.layout.sidebar.contains(self.down_x, self.down_y) {
+                            if total_dx.abs() > slop && total_dx.abs() > total_dy.abs() * 1.15 {
+                                self.drag_mode = DragMode::HorizontalPage;
+                                self.pressed_sidebar = -1;
+                                let page_w = self.layout.page_viewport.w.max(1.0);
+                                self.pager.drag_delta(-dx / page_w, dt);
+                            }
+                        }
+                    }
+                    DragMode::HorizontalPage => {
+                        let page_w = self.layout.page_viewport.w.max(1.0);
+                        self.pager.drag_delta(-dx / page_w, dt);
+                    }
+                    DragMode::VerticalOverlay => {
+                        self.overlay_scroll.drag(dy, dt);
+                    }
+                    DragMode::EqBand(i) => {
+                        self.update_eq_band_from_y(i, y);
+                    }
+                    DragMode::EqBass => {
+                        self.update_bass_from_x(x);
+                    }
+                    DragMode::EqVirt => {
+                        self.update_virt_from_x(x);
+                    }
+                    DragMode::None => {}
+                }
+
+                self.last_x = x;
+                self.last_y = y;
+                self.last_time_ms = now_ms;
+            }
+            2 => {
+                // UP
+                self.pressed_sidebar = -1;
+                match self.drag_mode {
+                    DragMode::Pending => {
+                        if !self.long_press_fired {
+                            self.handle_tap(x, y);
+                        }
+                    }
+                    DragMode::HorizontalPage => {
+                        self.pager.release_drag();
+                    }
+                    DragMode::VerticalOverlay => {
+                        self.overlay_scroll.release();
+                    }
+                    DragMode::EqBand(_) | DragMode::EqBass | DragMode::EqVirt => {
+                        self.save_config();
+                    }
+                    DragMode::None => {}
+                }
+                self.drag_mode = DragMode::None;
+            }
+            _ => {
+                // CANCEL
+                self.pressed_sidebar = -1;
+                if self.drag_mode == DragMode::HorizontalPage {
+                    self.pager.release_drag();
+                } else if self.drag_mode == DragMode::VerticalOverlay {
+                    self.overlay_scroll.release();
+                }
+                self.drag_mode = DragMode::None;
+            }
+        }
+    }
+
+    fn hit_sidebar(&self, x: f32, y: f32) -> i32 {
+        if !self.layout.sidebar.contains(x, y) {
+            return -1;
+        }
+        for i in 0..self.layout.sidebar_items.len() {
+            if self.layout.sidebar_items[i].contains(x, y) {
+                return i as i32;
+            }
+        }
+        -1
+    }
+
+    fn handle_long_press(&mut self, x: f32, y: f32) {
+        // Long press inside App Drawer pins app to current page's 7-slot grid!
+        if self.overlay == Overlay::AppDrawer {
+            if let Some(app_idx) = self.hit_app_grid_item(x, y) {
+                if let Some(app) = self.installed_apps.get(app_idx).cloned() {
+                    let slot = AppSlot::new(app.package_name, app.label.clone());
+                    let res = if self.pager.target_page == 2 {
+                        self.config.add_to_first_empty_page3_slot(slot)
+                    } else {
+                        self.config.add_to_first_empty_home_slot(slot)
+                    };
+                    match res {
+                        Ok(idx) => {
+                            self.save_config();
+                            self.show_toast(format!("Pinned {} to slot {}/7", app.label, idx + 1));
+                        }
+                        Err(msg) => {
+                            self.show_toast(msg);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
+        if self.overlay != Overlay::None {
+            return;
+        }
+
+        // Long press on Page 1 Home Dock or Page 3 Dock toggles Edit Mode!
+        let page = self.pager.target_page;
+        if page == 0 && self.layout.home_dock_bg.contains(x, y) {
+            self.edit_mode = !self.edit_mode;
+            self.show_toast(if self.edit_mode {
+                "Edit Mode: Tap X to remove or + to add (Max 7)"
+            } else {
+                "Edit Mode finished"
+            });
+        } else if page == 2 && self.layout.page3_dock_bg.contains(x, y) {
+            self.edit_mode = !self.edit_mode;
+            self.show_toast(if self.edit_mode {
+                "Edit Mode: Tap X to remove or + to add (Max 7)"
+            } else {
+                "Edit Mode finished"
+            });
+        } else if self.layout.clock_rect.contains(x, y) || self.layout.brand_rect.contains(x, y) {
+            self.open_overlay(Overlay::Settings);
+        }
+    }
+
+    fn handle_tap(&mut self, x: f32, y: f32) {
+        // 1. Always allow Left Sidebar taps even when an overlay is open!
+        let sb = self.hit_sidebar(x, y);
+        if sb >= 0 {
+            self.handle_sidebar_tap(sb as usize);
+            return;
+        }
+
+        // 2. If an overlay is open, route tap exclusively to the overlay
+        if self.overlay != Overlay::None {
+            self.handle_overlay_tap(x, y);
+            return;
+        }
+
+        // 3. Bottom Navigation Bar controls
+        if self.edit_mode && self.layout.done_edit_btn.contains(x, y) {
+            self.edit_mode = false;
+            self.show_toast("Grid saved");
+            return;
+        }
+        for i in 0..3 {
+            if self.layout.page_dots[i].contains(x, y) {
+                self.pager.snap_to(i);
+                return;
+            }
+        }
+        if self.layout.prev_page_btn.contains(x, y) {
+            if self.pager.target_page > 0 {
+                self.pager.snap_to(self.pager.target_page - 1);
+            }
+            return;
+        }
+        if self.layout.next_page_btn.contains(x, y) {
+            if self.pager.target_page < 2 {
+                self.pager.snap_to(self.pager.target_page + 1);
+            }
+            return;
+        }
+
+        // 5. Active Page content taps
+        match self.pager.target_page {
+            0 => self.handle_page1_tap(x, y),
+            1 => self.handle_page2_tap(x, y),
+            2 => self.handle_page3_tap(x, y),
+            _ => {}
+        }
+    }
+
+    fn handle_sidebar_tap(&mut self, index: usize) {
+        match index {
+            0 => {
+                // Page Switch / Split View icon -> cycles cleanly between Page 1 -> 2 -> 3
+                self.overlay = Overlay::None;
+                let next_page = (self.pager.target_page + 1) % 3;
+                self.pager.snap_to(next_page);
+            }
+            1 => {
+                // Apps Drawer (grid icon)
+                if self.overlay == Overlay::AppDrawer {
+                    self.overlay = Overlay::None;
+                } else {
+                    self.open_overlay(Overlay::AppDrawer);
+                }
+            }
+            2 => {
+                // Volume +
+                self.push_action(action_kind::VOLUME_UP, String::new());
+                self.volume_osd_timer = 1.8;
+            }
+            3 => {
+                // Volume -
+                self.push_action(action_kind::VOLUME_DOWN, String::new());
+                self.volume_osd_timer = 1.8;
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_page1_tap(&mut self, x: f32, y: f32) {
+        // Media controls
+        if self.layout.media_prev_btn.contains(x, y) {
+            self.push_action(action_kind::MEDIA_PREV, String::new());
+            return;
+        }
+        if self.layout.media_play_btn.contains(x, y) {
+            self.push_action(action_kind::MEDIA_PLAY_PAUSE, String::new());
+            return;
+        }
+        if self.layout.media_next_btn.contains(x, y) {
+            self.push_action(action_kind::MEDIA_NEXT, String::new());
+            return;
+        }
+        if self.layout.media_card.contains(x, y) {
+            self.push_action(action_kind::OPEN_MEDIA_APP, self.media.package_name.clone());
+            return;
+        }
+
+        // Right Status Cards
+        if self.layout.info_date_card.contains(x, y) || self.layout.info_weather_card.contains(x, y) {
+            self.show_toast("Refreshing weather...");
+            self.push_action(action_kind::REFRESH_WEATHER, String::new());
+            return;
+        }
+        if self.layout.info_bt_call_btn.contains(x, y) {
+            self.push_action(action_kind::LAUNCH_PHONE, self.config.phone_package.clone());
+            return;
+        }
+        if self.layout.info_bt_card.contains(x, y) {
+            self.push_action(action_kind::OPEN_BLUETOOTH, String::new());
+            return;
+        }
+        if self.layout.info_call_card.contains(x, y) || self.layout.info_call_btn.contains(x, y) {
+            self.push_action(action_kind::LAUNCH_PHONE, self.config.phone_package.clone());
+            return;
+        }
+
+        // Fixed 7-Slot Home Dock
+        for i in 0..MAX_HOME_SLOTS {
+            if self.edit_mode
+                && self.config.home_slots[i].is_some()
+                && self.layout.home_slot_delete[i].contains(x, y)
+            {
+                self.config.home_slots[i] = None;
+                self.save_config();
+                self.show_toast(format!(
+                    "Removed slot {} ({}/7 used)",
+                    i + 1,
+                    self.config.home_slot_count()
+                ));
+                return;
+            }
+            if self.layout.home_slots[i].contains(x, y) {
+                if self.edit_mode {
+                    self.open_overlay(Overlay::AppPicker(PickerTarget::HomeSlot(i)));
+                    return;
+                }
+                match &self.config.home_slots[i] {
+                    Some(slot) => {
+                        if slot.package_name == INTERNAL_SETTINGS_PKG {
+                            self.open_overlay(Overlay::Settings);
+                        } else {
+                            self.push_action(action_kind::LAUNCH_PACKAGE, slot.package_name.clone());
+                        }
+                    }
+                    None => {
+                        // Empty slot -> let user add an app into this exact grid slot!
+                        self.open_overlay(Overlay::AppPicker(PickerTarget::HomeSlot(i)));
+                    }
+                }
+                return;
+            }
+        }
+    }
+
+    fn handle_page2_tap(&mut self, x: f32, y: f32) {
+        if self.layout.eq_launch_btn.contains(x, y) {
+            self.show_toast("Launching System DSP / EQ...");
+            self.push_action(action_kind::LAUNCH_DSP, self.config.dsp_package.clone());
+            return;
+        }
+        if self.layout.eq_pick_btn.contains(x, y) {
+            self.open_overlay(Overlay::AppPicker(PickerTarget::DspApp));
+            return;
+        }
+        if self.layout.eq_auto_toggle.contains(x, y) {
+            self.config.auto_launch_dsp = !self.config.auto_launch_dsp;
+            self.save_config();
+            self.show_toast(if self.config.auto_launch_dsp {
+                "Auto-Open DSP on Page 2: ON"
+            } else {
+                "Auto-Open DSP on Page 2: OFF"
+            });
+            return;
+        }
+        for i in 0..6 {
+            if self.layout.eq_presets[i].contains(x, y) {
+                self.config.eq_preset = i as i32;
+                self.config.eq_bands = EQ_PRESET_VALUES[i];
+                self.save_config();
+                self.emit_apply_eq();
+                self.show_toast(format!("EQ Preset: {}", EQ_PRESET_NAMES[i]));
+                return;
+            }
+        }
+    }
+
+    fn handle_page3_tap(&mut self, x: f32, y: f32) {
+        if self.layout.map_launch_btn.contains(x, y) {
+            self.push_action(action_kind::LAUNCH_MAP, self.config.map_package.clone());
+            return;
+        }
+        if self.layout.map_pick_btn.contains(x, y) {
+            self.open_overlay(Overlay::AppPicker(PickerTarget::MapApp));
+            return;
+        }
+        if self.layout.map_auto_toggle.contains(x, y) {
+            self.config.auto_launch_map = !self.config.auto_launch_map;
+            self.save_config();
+            self.show_toast(if self.config.auto_launch_map {
+                "Auto-Open Map on Page 3: ON"
+            } else {
+                "Auto-Open Map on Page 3: OFF"
+            });
+            return;
+        }
+
+        // Fixed 7-Slot User Custom App Grid on Page 3
+        for i in 0..MAX_PAGE3_SLOTS {
+            if self.edit_mode
+                && self.config.page3_slots[i].is_some()
+                && self.layout.page3_slot_delete[i].contains(x, y)
+            {
+                self.config.page3_slots[i] = None;
+                self.save_config();
+                self.show_toast(format!(
+                    "Removed slot {} ({}/7 used)",
+                    i + 1,
+                    self.config.page3_slot_count()
+                ));
+                return;
+            }
+            if self.layout.page3_slots[i].contains(x, y) {
+                if self.edit_mode {
+                    self.open_overlay(Overlay::AppPicker(PickerTarget::Page3Slot(i)));
+                    return;
+                }
+                match &self.config.page3_slots[i] {
+                    Some(slot) => {
+                        if slot.package_name == INTERNAL_SETTINGS_PKG {
+                            self.open_overlay(Overlay::Settings);
+                        } else {
+                            self.push_action(action_kind::LAUNCH_PACKAGE, slot.package_name.clone());
+                        }
+                    }
+                    None => {
+                        self.open_overlay(Overlay::AppPicker(PickerTarget::Page3Slot(i)));
+                    }
+                }
+                return;
+            }
+        }
+    }
+
+    pub fn open_overlay(&mut self, ov: Overlay) {
+        self.overlay = ov;
+        self.overlay_scroll.reset();
+        self.update_overlay_max_scroll();
+    }
+
+    pub fn app_grid_cols(&self) -> usize {
+        if self.layout.modal_content.w >= 950.0 {
+            6
+        } else if self.layout.modal_content.w >= 680.0 {
+            5
+        } else {
+            4
+        }
+    }
+
+    pub fn app_grid_cell_height(&self) -> f32 {
+        (self.layout.modal_content.h * 0.29).clamp(92.0, 140.0)
+    }
+
+    /// Total picker entries = installed apps + (optionally Clear Slot + Launcher Settings)
+    pub fn picker_extra_count(&self) -> usize {
+        match self.overlay {
+            Overlay::AppPicker(PickerTarget::HomeSlot(_))
+            | Overlay::AppPicker(PickerTarget::Page3Slot(_)) => 2, // [0]=Clear Slot, [1]=Launcher Settings
+            _ => 0,
+        }
+    }
+
+    pub fn update_overlay_max_scroll(&mut self) {
+        let content_h = match self.overlay {
+            Overlay::None => 0.0,
+            Overlay::Settings => self.compute_settings_layout().1,
+            Overlay::AppDrawer => {
+                let cols = self.app_grid_cols();
+                let rows = (self.installed_apps.len() + cols - 1) / cols.max(1);
+                rows as f32 * self.app_grid_cell_height() + 24.0
+            }
+            Overlay::AppPicker(_) => {
+                let total = self.installed_apps.len() + self.picker_extra_count();
+                let cols = self.app_grid_cols();
+                let rows = (total + cols - 1) / cols.max(1);
+                rows as f32 * self.app_grid_cell_height() + 24.0
+            }
+        };
+        self.overlay_scroll.max_scroll = (content_h - self.layout.modal_content.h).max(0.0);
+        self.overlay_scroll.scroll_y = self
+            .overlay_scroll
+            .scroll_y
+            .clamp(0.0, self.overlay_scroll.max_scroll);
+    }
+
+    /// Compute touch rectangles for all Settings controls (in unscrolled modal_content coordinates).
+    /// Returns (items, total_content_height).
+    pub fn compute_settings_layout(&self) -> (Vec<SettingsHitItem>, f32) {
+        let c = self.layout.modal_content;
+        let mut items = Vec::with_capacity(24);
+        let mut y = c.y + 34.0; // Space for "Background Theme" section label
+        let gap = 10.0;
+
+        // Row 1: 6 background theme cards (Pure Black, Midnight Blue, Carbon, Crimson, Emerald, Gallery Image)
+        let card_w = (c.w - gap * 5.0) / 6.0;
+        let card_h = (c.h * 0.22).clamp(66.0, 96.0);
+        let bg_ids = [
+            settings_id::BG_BLACK,
+            settings_id::BG_MIDNIGHT,
+            settings_id::BG_CARBON,
+            settings_id::BG_CRIMSON,
+            settings_id::BG_EMERALD,
+            settings_id::BG_GALLERY,
+        ];
+        for (i, &id) in bg_ids.iter().enumerate() {
+            items.push(SettingsHitItem {
+                id,
+                rect: Rect::new(c.x + i as f32 * (card_w + gap), y, card_w, card_h),
+            });
+        }
+        y += card_h + 14.0;
+
+        // Solid Color Swatches row
+        let sw_h = (c.h * 0.10).clamp(34.0, 46.0);
+        let sw_w = (c.w - gap * 5.0) / 6.0;
+        for i in 0..6 {
+            items.push(SettingsHitItem {
+                id: settings_id::SWATCH_BASE + i as i32,
+                rect: Rect::new(c.x + i as f32 * (sw_w + gap), y, sw_w, sw_h),
+            });
+        }
+        y += sw_h + 38.0; // Space for "Page 2 (EQ/DSP) & Page 3 (Map)" section label
+
+        // 2x2 grid for DSP & Map settings
+        let row_h = (c.h * 0.145).clamp(48.0, 64.0);
+        let half_w = (c.w - gap) * 0.5;
+        items.push(SettingsHitItem {
+            id: settings_id::TOGGLE_AUTO_DSP,
+            rect: Rect::new(c.x, y, half_w, row_h),
+        });
+        items.push(SettingsHitItem {
+            id: settings_id::PICK_DSP_APP,
+            rect: Rect::new(c.x + half_w + gap, y, half_w, row_h),
+        });
+        y += row_h + gap;
+
+        items.push(SettingsHitItem {
+            id: settings_id::TOGGLE_AUTO_MAP,
+            rect: Rect::new(c.x, y, half_w, row_h),
+        });
+        items.push(SettingsHitItem {
+            id: settings_id::PICK_MAP_APP,
+            rect: Rect::new(c.x + half_w + gap, y, half_w, row_h),
+        });
+        y += row_h + 38.0; // Space for "Grid & System" section label
+
+        // 4x2 grid of system & grid controls
+        let sys_ids = [
+            settings_id::EDIT_HOME_GRID,
+            settings_id::EDIT_PAGE3_GRID,
+            settings_id::TOGGLE_24H,
+            settings_id::TOGGLE_CELSIUS,
+            settings_id::SET_DEFAULT_LAUNCHER,
+            settings_id::MEDIA_ACCESS,
+            settings_id::SYSTEM_SETTINGS,
+            settings_id::RESET_GRIDS,
+        ];
+        let q_w = (c.w - gap * 3.0) / 4.0;
+        for (idx, &id) in sys_ids.iter().enumerate() {
+            let col = idx % 4;
+            let row = idx / 4;
+            items.push(SettingsHitItem {
+                id,
+                rect: Rect::new(
+                    c.x + col as f32 * (q_w + gap),
+                    y + row as f32 * (row_h + gap),
+                    q_w,
+                    row_h,
+                ),
+            });
+        }
+        y += 2.0 * (row_h + gap) + 28.0;
+
+        (items, y - c.y)
+    }
+
+    fn hit_app_grid_item(&self, x: f32, y: f32) -> Option<usize> {
+        let c = self.layout.modal_content;
+        if !c.contains(x, y) {
+            return None;
+        }
+        let cols = self.app_grid_cols();
+        let cell_w = c.w / cols as f32;
+        let cell_h = self.app_grid_cell_height();
+        let rel_x = x - c.x;
+        let rel_y = (y - c.y) + self.overlay_scroll.scroll_y;
+        if rel_x < 0.0 || rel_y < 0.0 {
+            return None;
+        }
+        let col = (rel_x / cell_w) as usize;
+        let row = (rel_y / cell_h) as usize;
+        if col >= cols {
+            return None;
+        }
+        let idx = row * cols + col;
+        let total = self.installed_apps.len() + self.picker_extra_count();
+        if idx < total {
+            Some(idx)
+        } else {
+            None
+        }
+    }
+
+    fn handle_overlay_tap(&mut self, x: f32, y: f32) {
+        // Close button or tap outside modal closes overlay
+        if self.layout.modal_close_btn.contains(x, y) || !self.layout.modal_panel.contains(x, y) {
+            self.overlay = Overlay::None;
+            return;
+        }
+
+        match self.overlay {
+            Overlay::Settings => {
+                let sy = y + self.overlay_scroll.scroll_y;
+                let (items, _) = self.compute_settings_layout();
+                for item in items {
+                    if item.rect.contains(x, sy) {
+                        self.handle_settings_item(item.id);
+                        return;
+                    }
+                }
+            }
+            Overlay::AppDrawer => {
+                if let Some(idx) = self.hit_app_grid_item(x, y) {
+                    if let Some(app) = self.installed_apps.get(idx).cloned() {
+                        self.overlay = Overlay::None;
+                        self.push_action(action_kind::LAUNCH_PACKAGE, app.package_name);
+                    }
+                }
+            }
+            Overlay::AppPicker(target) => {
+                if let Some(idx) = self.hit_app_grid_item(x, y) {
+                    self.handle_picker_selection(target, idx);
+                }
+            }
+            Overlay::None => {}
+        }
+    }
+
+    fn handle_picker_selection(&mut self, target: PickerTarget, grid_idx: usize) {
+        let extra = self.picker_extra_count();
+        match target {
+            PickerTarget::HomeSlot(slot_idx) => {
+                if grid_idx == 0 {
+                    let _ = self.config.set_home_slot(slot_idx, None);
+                    self.save_config();
+                    self.show_toast(format!("Cleared Home slot {}", slot_idx + 1));
+                } else if grid_idx == 1 {
+                    let _ = self.config.set_home_slot(
+                        slot_idx,
+                        Some(AppSlot::new(INTERNAL_SETTINGS_PKG, "Settings")),
+                    );
+                    self.save_config();
+                    self.show_toast(format!("Added Settings to slot {}", slot_idx + 1));
+                } else if let Some(app) = self.installed_apps.get(grid_idx - extra).cloned() {
+                    let _ = self.config.set_home_slot(
+                        slot_idx,
+                        Some(AppSlot::new(app.package_name, app.label.clone())),
+                    );
+                    self.save_config();
+                    self.show_toast(format!("Added {} to slot {}/7", app.label, slot_idx + 1));
+                }
+                self.overlay = Overlay::None;
+            }
+            PickerTarget::Page3Slot(slot_idx) => {
+                if grid_idx == 0 {
+                    let _ = self.config.set_page3_slot(slot_idx, None);
+                    self.save_config();
+                    self.show_toast(format!("Cleared Page 3 slot {}", slot_idx + 1));
+                } else if grid_idx == 1 {
+                    let _ = self.config.set_page3_slot(
+                        slot_idx,
+                        Some(AppSlot::new(INTERNAL_SETTINGS_PKG, "Settings")),
+                    );
+                    self.save_config();
+                    self.show_toast(format!("Added Settings to slot {}", slot_idx + 1));
+                } else if let Some(app) = self.installed_apps.get(grid_idx - extra).cloned() {
+                    let _ = self.config.set_page3_slot(
+                        slot_idx,
+                        Some(AppSlot::new(app.package_name, app.label.clone())),
+                    );
+                    self.save_config();
+                    self.show_toast(format!("Added {} to Page 3 slot {}/7", app.label, slot_idx + 1));
+                }
+                self.overlay = Overlay::None;
+            }
+            PickerTarget::DspApp => {
+                if let Some(app) = self.installed_apps.get(grid_idx).cloned() {
+                    self.config.dsp_package = app.package_name;
+                    self.config.dsp_label = app.label.clone();
+                    self.save_config();
+                    self.show_toast(format!("Page 2 DSP/EQ set to {}", app.label));
+                }
+                self.overlay = Overlay::None;
+            }
+            PickerTarget::MapApp => {
+                if let Some(app) = self.installed_apps.get(grid_idx).cloned() {
+                    self.config.map_package = app.package_name;
+                    self.config.map_label = app.label.clone();
+                    self.save_config();
+                    self.show_toast(format!("Page 3 Map App set to {}", app.label));
+                }
+                self.overlay = Overlay::None;
+            }
+        }
+    }
+
+    fn handle_settings_item(&mut self, id: i32) {
+        match id {
+            settings_id::BG_BLACK => {
+                self.config.bg_mode = BgMode::PureBlack;
+                self.save_config();
+                self.push_action(action_kind::REBUILD_BG, String::new());
+                self.show_toast("Background: Pure Black");
+            }
+            settings_id::BG_MIDNIGHT => {
+                self.config.bg_mode = BgMode::MidnightBlue;
+                self.save_config();
+                self.push_action(action_kind::REBUILD_BG, String::new());
+                self.show_toast("Background: Midnight Blue");
+            }
+            settings_id::BG_CARBON => {
+                self.config.bg_mode = BgMode::CarbonFiber;
+                self.save_config();
+                self.push_action(action_kind::REBUILD_BG, String::new());
+                self.show_toast("Background: Carbon Fiber");
+            }
+            settings_id::BG_CRIMSON => {
+                self.config.bg_mode = BgMode::CrimsonSport;
+                self.save_config();
+                self.push_action(action_kind::REBUILD_BG, String::new());
+                self.show_toast("Background: Crimson Sport");
+            }
+            settings_id::BG_EMERALD => {
+                self.config.bg_mode = BgMode::EmeraldNight;
+                self.save_config();
+                self.push_action(action_kind::REBUILD_BG, String::new());
+                self.show_toast("Background: Emerald Night");
+            }
+            settings_id::BG_GALLERY => {
+                self.push_action(action_kind::PICK_GALLERY_IMAGE, String::new());
+            }
+            id if (settings_id::SWATCH_BASE..settings_id::SWATCH_BASE + 6).contains(&id) => {
+                let idx = (id - settings_id::SWATCH_BASE) as usize;
+                let color = SOLID_COLOR_SWATCHES[idx];
+                self.config.bg_solid_color = color;
+                self.config.bg_mode = if color == 0xFF000000 {
+                    BgMode::PureBlack
+                } else {
+                    BgMode::SolidColor
+                };
+                self.save_config();
+                self.push_action(action_kind::REBUILD_BG, String::new());
+                self.show_toast("Background color updated");
+            }
+            settings_id::TOGGLE_AUTO_DSP => {
+                self.config.auto_launch_dsp = !self.config.auto_launch_dsp;
+                self.save_config();
+            }
+            settings_id::PICK_DSP_APP => {
+                self.open_overlay(Overlay::AppPicker(PickerTarget::DspApp));
+            }
+            settings_id::TOGGLE_AUTO_MAP => {
+                self.config.auto_launch_map = !self.config.auto_launch_map;
+                self.save_config();
+            }
+            settings_id::PICK_MAP_APP => {
+                self.open_overlay(Overlay::AppPicker(PickerTarget::MapApp));
+            }
+            settings_id::EDIT_HOME_GRID => {
+                self.overlay = Overlay::None;
+                self.pager.snap_to(0);
+                self.edit_mode = true;
+                self.show_toast("Edit Home Grid (Max 7 slots)");
+            }
+            settings_id::EDIT_PAGE3_GRID => {
+                self.overlay = Overlay::None;
+                self.pager.snap_to(2);
+                self.edit_mode = true;
+                self.show_toast("Edit Page 3 Grid (Max 7 slots)");
+            }
+            settings_id::TOGGLE_24H => {
+                self.config.use_24h = !self.config.use_24h;
+                self.save_config();
+            }
+            settings_id::TOGGLE_CELSIUS => {
+                self.config.use_celsius = !self.config.use_celsius;
+                self.save_config();
+            }
+            settings_id::SET_DEFAULT_LAUNCHER => {
+                self.overlay = Overlay::None;
+                self.push_action(action_kind::OPEN_HOME_SETTINGS, String::new());
+            }
+            settings_id::MEDIA_ACCESS => {
+                self.overlay = Overlay::None;
+                self.push_action(action_kind::OPEN_NOTIFICATION_ACCESS, String::new());
+            }
+            settings_id::SYSTEM_SETTINGS => {
+                self.overlay = Overlay::None;
+                self.push_action(action_kind::OPEN_SYSTEM_SETTINGS, String::new());
+            }
+            settings_id::RESET_GRIDS => {
+                self.config.home_slots = build_default_home_slots(&self.installed_apps);
+                self.config.page3_slots =
+                    build_default_page3_slots(&self.installed_apps, &self.config.map_package);
+                self.save_config();
+                self.show_toast("Default 7-slot grids restored");
+            }
+            _ => {}
+        }
+    }
+
+    fn update_eq_band_from_y(&mut self, band: usize, y: f32) {
+        let r = self.layout.eq_sliders[band];
+        let top = r.y + 24.0;
+        let bot = r.bottom() - 28.0;
+        let span = (bot - top).max(1.0);
+        let norm = (1.0 - ((y - top) / span)).clamp(0.0, 1.0);
+        let val = ((norm * 200.0) - 100.0).round() as i32;
+        if self.config.eq_bands[band] != val {
+            self.config.eq_bands[band] = val;
+            self.config.eq_preset = 6; // Custom
+            self.emit_apply_eq();
+        }
+    }
+
+    fn update_bass_from_x(&mut self, x: f32) {
+        let r = self.layout.eq_bass_slider;
+        let left = r.x + 14.0;
+        let right = r.right() - 14.0;
+        let norm = ((x - left) / (right - left).max(1.0)).clamp(0.0, 1.0);
+        let val = (norm * 100.0).round() as i32;
+        if self.config.bass_boost != val {
+            self.config.bass_boost = val;
+            self.emit_apply_eq();
+        }
+    }
+
+    fn update_virt_from_x(&mut self, x: f32) {
+        let r = self.layout.eq_virt_slider;
+        let left = r.x + 14.0;
+        let right = r.right() - 14.0;
+        let norm = ((x - left) / (right - left).max(1.0)).clamp(0.0, 1.0);
+        let val = (norm * 100.0).round() as i32;
+        if self.config.virtualizer != val {
+            self.config.virtualizer = val;
+            self.emit_apply_eq();
+        }
+    }
+
+    fn emit_apply_eq(&mut self) {
+        let arg = format!(
+            "{},{},{},{},{},{},{}",
+            self.config.eq_bands[0],
+            self.config.eq_bands[1],
+            self.config.eq_bands[2],
+            self.config.eq_bands[3],
+            self.config.eq_bands[4],
+            self.config.bass_boost,
+            self.config.virtualizer
+        );
+        self.push_action(action_kind::APPLY_EQ, arg);
+    }
+
+    pub fn display_temp(&self) -> i32 {
+        if self.config.use_celsius {
+            self.weather.temp_c
+        } else {
+            ((self.weather.temp_c as f32 * 9.0 / 5.0) + 32.0).round() as i32
+        }
+    }
+
+    pub fn temp_unit(&self) -> &'static str {
+        if self.config.use_celsius {
+            "°C"
+        } else {
+            "°F"
+        }
+    }
+}
