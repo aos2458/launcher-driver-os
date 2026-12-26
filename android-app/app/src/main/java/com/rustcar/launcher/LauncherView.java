@@ -84,7 +84,6 @@ public final class LauncherView extends View {
     private final RectF rTmp2 = new RectF();
     private final RectF rTmp3 = new RectF();
     private final Path pathTmp = new Path();
-    private final Path clipCardPath = new Path();
     private final Path eqCurvePath = new Path();
     private final StringBuilder timeSb = new StringBuilder(10);
     private final StringBuilder weatherMetaSb = new StringBuilder(16);
@@ -107,7 +106,8 @@ public final class LauncherView extends View {
     private LinearGradient eqFillGrad;
     private LinearGradient carPlayDockGrad;
     private LinearGradient gearDockGrad;
-    private final LinearGradient[] weatherBgGrads = new LinearGradient[12];
+    // Pre-baked subtle 2px Kenwood/Pioneer top-edge metallic illumination hairlines (0=neutral, 1=amber/sun, 2=hot, 3=cyan/rain/cold)
+    private final LinearGradient[] weatherAccentLines = new LinearGradient[4];
 
     // Viewport-proportional scale unit (h / 720f) so strokes/radii/text scale identically at any resolution
     private float sc = 1f;
@@ -241,22 +241,14 @@ public final class LauncherView extends View {
                 0, eqTop, 0, Math.max(eqTop + 1f, eqBot),
                 0x3638B6FF, 0x02000000, Shader.TileMode.CLAMP);
 
-        // Pre-baked atmospheric smoked-glass gradients for all 12 real weather conditions (zero per-frame allocs)
-        float wTop = rects[117];
-        float wBot = Math.max(wTop + 1f, rects[117] + rects[119]);
-        float[] wStops = {0f, 0.56f, 1f};
-        weatherBgGrads[0] = new LinearGradient(0, wTop, 0, wBot, new int[]{0x3238BDF8, 0x1A10263B, 0x22070B12}, wStops, Shader.TileMode.CLAMP); // Clear Day
-        weatherBgGrads[1] = new LinearGradient(0, wTop, 0, wBot, new int[]{0x3C1E3A8A, 0x240B1530, 0x26050810}, wStops, Shader.TileMode.CLAMP); // Clear Night
-        weatherBgGrads[2] = new LinearGradient(0, wTop, 0, wBot, new int[]{0x2C60A5FA, 0x1E142234, 0x22070B12}, wStops, Shader.TileMode.CLAMP); // Partly Cloudy
-        weatherBgGrads[3] = new LinearGradient(0, wTop, 0, wBot, new int[]{0x3464748B, 0x2216202D, 0x24070B12}, wStops, Shader.TileMode.CLAMP); // Overcast
-        weatherBgGrads[4] = new LinearGradient(0, wTop, 0, wBot, new int[]{0x3894A3B8, 0x26212E40, 0x240A0F18}, wStops, Shader.TileMode.CLAMP); // Fog
-        weatherBgGrads[5] = new LinearGradient(0, wTop, 0, wBot, new int[]{0x3638BDF8, 0x240E263A, 0x24060D16}, wStops, Shader.TileMode.CLAMP); // Drizzle
-        weatherBgGrads[6] = new LinearGradient(0, wTop, 0, wBot, new int[]{0x420284C7, 0x2C0B1F38, 0x28060C16}, wStops, Shader.TileMode.CLAMP); // Rain
-        weatherBgGrads[7] = new LinearGradient(0, wTop, 0, wBot, new int[]{0x48312E81, 0x34131936, 0x2C050812}, wStops, Shader.TileMode.CLAMP); // Thunderstorm
-        weatherBgGrads[8] = new LinearGradient(0, wTop, 0, wBot, new int[]{0x3C7DD3FC, 0x26132E47, 0x2408121E}, wStops, Shader.TileMode.CLAMP); // Snow
-        weatherBgGrads[9] = new LinearGradient(0, wTop, 0, wBot, new int[]{0x46F97316, 0x2C4E1908, 0x240D0806}, wStops, Shader.TileMode.CLAMP); // Hot
-        weatherBgGrads[10] = new LinearGradient(0, wTop, 0, wBot, new int[]{0x3E22D3EE, 0x280B344D, 0x2406101B}, wStops, Shader.TileMode.CLAMP); // Cold
-        weatherBgGrads[11] = new LinearGradient(0, wTop, 0, wBot, new int[]{0x3A14B8A6, 0x240E2C36, 0x24060D14}, wStops, Shader.TileMode.CLAMP); // Strong Wind
+        // Pre-baked subtle 2px Kenwood/Pioneer top-bevel metallic illumination hairlines (zero per-frame allocs)
+        float wl = rects[116] + rects[118] * 0.08f;
+        float wr = Math.max(wl + 1f, rects[116] + rects[118] * 0.92f);
+        float[] aStops = {0f, 0.25f, 0.50f, 0.75f, 1f};
+        weatherAccentLines[0] = new LinearGradient(wl, 0, wr, 0, new int[]{0x00DCE6F2, 0x38DCE6F2, 0x58EEF5FC, 0x38DCE6F2, 0x00DCE6F2}, aStops, Shader.TileMode.CLAMP); // Neutral / Night / Cloud
+        weatherAccentLines[1] = new LinearGradient(wl, 0, wr, 0, new int[]{0x00F9CC02, 0x4CF9CC02, 0x78FDE047, 0x4CF9CC02, 0x00F9CC02}, aStops, Shader.TileMode.CLAMP); // Clear Sun / Storm Pulse
+        weatherAccentLines[2] = new LinearGradient(wl, 0, wr, 0, new int[]{0x00FF8A00, 0x58FF8A00, 0x88FFA726, 0x58FF8A00, 0x00FF8A00}, aStops, Shader.TileMode.CLAMP); // Hot Weather
+        weatherAccentLines[3] = new LinearGradient(wl, 0, wr, 0, new int[]{0x0000ACFD, 0x5400ACFD, 0x8438BDF8, 0x5400ACFD, 0x0000ACFD}, aStops, Shader.TileMode.CLAMP); // Rain / Cold / Snow / Wind
     }
 
     public void setHostResumed(boolean resumed) {
@@ -1065,49 +1057,43 @@ public final class LauncherView extends View {
 
     private static int weatherSubtitleColor(int cond) {
         switch (cond) {
-            case 0: return 0xD8FDE68A;
-            case 1: return 0xD8B8D4FA;
-            case 4: return 0xD4CBD5E1;
+            case 7: return 0xE6F9CC02; // Pioneer alert gold on Thunderstorm
+            case 9: return 0xE6FFA84C; // Subtle warm amber on Hot Weather
             case 5:
-            case 6: return 0xE07DD3FC;
-            case 7: return 0xE8FDE047;
-            case 8: return 0xE8E0F2FE;
-            case 9: return 0xECFFB36B;
-            case 10: return 0xE67BE8FA;
-            case 11: return 0xE25EEAD4;
-            default: return 0xC8A8D8F0;
+            case 6:
+            case 8:
+            case 10:
+            case 11: return 0xDC68D4FA; // Unified Pioneer cyan-blue
+            default: return 0xC8A8C6DE; // Calm Pioneer neutral sky-silver
         }
     }
 
-    private static int weatherBorderColor(int cond, float flash) {
-        if (cond == 7 && flash > 0.04f) {
-            int a = Math.min(230, 72 + Math.round(flash * 155f));
-            return (a << 24) | 0xD8EEFF;
-        }
+    private static int weatherAccentIndex(int cond) {
         switch (cond) {
-            case 1: return 0x3C6092F0;
-            case 6: return 0x4838BDF8;
-            case 7: return 0x4C818CF8;
-            case 8: return 0x4CBCE8FF;
-            case 9: return 0x58FB923C;
-            case 10: return 0x5267E8F9;
-            case 11: return 0x522DD4BF;
-            default: return 0x34FFFFFF;
+            case 0:
+            case 7: return 1; // Pioneer gold
+            case 9: return 2; // Warm amber
+            case 5:
+            case 6:
+            case 8:
+            case 10:
+            case 11: return 3; // Pioneer cyan-blue
+            default: return 0; // Neutral metallic silver
         }
     }
 
     private static float computeLightningFlash(float t) {
-        float cycle = t % 4.6f;
-        if (cycle < 0.09f) {
-            return cycle / 0.09f;
-        } else if (cycle < 0.16f) {
-            return (0.16f - cycle) / 0.07f * 0.65f;
-        } else if (cycle < 0.23f) {
+        float cycle = t % 4.8f;
+        if (cycle < 0.08f) {
+            return cycle / 0.08f;
+        } else if (cycle < 0.15f) {
+            return (0.15f - cycle) / 0.07f * 0.55f;
+        } else if (cycle < 0.22f) {
             return 0f;
-        } else if (cycle < 0.30f) {
-            return (cycle - 0.23f) / 0.07f;
-        } else if (cycle < 0.56f) {
-            float decay = (0.56f - cycle) / 0.26f;
+        } else if (cycle < 0.29f) {
+            return (cycle - 0.22f) / 0.07f;
+        } else if (cycle < 0.52f) {
+            float decay = (0.52f - cycle) / 0.23f;
             return decay * decay;
         }
         return 0f;
@@ -1212,54 +1198,37 @@ public final class LauncherView extends View {
         float wp = card.width() * 0.062f;
         float sepY = card.bottom - wH * 0.245f;
 
-        // 1. Condition-matched smoked-glass background + live clipped atmosphere layer
-        LinearGradient bgGrad = weatherBgGrads[cond];
-        if (bgGrad == null) bgGrad = tileGlassGrad;
-        fillPaint.setShader(bgGrad);
-        canvas.drawRoundRect(card, rad, rad, fillPaint);
-        fillPaint.setShader(null);
+        // 1. Unified Pioneer/Kenwood Neutral Smoked-Glass Surface + Crisp 1px Hairline Border
+        drawSmokedGlass(canvas, card, rad, tileGlassGrad, 0x32FFFFFF);
 
-        canvas.save();
-        clipCardPath.reset();
-        clipCardPath.addRoundRect(card, rad, rad, Path.Direction.CW);
-        canvas.clipPath(clipCardPath);
-        drawWeatherScene(canvas, card, sepY, cond, isDay, windKmh, wmo, t, flash);
-        canvas.restore();
+        // Restrained Kenwood/Pioneer 2px top-bevel metallic illumination hairline (zero background clutter)
+        LinearGradient accentLine = weatherAccentLines[weatherAccentIndex(cond)];
+        if (accentLine != null) {
+            fillPaint.setShader(accentLine);
+            float lineH = Math.max(1.5f, 1.8f * sc);
+            canvas.drawRect(card.left + rad, card.top + 1f, card.right - rad, card.top + 1f + lineH, fillPaint);
+            fillPaint.setShader(null);
+        }
+        // On thunderstorm strike, pulse the top bevel hairline briefly instead of washing out the card
+        if (cond == 7 && flash > 0.08f) {
+            int pulseA = Math.min(185, Math.round(flash * 175f));
+            fillPaint.setShader(null);
+            fillPaint.setColor((pulseA << 24) | 0xFDE047);
+            canvas.drawRect(card.left + rad * 1.4f, card.top + 1f, card.right - rad * 1.4f, card.top + 1f + Math.max(1.8f, 2.2f * sc), fillPaint);
+        }
 
-        // Crisp border (brightens dynamically on lightning strike!)
-        strokePaint.setShader(null);
-        strokePaint.setColor(weatherBorderColor(cond, flash));
-        strokePaint.setStrokeWidth(Math.max(1f, 1.0f * sc));
-        canvas.drawRoundRect(card, rad, rad, strokePaint);
-
-        // 2. Animated Multi-Layer Weather Hero Glyph (left)
-        float glyphR = Math.min(wH * 0.205f, card.width() * 0.140f);
-        float glyphCx = card.left + wp + glyphR * 1.08f;
-        float glyphCy = card.top + wH * 0.40f;
+        // 2. Precision Pioneer/Kenwood Automotive Weather Emblem (confined cleanly to left icon zone)
+        float glyphR = Math.min(wH * 0.215f, card.width() * 0.142f);
+        float glyphCx = card.left + wp + glyphR * 1.06f;
+        float glyphCy = card.top + wH * 0.395f;
         drawWeatherGlyph(canvas, glyphCx, glyphCy, glyphR, cond, isDay, windKmh, t, flash);
 
-        // 3. Top-Right Dynamic Weather Mini-Badge + Live Metric (Wind / Feels-Like / Humidity)
-        float badgeCx = card.right - wp - wH * 0.095f;
-        float badgeCy = card.top + wH * 0.185f;
-        drawWeatherCornerBadge(canvas, badgeCx, badgeCy, wH * 0.082f, cond, isDay, t);
-
-        weatherMetaSb.setLength(0);
-        if (hasData) {
-            if (cond == 11 || windKmh >= 18) {
-                weatherMetaSb.append(windKmh).append(" km/h");
-            } else if ((cond == 9 || cond == 10) && Math.abs(feelsDisp - iState[8]) >= 2) {
-                weatherMetaSb.append("Feels ").append(feelsDisp).append('°');
-            } else if (humidity >= 0) {
-                weatherMetaSb.append(humidity).append('%');
-            }
-        }
-        // 4. Crisp High-Contrast Temperature & Live Condition Label
-        float wx = glyphCx + glyphR * 1.46f;
-        int tempColor = (cond == 9) ? 0xFFFFF3E0 : ((cond == 10) ? 0xFFE8FAFF : 0xFFFFFFFF);
+        // 3. Clean High-Contrast Temperature & Condition Readout (unobstructed dark smoked glass)
+        float wx = glyphCx + glyphR * 1.44f;
         textPaint.setTextAlign(Paint.Align.LEFT);
         textPaint.setTypeface(tfRegular);
-        textPaint.setColor(tempColor);
-        textPaint.setTextSize(wH * 0.335f);
+        textPaint.setColor(0xFFFFFFFF);
+        textPaint.setTextSize(wH * 0.34f);
         float numY = card.top + wH * 0.46f;
         timeSb.setLength(0);
         timeSb.append(iState[8]);
@@ -1268,24 +1237,35 @@ public final class LauncherView extends View {
 
         String tempUnit = useCelsius ? "°C" : "°F";
         textPaint.setTextSize(wH * 0.205f);
+        textPaint.setColor(0xE8E6EEF6);
         float unitX = wx + numW + wH * 0.015f;
         canvas.drawText(tempUnit, unitX, numY, textPaint);
         float tempRight = unitX + textPaint.measureText(tempUnit) + wH * 0.06f;
 
-        // Place compact live metric below top-right badge, or opposite subtitle if 3-digit temp is wide
-        float metaRightLimit = card.right - wp;
+        // Quiet single-metric automotive telemetry readout flush top-right (no duplicate cartoon badge)
+        weatherMetaSb.setLength(0);
+        if (hasData) {
+            if (cond == 11 || windKmh >= 18) {
+                weatherMetaSb.append(windKmh).append(" km/h");
+            } else if ((cond == 9 || cond == 10) && Math.abs(feelsDisp - iState[8]) >= 2) {
+                weatherMetaSb.append("Feels ").append(feelsDisp).append('°');
+            } else if (humidity >= 0) {
+                weatherMetaSb.append("RH ").append(humidity).append('%');
+            }
+        }
+        float metaRight = card.right - wp;
         float condMaxW = Math.max(40f, card.right - wx - wp);
         if (weatherMetaSb.length() > 0) {
             textPaint.setTypeface(tfRegular);
             textPaint.setTextAlign(Paint.Align.RIGHT);
-            textPaint.setColor(0xC8DCE8F5);
-            textPaint.setTextSize(wH * 0.098f);
+            textPaint.setColor(0xA8A6B6C8);
+            textPaint.setTextSize(wH * 0.102f);
             float metaW = textPaint.measureText(weatherMetaSb, 0, weatherMetaSb.length());
-            if (metaRightLimit - metaW > tempRight) {
-                canvas.drawText(weatherMetaSb, 0, weatherMetaSb.length(), metaRightLimit, card.top + wH * 0.41f, textPaint);
+            if (metaRight - metaW > tempRight) {
+                canvas.drawText(weatherMetaSb, 0, weatherMetaSb.length(), metaRight, card.top + wH * 0.225f, textPaint);
             } else {
-                canvas.drawText(weatherMetaSb, 0, weatherMetaSb.length(), metaRightLimit, card.top + wH * 0.64f, textPaint);
-                condMaxW = Math.max(40f, metaRightLimit - metaW - wx - wH * 0.05f);
+                canvas.drawText(weatherMetaSb, 0, weatherMetaSb.length(), metaRight, card.top + wH * 0.64f, textPaint);
+                condMaxW = Math.max(40f, metaRight - metaW - wx - wH * 0.05f);
             }
         }
 
@@ -1296,296 +1276,18 @@ public final class LauncherView extends View {
         CharSequence ellCond = TextUtils.ellipsize(condLabel, textPaint, condMaxW, TextUtils.TruncateAt.END);
         canvas.drawText(ellCond, 0, ellCond.length(), wx, card.top + wH * 0.64f, textPaint);
 
-        // 5. Full-width Location Bar separated cleanly at bottom
+        // 4. Precision Hairline Divider & Location Bar (exact Pioneer DMH bottom band)
         strokePaint.setShader(null);
-        strokePaint.setColor(0x1CFFFFFF);
+        strokePaint.setColor(0x18FFFFFF);
         strokePaint.setStrokeWidth(Math.max(1f, 1.0f * sc));
         canvas.drawLine(card.left + wp, sepY, card.right - wp, sepY, strokePaint);
 
         String locStr = strSnap[4].isEmpty() ? "Your Location" : strSnap[4];
         textPaint.setTextAlign(Paint.Align.LEFT);
         textPaint.setTextSize(wH * 0.130f);
-        textPaint.setColor(0xE4DCE6F2);
+        textPaint.setColor(0xE0DCE4EE);
         CharSequence ellLoc = TextUtils.ellipsize(locStr, textPaint, Math.max(40f, card.width() - wp * 2f), TextUtils.TruncateAt.END);
         canvas.drawText(ellLoc, 0, ellLoc.length(), card.left + wp, card.bottom - wH * 0.085f, textPaint);
-    }
-
-    private void drawWeatherScene(
-            Canvas c, RectF card, float sepY, int cond, boolean isDay,
-            int windKmh, int wmo, float t, float flash) {
-        float w = card.width();
-        float h = sepY - card.top;
-        if (w <= 10f || h <= 10f) return;
-
-        fillPaint.setShader(null);
-        strokePaint.setShader(null);
-        strokePaint.setStrokeCap(Paint.Cap.ROUND);
-        strokePaint.setStrokeJoin(Paint.Join.ROUND);
-
-        switch (cond) {
-            case 0: { // Clear Day: soft breathing solar glow + gentle diagonal light beams
-                float pulse = 0.5f + 0.5f * (float) Math.sin(t * 1.1f);
-                float gx = card.left + w * 0.22f;
-                float gy = card.top + h * 0.45f;
-                fillPaint.setColor(0x14FFD54F);
-                c.drawCircle(gx, gy, h * (0.58f + pulse * 0.08f), fillPaint);
-                fillPaint.setColor(0x10FFE082);
-                c.drawCircle(gx, gy, h * (0.92f + pulse * 0.06f), fillPaint);
-
-                strokePaint.setStrokeWidth(Math.max(1.5f, h * 0.032f));
-                for (int i = 0; i < 3; i++) {
-                    float a = 0.4f + 0.6f * (0.5f + 0.5f * (float) Math.sin(t * 0.9f + i * 2.1f));
-                    int alpha = Math.round(12 + a * 18);
-                    strokePaint.setColor((alpha << 24) | 0xFFE58F);
-                    float bx = card.left + w * (0.12f + i * 0.24f);
-                    c.drawLine(bx, card.top - 4f, bx + w * 0.16f, sepY, strokePaint);
-                }
-                break;
-            }
-            case 1: { // Clear Night: twinkling stars + occasional soft shooting star
-                for (int i = 0; i < 11; i++) {
-                    float sx = card.left + w * (((i * 37 + 13) % 88) / 100f + 0.06f);
-                    float sy = card.top + h * (((i * 29 + 7) % 78) / 100f + 0.10f);
-                    float tw = 0.28f + 0.72f * (0.5f + 0.5f * (float) Math.sin(t * (1.4f + (i % 4) * 0.45f) + i * 1.7f));
-                    int alpha = Math.round(50 + tw * 175);
-                    float sr = (i % 3 == 0) ? Math.max(2.2f, h * 0.034f) : Math.max(1.2f, h * 0.017f);
-                    if (i % 3 == 0) {
-                        drawMiniStar(c, sx, sy, sr, (alpha << 24) | 0xE2EEFF);
-                    } else {
-                        fillPaint.setColor((alpha << 24) | 0xD8E8FF);
-                        c.drawCircle(sx, sy, sr, fillPaint);
-                    }
-                }
-                float shootCycle = t % 9.5f;
-                if (shootCycle < 0.75f) {
-                    float p = shootCycle / 0.75f;
-                    float fade = (float) Math.sin(p * Math.PI);
-                    int alpha = Math.round(fade * 170f);
-                    strokePaint.setColor((alpha << 24) | 0xE6F2FF);
-                    strokePaint.setStrokeWidth(Math.max(1.3f, 1.5f * sc));
-                    float hx = card.left + w * (0.48f + p * 0.42f);
-                    float hy = card.top + h * (0.12f + p * 0.34f);
-                    c.drawLine(hx - w * 0.09f, hy - h * 0.08f, hx, hy, strokePaint);
-                }
-                break;
-            }
-            case 2: // Partly Cloudy
-            case 3: { // Overcast
-                if (!isDay && cond == 2) {
-                    for (int i = 0; i < 6; i++) {
-                        float sx = card.left + w * (((i * 41 + 19) % 86) / 100f + 0.07f);
-                        float sy = card.top + h * (((i * 23 + 11) % 62) / 100f + 0.08f);
-                        float tw = 0.35f + 0.65f * (0.5f + 0.5f * (float) Math.sin(t * 1.6f + i * 2.0f));
-                        fillPaint.setColor((Math.round(40 + tw * 130) << 24) | 0xD8E8FF);
-                        c.drawCircle(sx, sy, Math.max(1.2f, h * 0.015f), fillPaint);
-                    }
-                }
-                int layers = (cond == 3) ? 3 : 2;
-                for (int i = 0; i < layers; i++) {
-                    float speed = 0.028f + i * 0.014f;
-                    float frac = ((t * speed + i * 0.37f) % 1.45f) - 0.22f;
-                    float cx = card.left + frac * w;
-                    float cy = card.top + h * (0.24f + i * 0.22f);
-                    float cr = h * (0.26f + i * 0.06f);
-                    int col = (cond == 3) ? 0x1E94A3B8 : 0x1CCBD5E1;
-                    drawSculptedCloud(c, cx, cy, cr, col, 0x00000000);
-                }
-                break;
-            }
-            case 4: { // Fog / Mist: gently oscillating horizontal mist layers
-                for (int i = 0; i < 4; i++) {
-                    float drift = (float) Math.sin(t * (0.55f + i * 0.15f) + i * 1.4f) * w * 0.09f;
-                    float fy = card.top + h * (0.20f + i * 0.21f);
-                    float fHalfW = w * (0.36f + (i % 2) * 0.14f);
-                    float fCx = card.left + w * (0.42f + (i % 2) * 0.16f) + drift;
-                    int alpha = 16 + (i % 2) * 10;
-                    strokePaint.setColor((alpha << 24) | 0xCBD5E1);
-                    strokePaint.setStrokeWidth(Math.max(4f, h * 0.095f));
-                    c.drawLine(fCx - fHalfW, fy, fCx + fHalfW, fy, strokePaint);
-                }
-                break;
-            }
-            case 5: // Drizzle
-            case 6: // Rain
-            case 7: { // Thunderstorm & Lightning
-                if (cond == 7 && flash > 0.02f) {
-                    int washA = Math.min(56, Math.round(flash * 52f));
-                    fillPaint.setColor((washA << 24) | 0xDDEEFF);
-                    c.drawRect(card.left, card.top, card.right, sepY, fillPaint);
-                }
-                boolean heavy = (cond == 7 || wmo == 65 || wmo == 82);
-                int count = (cond == 5) ? 14 : (heavy ? 26 : 20);
-                float slant = (cond == 5 ? 0.12f : 0.20f) + Math.min(0.55f, windKmh * 0.013f);
-                float baseSpeed = (cond == 5) ? 0.85f : (heavy ? 1.85f : 1.38f);
-                float streakLen = h * ((cond == 5) ? 0.11f : (heavy ? 0.22f : 0.16f));
-
-                for (int i = 0; i < count; i++) {
-                    boolean fg = (i % 3 != 0);
-                    float sp = baseSpeed * (fg ? 1.15f : 0.78f) * (0.86f + (i % 5) * 0.07f);
-                    float prog = (t * sp + ((i * 67) % 100) / 100f) % 1.0f;
-                    float xSeed = ((i * 37 + 11) % 100) / 100f;
-                    float dx = streakLen * slant;
-                    float rx = card.left + (xSeed * 1.25f - 0.12f) * w - prog * h * slant;
-                    float ry = card.top - streakLen + prog * (h + streakLen * 1.1f);
-                    int alpha = fg ? (cond == 5 ? 95 : 138) : 64;
-                    int rgb = (cond == 7) ? 0xBAE6FD : 0x7DD3FC;
-                    strokePaint.setColor((alpha << 24) | rgb);
-                    strokePaint.setStrokeWidth(Math.max(1.1f, (fg ? 1.7f : 1.1f) * sc));
-                    c.drawLine(rx, ry, rx - dx, ry + streakLen, strokePaint);
-                }
-
-                // Subtle raindrop splash arcs bouncing along the separator line
-                if (cond >= 6) {
-                    strokePaint.setStrokeWidth(Math.max(1.0f, 1.2f * sc));
-                    for (int s = 0; s < 4; s++) {
-                        float sp = (t * 2.1f + s * 0.27f) % 1.0f;
-                        if (sp < 0.38f) {
-                            float k = sp / 0.38f;
-                            int alpha = Math.round((1f - k) * 115f);
-                            strokePaint.setColor((alpha << 24) | 0x93C5FD);
-                            float sx = card.left + w * (0.14f + s * 0.24f);
-                            float sr = h * (0.025f + k * 0.048f);
-                            rTmp3.set(sx - sr, sepY - sr * 0.75f, sx + sr, sepY + sr * 0.45f);
-                            c.drawArc(rTmp3, 195f, 150f, false, strokePaint);
-                        }
-                    }
-                }
-
-                // Jagged sky lightning bolt synchronized with double-strike flash
-                if (cond == 7 && flash > 0.12f) {
-                    float boltX = card.left + w * 0.74f;
-                    float boltTop = card.top + h * 0.04f;
-                    int glowA = Math.min(200, Math.round(flash * 195f));
-                    int coreA = Math.min(255, Math.round(flash * 255f));
-                    drawLightningBolt(c, boltX, boltTop, h * 0.76f, (glowA << 24) | 0xFDE047, (coreA << 24) | 0xFFFFFF, Math.max(1.8f, 2.2f * sc));
-                }
-
-                // Compound wind ribbons during gusty rain/storm
-                if (windKmh >= 22) {
-                    for (int g = 0; g < 2; g++) {
-                        float gp = (t * 0.75f + g * 0.52f) % 1.3f - 0.15f;
-                        float gx = card.left + gp * w;
-                        float gy = card.top + h * (0.30f + g * 0.34f);
-                        drawWindRibbon(c, gx, gy, w * 0.30f, h * 0.05f, h * 0.055f, 0x36BAE6FD, Math.max(1.2f, 1.4f * sc));
-                    }
-                }
-                break;
-            }
-            case 8: { // Snow / Frost: softly swaying falling snowflakes + icy top sheen
-                fillPaint.setColor(0x1CE0F2FE);
-                c.drawRect(card.left, card.top, card.right, card.top + h * 0.14f, fillPaint);
-                for (int i = 0; i < 18; i++) {
-                    float sp = 0.24f + (i % 4) * 0.08f;
-                    float prog = (t * sp + ((i * 53) % 100) / 100f) % 1.0f;
-                    float baseX = ((i * 31 + 9) % 94) / 100f + 0.03f;
-                    float sway = (float) Math.sin(t * (1.3f + (i % 3) * 0.4f) + i) * w * 0.032f;
-                    float windDrift = Math.min(0.28f, windKmh * 0.008f) * prog * w;
-                    float fx = card.left + baseX * w + sway + windDrift;
-                    float fy = card.top + prog * h;
-                    float fr = Math.max(1.6f, h * (0.016f + (i % 3) * 0.008f));
-                    int alpha = 95 + (i % 3) * 48;
-                    if (i % 4 == 0) {
-                        drawSnowflake(c, fx, fy, fr * 1.45f, t * 0.8f + i, (alpha << 24) | 0xE8F6FF, Math.max(1.0f, 1.1f * sc));
-                    } else {
-                        fillPaint.setColor((alpha << 24) | 0xF0F9FF);
-                        c.drawCircle(fx, fy, fr, fillPaint);
-                    }
-                }
-                break;
-            }
-            case 9: { // Hot / Heatwave: solar thermal aura + rising undulating heat shimmer waves
-                float pulse = 0.5f + 0.5f * (float) Math.sin(t * 1.8f);
-                fillPaint.setColor(0x1EFF7A18);
-                c.drawCircle(card.left + w * 0.22f, card.top + h * 0.42f, h * (0.64f + pulse * 0.10f), fillPaint);
-                fillPaint.setColor(0x16FFB020);
-                c.drawCircle(card.left + w * 0.22f, card.top + h * 0.42f, h * (0.98f + pulse * 0.08f), fillPaint);
-
-                // Rising undulating mirage heatwave curves
-                strokePaint.setStrokeWidth(Math.max(1.3f, 1.6f * sc));
-                for (int i = 0; i < 4; i++) {
-                    float rise = (t * 0.36f + i * 0.25f) % 1.0f;
-                    float fade = (float) Math.sin(rise * Math.PI);
-                    int alpha = Math.round(fade * 74f);
-                    strokePaint.setColor((alpha << 24) | 0xFFA94D);
-                    float wy = sepY - rise * h * 0.92f;
-                    float x0 = card.left + w * (0.08f + (i % 2) * 0.10f);
-                    float seg = w * 0.20f;
-                    float amp = h * 0.042f;
-                    float ph = t * 3.2f + i * 1.6f;
-                    pathTmp.reset();
-                    pathTmp.moveTo(x0, wy);
-                    for (int s = 0; s < 4; s++) {
-                        float sx1 = x0 + seg * (s + 0.5f);
-                        float sx2 = x0 + seg * (s + 1.0f);
-                        float dy = (float) Math.sin(ph + s * 1.9f) * amp;
-                        pathTmp.quadTo(sx1, wy + dy, sx2, wy);
-                    }
-                    c.drawPath(pathTmp, strokePaint);
-                }
-                // Rising warm thermal glint motes
-                for (int i = 0; i < 6; i++) {
-                    float p = (t * (0.42f + (i % 3) * 0.12f) + i * 0.17f) % 1.0f;
-                    float fade = (float) Math.sin(p * Math.PI);
-                    fillPaint.setColor((Math.round(fade * 110f) << 24) | 0xFDBA74);
-                    float mx = card.left + w * (0.12f + i * 0.15f) + (float) Math.sin(t * 2.2f + i) * w * 0.02f;
-                    float my = sepY - p * h * 0.88f;
-                    c.drawCircle(mx, my, Math.max(1.4f, 1.8f * sc), fillPaint);
-                }
-                break;
-            }
-            case 10: { // Cold / Chilly: crisp corner frost branches + drifting crystalline ice glints
-                strokePaint.setColor(0x467BE8FA);
-                strokePaint.setStrokeWidth(Math.max(1.1f, 1.3f * sc));
-                float frLen = h * 0.24f;
-                // Subtle frost crystal filigree in top-left & top-right corners
-                c.drawLine(card.left + 3f, card.top + 3f, card.left + frLen, card.top + frLen * 0.72f, strokePaint);
-                c.drawLine(card.left + frLen * 0.52f, card.top + frLen * 0.37f, card.left + frLen * 0.82f, card.top + frLen * 0.14f, strokePaint);
-                c.drawLine(card.left + frLen * 0.48f, card.top + frLen * 0.35f, card.left + frLen * 0.24f, card.top + frLen * 0.72f, strokePaint);
-
-                c.drawLine(card.right - 3f, card.top + 3f, card.right - frLen, card.top + frLen * 0.72f, strokePaint);
-                c.drawLine(card.right - frLen * 0.52f, card.top + frLen * 0.37f, card.right - frLen * 0.82f, card.top + frLen * 0.14f, strokePaint);
-
-                for (int i = 0; i < 12; i++) {
-                    float sp = 0.14f + (i % 3) * 0.05f;
-                    float prog = (t * sp + ((i * 43) % 100) / 100f) % 1.0f;
-                    float ix = card.left + w * (((i * 29 + 11) % 90) / 100f + 0.05f) + (float) Math.sin(t + i) * w * 0.025f;
-                    float iy = card.top + prog * h;
-                    float tw = 0.35f + 0.65f * (0.5f + 0.5f * (float) Math.sin(t * 2.1f + i * 1.5f));
-                    int alpha = Math.round(48 + tw * 125);
-                    if (i % 3 == 0) {
-                        drawSnowflake(c, ix, iy, Math.max(2.6f, h * 0.036f), t * 0.5f + i, (alpha << 24) | 0xA5F3FC, Math.max(0.9f, 1.0f * sc));
-                    } else {
-                        fillPaint.setColor((alpha << 24) | 0xCFFAFE);
-                        c.drawCircle(ix, iy, Math.max(1.3f, h * 0.015f), fillPaint);
-                    }
-                }
-                break;
-            }
-            case 11: { // Strong Wind / Gale: fast aerodynamic sweeping wind ribbons & gusts
-                float speedScale = 0.75f + Math.min(1.1f, windKmh / 40f);
-                for (int i = 0; i < 5; i++) {
-                    float sp = (0.55f + (i % 3) * 0.22f) * speedScale;
-                    float prog = ((t * sp + i * 0.21f) % 1.45f) - 0.32f;
-                    float fade = Math.max(0f, Math.min(1f, 1f - Math.abs(prog - 0.42f) * 1.35f));
-                    int alpha = Math.round(28 + fade * 105);
-                    float rx = card.left + prog * w;
-                    float ry = card.top + h * (0.16f + i * 0.17f);
-                    float rLen = w * (0.26f + (i % 2) * 0.14f);
-                    drawWindRibbon(c, rx, ry, rLen, h * 0.055f, h * (i % 2 == 0 ? 0.068f : -0.058f), (alpha << 24) | 0x99F6E4, Math.max(1.3f, 1.7f * sc));
-                }
-                for (int i = 0; i < 6; i++) {
-                    float sp = (0.95f + (i % 3) * 0.25f) * speedScale;
-                    float prog = (t * sp + i * 0.19f) % 1.0f;
-                    float fx = card.left + prog * w;
-                    float fy = card.top + h * (0.18f + i * 0.13f) + (float) Math.sin(prog * 9f + i) * h * 0.05f;
-                    fillPaint.setColor(0x64CCFBF1);
-                    c.drawCircle(fx, fy, Math.max(1.2f, 1.5f * sc), fillPaint);
-                }
-                break;
-            }
-            default:
-                break;
-        }
     }
 
     private void drawOutlineCloud(Canvas c, float cx, float cy, float r) {
@@ -1603,107 +1305,36 @@ public final class LauncherView extends View {
         c.drawPath(pathTmp, strokePaint);
     }
 
-    private void drawWeatherCornerBadge(Canvas c, float cx, float cy, float r, int cond, boolean isDay, float t) {
-        strokePaint.setShader(null);
-        fillPaint.setShader(null);
-        strokePaint.setStrokeCap(Paint.Cap.ROUND);
-        strokePaint.setStrokeJoin(Paint.Join.ROUND);
-        float sw = Math.max(1.4f, r * 0.15f);
-
-        switch (cond) {
-            case 0: // Clear Day: tiny clear sun-spark
-                strokePaint.setColor(0xC8FDE047);
-                strokePaint.setStrokeWidth(sw);
-                c.drawCircle(cx, cy, r * 0.42f, strokePaint);
-                for (int i = 0; i < 4; i++) {
-                    double ang = i * Math.PI * 0.5 + t * 0.25;
-                    c.drawLine(
-                            cx + (float) Math.cos(ang) * r * 0.62f,
-                            cy + (float) Math.sin(ang) * r * 0.62f,
-                            cx + (float) Math.cos(ang) * r * 0.90f,
-                            cy + (float) Math.sin(ang) * r * 0.90f,
-                            strokePaint);
-                }
-                break;
-            case 1: // Clear Night: tiny crescent + star
-                drawCrescentMoon(c, cx - r * 0.12f, cy, r * 0.62f, 0xD4C7DFFF);
-                drawMiniStar(c, cx + r * 0.55f, cy - r * 0.36f, r * 0.28f, 0xD8FDE68A);
-                break;
-            case 4: // Fog: 3 horizontal mist dashes
-                strokePaint.setColor(0xC4CBD5E1);
-                strokePaint.setStrokeWidth(sw);
-                c.drawLine(cx - r * 0.72f, cy - r * 0.36f, cx + r * 0.62f, cy - r * 0.36f, strokePaint);
-                c.drawLine(cx - r * 0.50f, cy, cx + r * 0.78f, cy, strokePaint);
-                c.drawLine(cx - r * 0.66f, cy + r * 0.36f, cx + r * 0.52f, cy + r * 0.36f, strokePaint);
-                break;
-            case 5:
-            case 6: // Drizzle / Rain: crisp vector raindrop
-                pathTmp.reset();
-                pathTmp.moveTo(cx, cy - r * 0.78f);
-                pathTmp.cubicTo(cx + r * 0.58f, cy - r * 0.05f, cx + r * 0.62f, cy + r * 0.72f, cx, cy + r * 0.74f);
-                pathTmp.cubicTo(cx - r * 0.62f, cy + r * 0.72f, cx - r * 0.58f, cy - r * 0.05f, cx, cy - r * 0.78f);
-                pathTmp.close();
-                strokePaint.setColor(0xD87DD3FC);
-                strokePaint.setStrokeWidth(sw);
-                c.drawPath(pathTmp, strokePaint);
-                break;
-            case 7: // Thunderstorm: mini electric bolt
-                drawLightningBolt(c, cx, cy - r * 0.80f, r * 1.65f, 0x90FDE047, 0xF5FEF08A, sw);
-                break;
-            case 8:
-            case 10: // Snow / Cold: crisp 6-point crystal
-                drawSnowflake(c, cx, cy, r * 0.78f, t * 0.35f, 0xDCE0F7FF, sw);
-                break;
-            case 9: // Hot: 3 rising thermal wave chevrons
-                strokePaint.setColor(0xE8FB923C);
-                strokePaint.setStrokeWidth(sw);
-                for (int i = -1; i <= 1; i++) {
-                    float hx = cx + i * r * 0.48f;
-                    pathTmp.reset();
-                    pathTmp.moveTo(hx, cy + r * 0.58f);
-                    pathTmp.quadTo(hx - r * 0.22f, cy + r * 0.18f, hx, cy - r * 0.06f);
-                    pathTmp.quadTo(hx + r * 0.22f, cy - r * 0.30f, hx, cy - r * 0.64f);
-                    c.drawPath(pathTmp, strokePaint);
-                }
-                break;
-            case 11: // Strong Wind: mini wind swirl
-                drawWindRibbon(c, cx - r * 0.85f, cy - r * 0.16f, r * 1.55f, r * 0.18f, r * 0.34f, 0xE05EEAD4, sw);
-                drawWindRibbon(c, cx - r * 0.65f, cy + r * 0.28f, r * 1.30f, r * 0.14f, -r * 0.26f, 0xC499F6E4, sw * 0.9f);
-                break;
-            default:
-                drawOutlineCloud(c, cx, cy, r);
-                break;
-        }
-    }
-
     private void drawSculptedCloud(Canvas c, float cx, float cy, float r, int fillColor, int highlightColor) {
+        // Crisp Japanese automotive flat-bottomed cloud geometry (Pioneer/Kenwood instrument style)
         fillPaint.setShader(null);
         fillPaint.setColor(fillColor);
         pathTmp.reset();
-        pathTmp.moveTo(cx - r * 0.76f, cy + r * 0.44f);
-        pathTmp.cubicTo(cx - r * 1.18f, cy + r * 0.44f, cx - r * 1.16f, cy - r * 0.20f, cx - r * 0.62f, cy - r * 0.20f);
-        pathTmp.cubicTo(cx - r * 0.48f, cy - r * 0.94f, cx + r * 0.40f, cy - r * 0.94f, cx + r * 0.54f, cy - r * 0.18f);
-        pathTmp.cubicTo(cx + r * 1.12f, cy - r * 0.16f, cx + r * 1.14f, cy + r * 0.44f, cx + r * 0.68f, cy + r * 0.44f);
+        pathTmp.moveTo(cx - r * 0.72f, cy + r * 0.42f);
+        pathTmp.cubicTo(cx - r * 1.14f, cy + r * 0.42f, cx - r * 1.14f, cy - r * 0.16f, cx - r * 0.60f, cy - r * 0.18f);
+        pathTmp.cubicTo(cx - r * 0.46f, cy - r * 0.90f, cx + r * 0.36f, cy - r * 0.90f, cx + r * 0.50f, cy - r * 0.16f);
+        pathTmp.cubicTo(cx + r * 1.08f, cy - r * 0.14f, cx + r * 1.10f, cy + r * 0.42f, cx + r * 0.66f, cy + r * 0.42f);
         pathTmp.close();
         c.drawPath(pathTmp, fillPaint);
 
         if ((highlightColor >>> 24) != 0) {
             strokePaint.setShader(null);
             strokePaint.setColor(highlightColor);
-            strokePaint.setStrokeWidth(Math.max(1.1f, r * 0.06f));
+            strokePaint.setStrokeWidth(Math.max(1.0f, r * 0.045f));
             c.drawPath(pathTmp, strokePaint);
         }
     }
 
     private void drawCrescentMoon(Canvas c, float cx, float cy, float r, int color) {
+        // Clean geometric crescent moon polygon (no overdraw disc hacks)
         fillPaint.setShader(null);
         fillPaint.setColor(color);
         pathTmp.reset();
-        pathTmp.moveTo(cx + r * 0.34f, cy - r * 0.88f);
-        pathTmp.cubicTo(cx - r * 0.76f, cy - r * 0.80f, cx - r * 0.96f, cy + r * 0.46f, cx + r * 0.12f, cy + r * 0.86f);
-        pathTmp.cubicTo(cx + r * 0.50f, cy + r * 0.96f, cx + r * 0.82f, cy + r * 0.66f, cx + r * 0.90f, cy + r * 0.34f);
-        pathTmp.cubicTo(cx + r * 0.38f, cy + r * 0.56f, cx - r * 0.22f, cy + r * 0.12f, cx - r * 0.08f, cy - r * 0.42f);
-        pathTmp.cubicTo(cx - r * 0.02f, cy - r * 0.64f, cx + r * 0.14f, cy - r * 0.80f, cx + r * 0.34f, cy - r * 0.88f);
+        pathTmp.moveTo(cx + r * 0.28f, cy - r * 0.86f);
+        pathTmp.cubicTo(cx - r * 0.78f, cy - r * 0.78f, cx - r * 0.94f, cy + r * 0.44f, cx + r * 0.08f, cy + r * 0.84f);
+        pathTmp.cubicTo(cx + r * 0.46f, cy + r * 0.96f, cx + r * 0.78f, cy + r * 0.66f, cx + r * 0.86f, cy + r * 0.34f);
+        pathTmp.cubicTo(cx + r * 0.36f, cy + r * 0.54f, cx - r * 0.20f, cy + r * 0.12f, cx - r * 0.08f, cy - r * 0.40f);
+        pathTmp.cubicTo(cx - r * 0.02f, cy - r * 0.62f, cx + r * 0.12f, cy - r * 0.78f, cx + r * 0.28f, cy - r * 0.86f);
         pathTmp.close();
         c.drawPath(pathTmp, fillPaint);
     }
@@ -1724,7 +1355,7 @@ public final class LauncherView extends View {
     private void drawMiniStar(Canvas c, float cx, float cy, float r, int color) {
         fillPaint.setShader(null);
         fillPaint.setColor(color);
-        float ir = r * 0.28f;
+        float ir = r * 0.24f;
         pathTmp.reset();
         pathTmp.moveTo(cx, cy - r);
         pathTmp.lineTo(cx + ir, cy - ir);
@@ -1745,33 +1376,31 @@ public final class LauncherView extends View {
         strokePaint.setStrokeCap(Paint.Cap.ROUND);
         pathTmp.reset();
         pathTmp.moveTo(x0, y0);
-        pathTmp.cubicTo(x0 + len * 0.35f, y0 - amp, x0 + len * 0.65f, y0 + amp, x0 + len, y0);
+        pathTmp.lineTo(x0 + len, y0);
         c.drawPath(pathTmp, strokePaint);
 
         if (Math.abs(curlR) > 1.2f) {
             float absR = Math.abs(curlR);
             float cy = (curlR > 0f) ? (y0 - absR) : (y0 + absR);
             rTmp3.set(x0 + len - absR, cy - absR, x0 + len + absR, cy + absR);
-            c.drawArc(rTmp3, curlR > 0f ? 90f : 270f, curlR > 0f ? -235f : 235f, false, strokePaint);
+            c.drawArc(rTmp3, curlR > 0f ? 90f : 270f, curlR > 0f ? -240f : 240f, false, strokePaint);
         }
     }
 
-    private void drawLightningBolt(Canvas c, float x, float y, float h, int glowColor, int coreColor, float sw) {
-        strokePaint.setShader(null);
-        strokePaint.setStrokeCap(Paint.Cap.ROUND);
-        strokePaint.setStrokeJoin(Paint.Join.ROUND);
+    private void drawSolidLightningBolt(Canvas c, float cx, float topY, float h, int color) {
+        // Sharp solid geometric automotive lightning bolt (zero blurry glow slop)
+        fillPaint.setShader(null);
+        fillPaint.setColor(color);
+        float w = h * 0.56f;
         pathTmp.reset();
-        pathTmp.moveTo(x + h * 0.08f, y);
-        pathTmp.lineTo(x - h * 0.16f, y + h * 0.44f);
-        pathTmp.lineTo(x + h * 0.06f, y + h * 0.44f);
-        pathTmp.lineTo(x - h * 0.18f, y + h);
-
-        strokePaint.setColor(glowColor);
-        strokePaint.setStrokeWidth(sw * 2.4f);
-        c.drawPath(pathTmp, strokePaint);
-        strokePaint.setColor(coreColor);
-        strokePaint.setStrokeWidth(sw);
-        c.drawPath(pathTmp, strokePaint);
+        pathTmp.moveTo(cx + w * 0.14f, topY);
+        pathTmp.lineTo(cx - w * 0.36f, topY + h * 0.54f);
+        pathTmp.lineTo(cx + w * 0.02f, topY + h * 0.54f);
+        pathTmp.lineTo(cx - w * 0.18f, topY + h);
+        pathTmp.lineTo(cx + w * 0.42f, topY + h * 0.40f);
+        pathTmp.lineTo(cx + w * 0.04f, topY + h * 0.40f);
+        pathTmp.close();
+        c.drawPath(pathTmp, fillPaint);
     }
 
     private void drawWeatherGlyph(Canvas c, float cx, float cy, float r, int cond, boolean isDay, int windKmh, float t, float flash) {
@@ -1781,182 +1410,178 @@ public final class LauncherView extends View {
         strokePaint.setStrokeJoin(Paint.Join.ROUND);
 
         switch (cond) {
-            case 0: { // Clear Day: glowing golden sun with gently rotating rays
-                float pulse = 0.5f + 0.5f * (float) Math.sin(t * 1.4f);
-                fillPaint.setColor(0x2CF9CC02);
-                c.drawCircle(cx, cy, r * (0.80f + pulse * 0.10f), fillPaint);
+            case 0: { // Clear Day: exact Pioneer solid golden sun + 8 precision slowly-turning rays
                 fillPaint.setColor(0xFFF9CC02);
                 c.drawCircle(cx, cy, r * 0.58f, fillPaint);
-                strokePaint.setColor(0xFFFDE047);
+                strokePaint.setColor(0xFFF9CC02);
                 strokePaint.setStrokeWidth(Math.max(2.0f, r * 0.145f));
-                float rot = t * 0.14f;
+                float rot = t * 0.08f;
                 for (int k = 0; k < 8; k++) {
                     double ang = rot + k * Math.PI / 4.0;
                     c.drawLine(
-                            cx + (float) Math.cos(ang) * r * 0.78f,
-                            cy + (float) Math.sin(ang) * r * 0.78f,
-                            cx + (float) Math.cos(ang) * r * 1.05f,
-                            cy + (float) Math.sin(ang) * r * 1.05f,
+                            cx + (float) Math.cos(ang) * r * 0.79f,
+                            cy + (float) Math.sin(ang) * r * 0.79f,
+                            cx + (float) Math.cos(ang) * r * 1.06f,
+                            cy + (float) Math.sin(ang) * r * 1.06f,
                             strokePaint);
                 }
                 break;
             }
-            case 1: { // Clear Night: glowing silver-gold crescent moon + twinkling stars
-                fillPaint.setColor(0x2693C5FD);
-                c.drawCircle(cx - r * 0.08f, cy, r * 0.90f, fillPaint);
-                drawCrescentMoon(c, cx - r * 0.06f, cy, r * 0.80f, 0xFFF3F7FF);
-                float tw1 = 0.55f + 0.45f * (float) Math.sin(t * 2.2f);
-                float tw2 = 0.55f + 0.45f * (float) Math.sin(t * 2.7f + 1.8f);
-                drawMiniStar(c, cx + r * 0.66f, cy - r * 0.50f, r * 0.25f, (Math.round(tw1 * 245) << 24) | 0xFDE68A);
-                drawMiniStar(c, cx + r * 0.42f, cy - r * 0.82f, r * 0.15f, (Math.round(tw2 * 225) << 24) | 0xE0F2FE);
+            case 1: { // Clear Night: crisp metallic-silver crescent moon + 2 sharp restrained pinpoint stars
+                drawCrescentMoon(c, cx - r * 0.06f, cy, r * 0.80f, 0xFFE6EFFA);
+                float tw1 = 0.58f + 0.42f * (float) Math.sin(t * 1.6f);
+                float tw2 = 0.58f + 0.42f * (float) Math.sin(t * 1.9f + 2.1f);
+                drawMiniStar(c, cx + r * 0.62f, cy - r * 0.48f, r * 0.21f, (Math.round(tw1 * 235) << 24) | 0xE6EFFA);
+                drawMiniStar(c, cx + r * 0.36f, cy - r * 0.78f, r * 0.13f, (Math.round(tw2 * 195) << 24) | 0xB8D4F0);
                 break;
             }
-            case 2: { // Partly Cloudy: sun (day) or crescent moon (night) behind drifting cloud
-                float bob = (float) Math.sin(t * 1.1f) * r * 0.05f;
+            case 2: { // Partly Cloudy: Pioneer sun (day) or silver crescent (night) behind flat-bottomed cloud
+                float drift = (float) Math.sin(t * 0.75f) * r * 0.045f;
                 if (isDay) {
-                    float sx = cx - r * 0.22f, sy = cy - r * 0.24f;
+                    float sx = cx - r * 0.24f, sy = cy - r * 0.24f;
                     fillPaint.setColor(0xFFF9CC02);
-                    c.drawCircle(sx, sy, r * 0.44f, fillPaint);
-                    strokePaint.setColor(0xFFFDE047);
-                    strokePaint.setStrokeWidth(Math.max(1.6f, r * 0.11f));
+                    c.drawCircle(sx, sy, r * 0.42f, fillPaint);
+                    strokePaint.setColor(0xFFF9CC02);
+                    strokePaint.setStrokeWidth(Math.max(1.6f, r * 0.105f));
                     for (int k = 0; k < 8; k++) {
-                        double ang = t * 0.12 + k * Math.PI / 4.0;
+                        double ang = t * 0.07 + k * Math.PI / 4.0;
                         c.drawLine(
-                                sx + (float) Math.cos(ang) * r * 0.58f,
-                                sy + (float) Math.sin(ang) * r * 0.58f,
-                                sx + (float) Math.cos(ang) * r * 0.76f,
-                                sy + (float) Math.sin(ang) * r * 0.76f,
+                                sx + (float) Math.cos(ang) * r * 0.56f,
+                                sy + (float) Math.sin(ang) * r * 0.56f,
+                                sx + (float) Math.cos(ang) * r * 0.74f,
+                                sy + (float) Math.sin(ang) * r * 0.74f,
                                 strokePaint);
                     }
                 } else {
-                    drawCrescentMoon(c, cx - r * 0.24f, cy - r * 0.26f, r * 0.54f, 0xFFE6EEFA);
+                    drawCrescentMoon(c, cx - r * 0.24f, cy - r * 0.24f, r * 0.52f, 0xFFDCE7F5);
                 }
-                drawSculptedCloud(c, cx + r * 0.12f + bob, cy + r * 0.22f, r * 0.76f, 0xF2EEF4FA, 0x44FFFFFF);
+                drawSculptedCloud(c, cx + r * 0.10f + drift, cy + r * 0.22f, r * 0.76f, 0xF2EEF3F8, 0x24FFFFFF);
                 break;
             }
-            case 3: { // Overcast: two-layer cool cloud
-                float bob = (float) Math.sin(t * 0.9f) * r * 0.05f;
-                drawSculptedCloud(c, cx - r * 0.18f - bob, cy - r * 0.14f, r * 0.68f, 0xCC94A3B8, 0x24FFFFFF);
-                drawSculptedCloud(c, cx + r * 0.14f + bob, cy + r * 0.18f, r * 0.80f, 0xEEDCE6F2, 0x3CFFFFFF);
+            case 3: { // Overcast: clean dual-layer metallic automotive clouds
+                float drift = (float) Math.sin(t * 0.65f) * r * 0.04f;
+                drawSculptedCloud(c, cx - r * 0.18f - drift, cy - r * 0.14f, r * 0.66f, 0xD87D8E9F, 0x00000000);
+                drawSculptedCloud(c, cx + r * 0.14f + drift, cy + r * 0.18f, r * 0.78f, 0xF0DCE6F0, 0x26FFFFFF);
                 break;
             }
-            case 4: { // Fog: soft cloud over oscillating mist bars
-                drawSculptedCloud(c, cx, cy - r * 0.18f, r * 0.74f, 0xDDD0DCE8, 0x32FFFFFF);
-                strokePaint.setColor(0xCCCBD5E1);
-                strokePaint.setStrokeWidth(Math.max(2.0f, r * 0.12f));
+            case 4: { // Fog / Haze: sculpted cloud over 3 precision beveled mist bars
+                drawSculptedCloud(c, cx, cy - r * 0.20f, r * 0.74f, 0xE6CFDCE8, 0x22FFFFFF);
+                strokePaint.setColor(0xCC9EB2C6);
+                strokePaint.setStrokeWidth(Math.max(1.9f, r * 0.115f));
                 for (int i = 0; i < 3; i++) {
-                    float dx = (float) Math.sin(t * 1.1f + i * 1.5f) * r * 0.12f;
-                    float my = cy + r * (0.42f + i * 0.26f);
-                    float hw = r * (0.76f - i * 0.12f);
+                    float dx = (float) Math.sin(t * 0.85f + i * 1.4f) * r * 0.09f;
+                    float my = cy + r * (0.40f + i * 0.26f);
+                    float hw = r * (0.74f - i * 0.12f);
                     c.drawLine(cx - hw + dx, my, cx + hw + dx, my, strokePaint);
                 }
                 break;
             }
             case 5: // Drizzle
-            case 6: { // Rain
+            case 6: { // Rain: metallic cloud + crisp Pioneer-cyan rain streaks strictly beneath cloud
                 boolean isRain = (cond == 6);
-                drawSculptedCloud(c, cx, cy - r * 0.18f, r * 0.80f, isRain ? 0xEB9FB8D4 : 0xEBCAE0F4, 0x38FFFFFF);
-                float slant = 0.22f + Math.min(0.45f, windKmh * 0.011f);
+                drawSculptedCloud(c, cx, cy - r * 0.22f, r * 0.80f, isRain ? 0xF0A0B4C8 : 0xF0C6D6E6, 0x28FFFFFF);
+                float slant = 0.22f + Math.min(0.42f, windKmh * 0.010f);
                 int drops = isRain ? 4 : 3;
-                strokePaint.setStrokeWidth(Math.max(1.7f, r * (isRain ? 0.115f : 0.088f)));
+                strokePaint.setStrokeWidth(Math.max(1.8f, r * (isRain ? 0.115f : 0.088f)));
                 for (int i = 0; i < drops; i++) {
-                    float p = (t * (isRain ? 2.2f : 1.4f) + i * (1f / drops)) % 1.0f;
+                    float p = (t * (isRain ? 1.85f : 1.25f) + i * (1f / drops)) % 1.0f;
                     float fade = (float) Math.sin(p * Math.PI);
-                    strokePaint.setColor((Math.round(70 + fade * 185) << 24) | 0x4CC4FF);
-                    float dx = cx + (i - (drops - 1) * 0.5f) * r * 0.44f - p * r * 0.30f * slant;
-                    float dy = cy + r * (0.34f + p * 0.48f);
+                    int rgb = isRain ? 0x00ACFD : 0x5CC8FA;
+                    strokePaint.setColor((Math.round(55 + fade * 195) << 24) | rgb);
+                    float dx = cx + (i - (drops - 1) * 0.5f) * r * 0.44f - p * r * 0.26f * slant;
+                    float dy = cy + r * (0.28f + p * 0.48f);
                     float dl = r * (isRain ? 0.34f : 0.22f);
                     c.drawLine(dx, dy, dx - dl * slant, dy + dl, strokePaint);
                 }
                 break;
             }
-            case 7: { // Thunderstorm: dark storm cloud + glowing electric lightning bolt
-                int cloudCol = (flash > 0.15f) ? 0xF5B8CAE0 : 0xEB72859E;
-                drawSculptedCloud(c, cx, cy - r * 0.22f, r * 0.82f, cloudCol, 0x44CBD5E1);
-                float boltPulse = 0.65f + 0.35f * Math.max(flash, 0.5f + 0.5f * (float) Math.sin(t * 5.0f));
-                int glowA = Math.min(220, Math.round(boltPulse * 190f));
-                drawLightningBolt(c, cx + r * 0.04f, cy + r * 0.14f, r * 0.90f, (glowA << 24) | 0xFACC15, 0xFFFFFBEB, Math.max(1.8f, r * 0.11f));
-                // Side rain dashes
-                strokePaint.setColor(0xCC60C8FF);
-                strokePaint.setStrokeWidth(Math.max(1.5f, r * 0.09f));
-                float rp = (t * 2.6f) % 1.0f;
-                c.drawLine(cx - r * 0.44f, cy + r * (0.36f + rp * 0.24f), cx - r * 0.56f, cy + r * (0.64f + rp * 0.24f), strokePaint);
-                c.drawLine(cx + r * 0.48f, cy + r * (0.36f + ((rp + 0.5f) % 1f) * 0.24f), cx + r * 0.36f, cy + r * (0.64f + ((rp + 0.5f) % 1f) * 0.24f), strokePaint);
+            case 7: { // Thunderstorm: dark gunmetal cloud + sharp solid Pioneer-gold lightning bolt
+                int cloudCol = (flash > 0.18f) ? 0xF596A9BE : 0xF26D7F94;
+                int rimCol = (flash > 0.18f) ? 0x80FDE047 : 0x24FFFFFF;
+                drawSculptedCloud(c, cx, cy - r * 0.24f, r * 0.82f, cloudCol, rimCol);
+                int boltCol = (flash > 0.18f) ? 0xFFFFF8B8 : 0xFFF9CC02;
+                drawSolidLightningBolt(c, cx, cy + r * 0.14f, r * 0.88f, boltCol);
+                // Subtle clean rain ticks flanking the bolt
+                strokePaint.setStrokeWidth(Math.max(1.6f, r * 0.095f));
+                float rp = (t * 2.1f) % 1.0f;
+                int ra1 = Math.round(70 + (float) Math.sin(rp * Math.PI) * 165);
+                strokePaint.setColor((ra1 << 24) | 0x00ACFD);
+                c.drawLine(cx - r * 0.46f, cy + r * (0.30f + rp * 0.26f), cx - r * 0.58f, cy + r * (0.56f + rp * 0.26f), strokePaint);
+                float rp2 = (rp + 0.5f) % 1.0f;
+                int ra2 = Math.round(70 + (float) Math.sin(rp2 * Math.PI) * 165);
+                strokePaint.setColor((ra2 << 24) | 0x00ACFD);
+                c.drawLine(cx + r * 0.50f, cy + r * (0.30f + rp2 * 0.26f), cx + r * 0.38f, cy + r * (0.56f + rp2 * 0.26f), strokePaint);
                 break;
             }
-            case 8: { // Snow: frosty cloud + 3 rotating falling snowflakes
-                drawSculptedCloud(c, cx, cy - r * 0.20f, r * 0.78f, 0xF0DCEEFB, 0x52FFFFFF);
+            case 8: { // Snow: bright silver cloud + 3 crisp descending geometric snow crystals
+                drawSculptedCloud(c, cx, cy - r * 0.22f, r * 0.80f, 0xF2DDEBF7, 0x30FFFFFF);
                 for (int i = 0; i < 3; i++) {
-                    float p = (t * 0.65f + i * 0.33f) % 1.0f;
+                    float p = (t * 0.55f + i * 0.33f) % 1.0f;
                     float fade = (float) Math.sin(p * Math.PI);
-                    float sx = cx + (i - 1) * r * 0.48f + (float) Math.sin(t * 2.2f + i) * r * 0.10f;
-                    float sy = cy + r * (0.34f + p * 0.58f);
-                    drawSnowflake(c, sx, sy, r * 0.18f, t * 1.2f + i, (Math.round(75 + fade * 180) << 24) | 0xE0F2FE, Math.max(1.2f, r * 0.075f));
+                    float sx = cx + (i - 1) * r * 0.48f + (float) Math.sin(t * 1.6f + i) * r * 0.07f;
+                    float sy = cy + r * (0.30f + p * 0.56f);
+                    drawSnowflake(c, sx, sy, r * 0.17f, t * 0.8f + i, (Math.round(70 + fade * 180) << 24) | 0xDCEEFB, Math.max(1.3f, r * 0.075f));
                 }
                 break;
             }
-            case 9: { // Hot / Heatwave: blazing orange-gold sun with pulsing double corona & 12 rays
-                float pulse = 0.5f + 0.5f * (float) Math.sin(t * 2.6f);
-                fillPaint.setColor(0x30FF6D00);
-                c.drawCircle(cx, cy, r * (0.98f + pulse * 0.14f), fillPaint);
-                fillPaint.setColor(0x46FF9100);
-                c.drawCircle(cx, cy, r * (0.76f + pulse * 0.08f), fillPaint);
-                fillPaint.setColor(0xFFFFA726);
-                c.drawCircle(cx, cy, r * 0.56f, fillPaint);
-                fillPaint.setColor(0xFFFFEB3B);
-                c.drawCircle(cx, cy, r * 0.38f, fillPaint);
+            case 9: { // Hot / Extreme Heat: precision deep-amber Pioneer sun + crisp expanding thermal ring (zero blob glow)
+                float rp = (t * 0.55f) % 1.0f;
+                int ringA = Math.round((1f - rp) * 105f);
+                strokePaint.setColor((ringA << 24) | 0xFF9800);
+                strokePaint.setStrokeWidth(Math.max(1.2f, r * 0.065f));
+                c.drawCircle(cx, cy, r * (0.70f + rp * 0.44f), strokePaint);
 
-                strokePaint.setColor(0xFFFF8F00);
-                strokePaint.setStrokeWidth(Math.max(1.8f, r * 0.12f));
-                float rot = t * 0.28f;
-                for (int k = 0; k < 12; k++) {
-                    double ang = rot + k * Math.PI / 6.0;
-                    float outer = (k % 2 == 0) ? 1.12f : 0.94f;
+                fillPaint.setColor(0xFFFF8C00);
+                c.drawCircle(cx, cy, r * 0.56f, fillPaint);
+                fillPaint.setColor(0xFFFFD54F);
+                c.drawCircle(cx, cy, r * 0.32f, fillPaint);
+
+                strokePaint.setColor(0xFFFF9100);
+                strokePaint.setStrokeWidth(Math.max(1.9f, r * 0.135f));
+                float rot = t * 0.14f;
+                for (int k = 0; k < 8; k++) {
+                    double ang = rot + k * Math.PI / 4.0;
                     c.drawLine(
-                            cx + (float) Math.cos(ang) * r * 0.72f,
-                            cy + (float) Math.sin(ang) * r * 0.72f,
-                            cx + (float) Math.cos(ang) * r * outer,
-                            cy + (float) Math.sin(ang) * r * outer,
+                            cx + (float) Math.cos(ang) * r * 0.74f,
+                            cy + (float) Math.sin(ang) * r * 0.74f,
+                            cx + (float) Math.cos(ang) * r * 1.06f,
+                            cy + (float) Math.sin(ang) * r * 1.06f,
                             strokePaint);
                 }
                 break;
             }
-            case 10: { // Cold / Chilly: glowing crystalline arctic snowflake with subtle halo
-                float pulse = 0.5f + 0.5f * (float) Math.sin(t * 1.5f);
-                fillPaint.setColor(0x2838BDF8);
-                c.drawCircle(cx, cy, r * (0.86f + pulse * 0.08f), fillPaint);
-                float rot = t * 0.22f;
-                drawSnowflake(c, cx, cy, r * 0.88f, rot, 0xFF7BE8FA, Math.max(2.0f, r * 0.125f));
-                // Inner crystalline core + branch barbs
-                strokePaint.setColor(0xFFE0FAFF);
-                strokePaint.setStrokeWidth(Math.max(1.4f, r * 0.085f));
+            case 10: { // Cold / Chilly: authentic Japanese automotive 6-axis icy-road frost crystal
+                float rot = t * 0.12f;
+                drawSnowflake(c, cx, cy, r * 0.88f, rot, 0xFF38BDF8, Math.max(2.0f, r * 0.115f));
+                strokePaint.setColor(0xFFE4F6FF);
+                strokePaint.setStrokeWidth(Math.max(1.4f, r * 0.082f));
                 for (int i = 0; i < 6; i++) {
                     double ang = rot + i * Math.PI / 3.0;
-                    float bx = cx + (float) Math.cos(ang) * r * 0.56f;
-                    float by = cy + (float) Math.sin(ang) * r * 0.56f;
-                    float b1x = bx + (float) Math.cos(ang + 0.65) * r * 0.24f;
-                    float b1y = by + (float) Math.sin(ang + 0.65) * r * 0.24f;
-                    float b2x = bx + (float) Math.cos(ang - 0.65) * r * 0.24f;
-                    float b2y = by + (float) Math.sin(ang - 0.65) * r * 0.24f;
-                    c.drawLine(bx, by, b1x, b1y, strokePaint);
-                    c.drawLine(bx, by, b2x, b2y, strokePaint);
+                    float bx = cx + (float) Math.cos(ang) * r * 0.54f;
+                    float by = cy + (float) Math.sin(ang) * r * 0.54f;
+                    c.drawLine(bx, by, bx + (float) Math.cos(ang + 0.72) * r * 0.25f, by + (float) Math.sin(ang + 0.72) * r * 0.25f, strokePaint);
+                    c.drawLine(bx, by, bx + (float) Math.cos(ang - 0.72) * r * 0.25f, by + (float) Math.sin(ang - 0.72) * r * 0.25f, strokePaint);
                 }
-                fillPaint.setColor(0xFFFFFFFF);
-                c.drawCircle(cx, cy, r * 0.14f, fillPaint);
+                fillPaint.setColor(0xFFE4F6FF);
+                c.drawCircle(cx, cy, r * 0.13f, fillPaint);
                 break;
             }
-            case 11: { // Strong Wind: 3 sleek animated curling wind streams
-                float sw = Math.max(2.0f, r * 0.135f);
-                float shift0 = (float) Math.sin(t * 3.0f) * r * 0.10f;
-                float shift1 = (float) Math.sin(t * 3.0f - 1.0f) * r * 0.12f;
-                float shift2 = (float) Math.sin(t * 3.0f - 2.0f) * r * 0.10f;
-                drawWindRibbon(c, cx - r * 0.96f + shift0, cy - r * 0.34f, r * 1.48f, r * 0.12f, r * 0.28f, 0xF599F6E4, sw);
-                drawWindRibbon(c, cx - r * 0.86f + shift1, cy + r * 0.04f, r * 1.66f, r * 0.14f, r * 0.30f, 0xFFFFFFFF, sw * 1.08f);
-                drawWindRibbon(c, cx - r * 0.78f + shift2, cy + r * 0.42f, r * 1.32f, r * 0.10f, -r * 0.25f, 0xE05EEAD4, sw * 0.92f);
+            case 11: { // Strong Wind: sleek automotive 3-tier aerodynamic flow lines with traveling cyan sweep
+                float sw = Math.max(2.0f, r * 0.125f);
+                float phase = (t * 1.8f) % 3.0f;
+                int c0 = (phase < 1.0f) ? 0xFF38BDF8 : 0xE6DCE6F2;
+                int c1 = (phase >= 1.0f && phase < 2.0f) ? 0xFF00ACFD : 0xF8FFFFFF;
+                int c2 = (phase >= 2.0f) ? 0xFF38BDF8 : 0xD8B8CADB;
+                float s0 = (float) Math.sin(t * 2.2f) * r * 0.055f;
+                float s1 = (float) Math.sin(t * 2.2f - 0.9f) * r * 0.065f;
+                float s2 = (float) Math.sin(t * 2.2f - 1.8f) * r * 0.055f;
+                drawWindRibbon(c, cx - r * 0.92f + s0, cy - r * 0.34f, r * 1.44f, 0f, r * 0.26f, c0, sw);
+                drawWindRibbon(c, cx - r * 0.84f + s1, cy + r * 0.04f, r * 1.62f, 0f, r * 0.28f, c1, sw * 1.08f);
+                drawWindRibbon(c, cx - r * 0.76f + s2, cy + r * 0.42f, r * 1.28f, 0f, -r * 0.24f, c2, sw * 0.92f);
                 break;
             }
             default:
-                drawSculptedCloud(c, cx, cy, r * 0.80f, 0xEBEEF4FA, 0x38FFFFFF);
+                drawSculptedCloud(c, cx, cy, r * 0.80f, 0xF0EEF3F8, 0x26FFFFFF);
                 break;
         }
     }
