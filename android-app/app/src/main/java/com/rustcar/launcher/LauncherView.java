@@ -175,7 +175,7 @@ public final class LauncherView extends View {
                 0x22FFFFFF, 0x16070B12, Shader.TileMode.CLAMP);
 
         tileGlassGrad = new LinearGradient(
-                0, rects[113], 0, rects[125] + rects[127],
+                0, rects[117], 0, rects[125] + rects[127],
                 0x1EFFFFFF, 0x20070B12, Shader.TileMode.CLAMP);
 
         dockGlassGrad = new LinearGradient(
@@ -366,10 +366,10 @@ public final class LauncherView extends View {
             canvas.drawColor(Color.BLACK);
         }
 
-        // 2. 6-Button Icon-Only Left Capacitive Rail matching Pioneer DMH bezel
+        // 2. 5-Button Icon-Only Left Capacitive Rail
         drawLeftRail(canvas);
 
-        // 3. Top Header Bar (Pioneer logo + Date/Clock + Top-Right 6-Dot Menu)
+        // 3. Top Header Bar (Pioneer logo left + Date/Clock flush far-right)
         drawTopBar(canvas);
 
         // 4. Swipable 3-Page Viewport
@@ -409,7 +409,7 @@ public final class LauncherView extends View {
     }
 
     // -------------------------------------------------------------------------
-    // 6-Button Icon-Only Left Capacitive Rail (Exact Pioneer DMH Silhouettes)
+    // 5-Button Icon-Only Left Capacitive Rail (Mic, Pages, App Grid, Vol+, Vol-)
     // -------------------------------------------------------------------------
 
     private void drawLeftRail(Canvas canvas) {
@@ -424,10 +424,10 @@ public final class LauncherView extends View {
         int pressed = iState[4];
         float screenH = Math.max(360f, rects[3]);
 
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < 5; i++) {
             setRect(rTmp, 4 + i * 4);
             boolean isPressed = (pressed == i);
-            boolean active = (overlay == 2 && i == 3);
+            boolean active = (overlay == 2 && i == 2);
 
             if (isPressed || active) {
                 fillPaint.setShader(null);
@@ -456,41 +456,7 @@ public final class LauncherView extends View {
         strokePaint.setStrokeJoin(Paint.Join.ROUND);
 
         switch (idx) {
-            case 0: { // Exit / Return ([->])
-                float bw = screenH * 0.034f;
-                float bh = screenH * 0.046f;
-                float sw = Math.max(1.8f, screenH * 0.0034f);
-                strokePaint.setStrokeWidth(sw);
-                float x0 = cx - bw * 0.34f;
-                float x1 = cx + bw * 0.50f;
-                float y0 = cy - bh * 0.50f;
-                float y1 = cy + bh * 0.50f;
-                float cr = bw * 0.18f;
-                // Open rounded C-box (open gap on mid-left for arrow entry)
-                pathTmp.reset();
-                pathTmp.moveTo(x0, cy - bh * 0.24f);
-                pathTmp.lineTo(x0, y0 + cr);
-                pathTmp.quadTo(x0, y0, x0 + cr, y0);
-                pathTmp.lineTo(x1 - cr, y0);
-                pathTmp.quadTo(x1, y0, x1, y0 + cr);
-                pathTmp.lineTo(x1, y1 - cr);
-                pathTmp.quadTo(x1, y1, x1 - cr, y1);
-                pathTmp.lineTo(x0 + cr, y1);
-                pathTmp.quadTo(x0, y1, x0, y1 - cr);
-                pathTmp.lineTo(x0, cy + bh * 0.24f);
-                c.drawPath(pathTmp, strokePaint);
-                // Crisp solid white right arrow entering from left
-                float shaftH = bh * 0.13f;
-                c.drawRect(cx - bw * 0.56f, cy - shaftH * 0.5f, cx + bw * 0.02f, cy + shaftH * 0.5f, fillPaint);
-                pathTmp.reset();
-                pathTmp.moveTo(cx - bw * 0.02f, cy - bh * 0.21f);
-                pathTmp.lineTo(cx + bw * 0.28f, cy);
-                pathTmp.lineTo(cx - bw * 0.02f, cy + bh * 0.21f);
-                pathTmp.close();
-                c.drawPath(pathTmp, fillPaint);
-                break;
-            }
-            case 1: { // Voice Microphone
+            case 0: { // Voice Microphone
                 float mh = screenH * 0.053f;
                 float capW = mh * 0.31f;
                 float capH = mh * 0.56f;
@@ -512,7 +478,7 @@ public final class LauncherView extends View {
                 c.drawLine(cx - mh * 0.22f, baseY, cx + mh * 0.22f, baseY, strokePaint);
                 break;
             }
-            case 2: { // Overlapping Tilted Cards (Page Switch, clean occlusion)
+            case 1: { // Overlapping Tilted Cards (Page Switch, clean occlusion)
                 float ch = screenH * 0.052f;
                 float cw = screenH * 0.040f;
                 strokePaint.setStrokeWidth(Math.max(2.0f, screenH * 0.0038f));
@@ -534,7 +500,7 @@ public final class LauncherView extends View {
                 c.drawPath(pathTmp, strokePaint);
                 break;
             }
-            case 3: { // Pioneer Asymmetric App Drawer Grid
+            case 2: { // Pioneer Asymmetric App Drawer Grid
                 float gs = screenH * 0.041f;
                 float colW = gs * 0.275f;
                 float gap = gs * 0.0875f;
@@ -558,7 +524,7 @@ public final class LauncherView extends View {
                 c.drawRoundRect(rightX, by, rightX + colW, by + tallH, cr, cr, fillPaint);
                 break;
             }
-            case 4: { // Volume +
+            case 3: { // Volume +
                 float ps = screenH * 0.0175f;
                 strokePaint.setStrokeWidth(Math.max(2.2f, screenH * 0.0052f));
                 strokePaint.setStrokeCap(Paint.Cap.BUTT);
@@ -567,7 +533,7 @@ public final class LauncherView extends View {
                 strokePaint.setStrokeCap(Paint.Cap.ROUND);
                 break;
             }
-            case 5: { // Volume -
+            case 4: { // Volume -
                 float ms = screenH * 0.0170f;
                 strokePaint.setStrokeWidth(Math.max(2.2f, screenH * 0.0052f));
                 strokePaint.setStrokeCap(Paint.Cap.BUTT);
@@ -579,12 +545,11 @@ public final class LauncherView extends View {
     }
 
     // -------------------------------------------------------------------------
-    // Top Header Bar (Pioneer Wordmark + Date/Clock + Top-Right 6-Dot Menu)
+    // Top Header Bar (Pioneer Wordmark left + Date/Clock flush far right)
     // -------------------------------------------------------------------------
 
     private void drawTopBar(Canvas canvas) {
         float topH = rects[39];
-        float screenH = Math.max(360f, rects[3]);
 
         // 1. Wide-Italic Pioneer Wordmark aligned to Album Art left edge
         setRect(rTmp, 40);
@@ -602,7 +567,7 @@ public final class LauncherView extends View {
         textPaint.setLetterSpacing(0f);
         textPaint.setTypeface(tfRegular);
 
-        // 2. Top-Center-Right Date Stack (10/10 over Thu) + Large Light Clock (10:30)
+        // 2. Far-Right Date Stack (26/12 over Sat) + Large Crisp Clock (16:50)
         setRect(rTmp, 44);
         if (rTmp.width() > 20f) {
             dateTmp.setTime(System.currentTimeMillis());
@@ -622,24 +587,6 @@ public final class LauncherView extends View {
             textPaint.setTextSize(topH * 0.255f);
             canvas.drawText(dateStr, dateRightX, rTmp.centerY() - topH * 0.03f, textPaint);
             canvas.drawText(dayStr, dateRightX, rTmp.centerY() + topH * 0.26f, textPaint);
-        }
-
-        // 3. Top-Right 3x2 Six-Dot Menu Trigger
-        setRect(rTmp, 48);
-        if (rTmp.width() > 10f) {
-            float cx = rTmp.centerX();
-            float cy = rTmp.centerY();
-            float dotR = Math.max(2.2f, screenH * 0.0054f);
-            float dx = screenH * 0.0205f;
-            float dy = screenH * 0.0225f;
-            fillPaint.setShader(null);
-            fillPaint.setColor(iState[1] == 1 ? 0xFF28BFFF : 0xF5FFFFFF);
-            for (int row = 0; row < 2; row++) {
-                float py = cy + (row == 0 ? -dy * 0.5f : dy * 0.5f);
-                for (int col = -1; col <= 1; col++) {
-                    canvas.drawCircle(cx + col * dx, py, dotR, fillPaint);
-                }
-            }
         }
     }
 
@@ -849,67 +796,75 @@ public final class LauncherView extends View {
         }
     }
 
+    private static String weatherConditionLabel(int cond) {
+        switch (cond) {
+            case 0: return "Clear Sky";
+            case 1: return "Partly Cloudy";
+            case 2: return "Cloudy";
+            case 3: return "Rain";
+            case 4: return "Thunderstorm";
+            case 5: return "Clear Night";
+            default: return "Local Weather";
+        }
+    }
+
     private void drawStatusCards(Canvas canvas) {
         float upperH = rects[91];
         float rad = upperH * 0.038f;
-        dateTmp.setTime(System.currentTimeMillis());
-        String timeStr = (iState[17] == 1) ? fmtTime24.format(dateTmp) : fmtTime12.format(dateTmp);
-        String dateStr = fmtDate.format(dateTmp);
-        String dayStr = fmtDay.format(dateTmp);
         String tempNum = String.valueOf(iState[8]);
         String tempUnit = (iState[18] == 1) ? "°C" : "°F";
         String locStr = strSnap[4].isEmpty() ? "Your Location" : strSnap[4];
+        String condLabel = weatherConditionLabel(iState[9]);
 
-        // Card 1: "10/10  Thu      10:30"
-        setRect(rTmp, 112);
-        float c1h = rTmp.height();
-        float p = c1h * 0.22f;
-        drawSmokedGlass(canvas, rTmp, rad, tileGlassGrad, 0x32FFFFFF);
-        textPaint.setTextAlign(Paint.Align.LEFT);
-        textPaint.setTypeface(tfRegular);
-        textPaint.setColor(0xF0FFFFFF);
-        textPaint.setTextSize(c1h * 0.34f);
-        canvasDrawCenteredText(canvas, dateStr + "  " + dayStr, rTmp.left + p, rTmp.centerY());
-
-        textPaint.setTextAlign(Paint.Align.RIGHT);
-        textPaint.setTypeface(tfRegular);
-        textPaint.setColor(0xFFFFFFFF);
-        textPaint.setTextSize(c1h * 0.58f);
-        canvasDrawCenteredText(canvas, timeStr, rTmp.right - p, rTmp.centerY());
-
-        // Card 2: Vivid Sun + Baseline-Aligned "23°C" + "Your Location" + Outline Cloud
+        // Card 1 (Expanded Weather Hero Widget — occupies the combined upper-right area)
         setRect(rTmp, 116);
-        float c2h = rTmp.height();
+        float wH = rTmp.height();
+        float wp = rTmp.width() * 0.062f;
         drawSmokedGlass(canvas, rTmp, rad, tileGlassGrad, 0x32FFFFFF);
-        drawWeatherGlyph(canvas, rTmp.left + c2h * 0.45f, rTmp.centerY(), c2h * 0.29f, iState[9]);
 
-        float wx = rTmp.left + c2h * 0.90f;
+        float sunR = Math.min(wH * 0.205f, rTmp.width() * 0.140f);
+        float sunCx = rTmp.left + wp + sunR * 1.08f;
+        float sunCy = rTmp.top + wH * 0.40f;
+        drawWeatherGlyph(canvas, sunCx, sunCy, sunR, iState[9]);
+
+        // Subtle outline cloud accent top-right
+        drawOutlineCloud(canvas, rTmp.right - wp - wH * 0.095f, rTmp.top + wH * 0.19f, wH * 0.090f);
+
+        float wx = sunCx + sunR * 1.48f;
         textPaint.setTextAlign(Paint.Align.LEFT);
         textPaint.setTypeface(tfRegular);
         textPaint.setColor(0xFFFFFFFF);
-        textPaint.setTextSize(c2h * 0.48f);
-        float numY = rTmp.top + c2h * 0.54f;
+        textPaint.setTextSize(wH * 0.34f);
+        float numY = rTmp.top + wH * 0.46f;
         canvas.drawText(tempNum, wx, numY, textPaint);
         float numW = textPaint.measureText(tempNum);
 
-        // Baseline-aligned Pioneer °C unit right beside the digits
-        textPaint.setTextSize(c2h * 0.34f);
-        canvas.drawText(tempUnit, wx + numW + c2h * 0.02f, numY, textPaint);
+        // Baseline-aligned °C / °F unit right beside the temperature digits
+        textPaint.setTextSize(wH * 0.21f);
+        canvas.drawText(tempUnit, wx + numW + wH * 0.015f, numY, textPaint);
 
-        textPaint.setTextSize(c2h * 0.215f);
-        textPaint.setColor(0xD2DCE4EE);
-        CharSequence ellLoc = TextUtils.ellipsize(locStr, textPaint, Math.max(40f, rTmp.right - wx - c2h * 0.44f), TextUtils.TruncateAt.END);
-        canvas.drawText(ellLoc, 0, ellLoc.length(), wx, rTmp.top + c2h * 0.83f, textPaint);
+        // Weather condition subtitle right below temperature
+        textPaint.setTextSize(wH * 0.125f);
+        textPaint.setColor(0xC8A8D8F0);
+        CharSequence ellCond = TextUtils.ellipsize(condLabel, textPaint, Math.max(40f, rTmp.right - wx - wp), TextUtils.TruncateAt.END);
+        canvas.drawText(ellCond, 0, ellCond.length(), wx, rTmp.top + wH * 0.64f, textPaint);
 
-        drawOutlineCloud(canvas, rTmp.right - c2h * 0.30f, rTmp.top + c2h * 0.37f, c2h * 0.16f);
+        // Full-width location bar cleanly separated at bottom of the expanded Weather card
+        float sepY = rTmp.bottom - wH * 0.245f;
+        strokePaint.setShader(null);
+        strokePaint.setColor(0x18FFFFFF);
+        strokePaint.setStrokeWidth(Math.max(1f, 1.0f * sc));
+        canvas.drawLine(rTmp.left + wp, sepY, rTmp.right - wp, sepY, strokePaint);
 
-        // Card 3: Vivid #00ACFD Bluetooth + Battery + 4 Signal Bars + #0EDCF7 Name + Square Phone Button
+        textPaint.setTextSize(wH * 0.130f);
+        textPaint.setColor(0xE0DCE4EE);
+        CharSequence ellLoc = TextUtils.ellipsize(locStr, textPaint, Math.max(40f, rTmp.width() - wp * 2f), TextUtils.TruncateAt.END);
+        canvas.drawText(ellLoc, 0, ellLoc.length(), rTmp.left + wp, rTmp.bottom - wH * 0.085f, textPaint);
+
+        // Card 2: Bluetooth Status (full-width device name, duplicate square phone button removed)
         setRect(rTmp, 120);
         float c3h = rTmp.height();
         drawSmokedGlass(canvas, rTmp, rad, tileGlassGrad, 0x32FFFFFF);
-
-        setRect(rTmp2, 356); // info_bt_call_btn
-        drawSquarePhoneButton(canvas, rTmp2);
 
         boolean btConnected = iState[11] == 1;
         float c3p = c3h * 0.20f;
@@ -918,14 +873,14 @@ public final class LauncherView extends View {
         drawBluetoothGlyph(canvas, bx, by, c3h * 0.20f, btConnected ? 0xFF00ACFD : 0xB82E96D8);
         drawBatteryAndSignal(canvas, bx + c3h * 0.34f, by, c3h * 0.16f, btConnected, iState[12]);
 
-        float btTextW = Math.max(40f, rTmp2.left - rTmp.left - c3p * 1.4f);
+        float btTextW = Math.max(40f, rTmp.width() - c3p * 2.0f);
         textPaint.setTextAlign(Paint.Align.LEFT);
         textPaint.setColor(btConnected ? 0xFF0EDCF7 : 0xCC6CC8EA);
         textPaint.setTextSize(c3h * 0.30f);
         CharSequence ellBt = TextUtils.ellipsize(strSnap[5], textPaint, btTextW, TextUtils.TruncateAt.END);
         canvas.drawText(ellBt, 0, ellBt.length(), rTmp.left + c3p, rTmp.bottom - c3h * 0.17f, textPaint);
 
-        // Card 4: Recent Call + Red Handset & Left-Arrow Missed-Call Glyph + Flush Square Phone Button
+        // Card 3: Recent Call + Red Handset & Left-Arrow Missed-Call Glyph + Square Phone Button
         setRect(rTmp, 124);
         float c4h = rTmp.height();
         drawSmokedGlass(canvas, rTmp, rad, tileGlassGrad, 0x32FFFFFF);

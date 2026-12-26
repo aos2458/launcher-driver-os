@@ -44,14 +44,13 @@ impl Rect {
     }
 }
 
-/// 6 capacitive icon-only buttons on the left rail matching the Pioneer DMH bezel layout:
-/// [0] Exit / Home / Back ([->])
-/// [1] Voice Assistant / Microphone
-/// [2] Page Switch (overlapping tilted cards)
-/// [3] App Drawer (Pioneer asymmetric grid)
-/// [4] Volume +
-/// [5] Volume -
-pub const SIDEBAR_COUNT: usize = 6;
+/// 5 capacitive icon-only buttons on the left rail:
+/// [0] Voice Assistant / Microphone
+/// [1] Page Switch (overlapping tilted cards)
+/// [2] App Drawer (Pioneer asymmetric grid)
+/// [3] Volume +
+/// [4] Volume -
+pub const SIDEBAR_COUNT: usize = 5;
 
 #[derive(Debug, Clone)]
 pub struct Layout {
@@ -140,16 +139,14 @@ impl Layout {
         let sb_w = (w * 0.074).clamp(h * 0.116, h * 0.145);
         let sidebar = Rect::new(0.0, 0.0, sb_w, h);
 
-        // 6 capacitive left-rail icons at measured vertical centers:
-        // [0] Exit/Home (6.8%), [1] Mic (26.0%), [2] Cards (40.7%),
-        // [3] App Grid (54.0%), [4] Vol+ (66.8%), [5] Vol- (78.2%)
-        let rail_centers = [0.068_f32, 0.260, 0.407, 0.540, 0.668, 0.782];
-        let rail_heights = [0.118_f32, 0.128, 0.126, 0.124, 0.114, 0.110];
+        // 5 capacitive left-rail icons evenly spaced alongside the main cockpit cards & dock:
+        // [0] Mic (23.5%), [1] Cards (37.5%), [2] App Grid (51.5%), [3] Vol+ (65.5%), [4] Vol- (79.5%)
+        let rail_centers = [0.235_f32, 0.375, 0.515, 0.655, 0.795];
+        let rail_h = h * 0.130;
         let mut sidebar_items = [Rect::default(); SIDEBAR_COUNT];
         for i in 0..SIDEBAR_COUNT {
-            let ih = h * rail_heights[i];
-            let iy = (h * rail_centers[i] - ih * 0.5).max(0.0);
-            sidebar_items[i] = Rect::new(0.0, iy, sb_w, ih);
+            let iy = (h * rail_centers[i] - rail_h * 0.5).max(0.0);
+            sidebar_items[i] = Rect::new(0.0, iy, sb_w, rail_h);
         }
 
         // Main Area right of left rail
@@ -225,7 +222,8 @@ impl Layout {
             art_sz,
         );
 
-        // Top Bar elements aligned to Album Art left & top-right corner
+        // Top Bar elements: Pioneer brand aligned to Album Art left, header clock flush far right,
+        // and top-right 6-dot menu removed.
         let brand_h = top_h * 0.56;
         let brand_w = (content_w * 0.24).min(w * 0.22);
         let brand_rect = Rect::new(
@@ -235,24 +233,16 @@ impl Layout {
             brand_h,
         );
 
-        let menu_w = h * 0.095;
-        let menu_h = h * 0.086;
-        let menu_cx = bottom_bar.right() - h * 0.050;
-        let top_menu_btn = Rect::new(
-            menu_cx - menu_w * 0.5,
-            (h * 0.060 - menu_h * 0.5).max(0.0),
-            menu_w,
-            menu_h,
-        );
+        let top_menu_btn = Rect::default();
 
-        let clock_w = (h * 0.42).min(content_w * 0.30);
-        let clock_h = top_h * 0.74;
-        let clock_right = (top_menu_btn.x - h * 0.06).min(content_x + content_w * 0.766);
+        let clock_w = (h * 0.44).min(content_w * 0.34);
+        let clock_h = top_h * 0.76;
+        let clock_right = content_x + content_w;
         let clock_x = (clock_right - clock_w).max(brand_rect.right() + h * 0.03);
-        let clock_actual_w = (clock_right - clock_x).max(h * 0.26);
+        let clock_actual_w = (clock_right - clock_x).max(h * 0.24);
         let clock_rect = Rect::new(
             clock_x,
-            (h * 0.086 - clock_h * 0.5).max(0.0),
+            (h * 0.082 - clock_h * 0.5).max(0.0),
             clock_actual_w,
             clock_h,
         );
@@ -281,37 +271,30 @@ impl Layout {
         let media_prev_btn = Rect::new(ctrl_cx - ctrl_gap - skip_sz * 0.5, ctrl_cy - skip_sz * 0.5, skip_sz, skip_sz);
         let media_next_btn = Rect::new(ctrl_cx + ctrl_gap - skip_sz * 0.5, ctrl_cy - skip_sz * 0.5, skip_sz, skip_sz);
 
-        // Upper Right: 4 Stacked Translucent Glass Status Cards
+        // Upper Right: 3 Stacked Translucent Glass Status Cards
+        // (Duplicate clock card removed; Weather expanded upward to take its place;
+        //  Bluetooth phone button removed; Recent Call keeps its square phone button.)
         let info_x = media_card.right() + h_gap;
         let info_w = page_viewport.right() - info_x;
         let card_gap = upper_h * 0.025;
-        let avail_info_h = upper_h - card_gap * 3.0;
-        let c1_h = avail_info_h * 0.232;
-        let c2_h = avail_info_h * 0.270;
-        let c3_h = avail_info_h * 0.260;
-        let c4_h = avail_info_h * 0.238;
+        let avail_info_h = upper_h - card_gap * 2.0;
+        let weather_h = avail_info_h * 0.495;
+        let bt_h = avail_info_h * 0.262;
+        let call_h = avail_info_h - weather_h - bt_h;
 
-        let info_date_card = Rect::new(info_x, page_viewport.y, info_w, c1_h);
-        let info_weather_card = Rect::new(info_x, info_date_card.bottom() + card_gap, info_w, c2_h);
-        let info_bt_card = Rect::new(info_x, info_weather_card.bottom() + card_gap, info_w, c3_h);
-        let info_call_card = Rect::new(info_x, info_bt_card.bottom() + card_gap, info_w, c4_h);
+        let info_date_card = Rect::default();
+        let info_weather_card = Rect::new(info_x, page_viewport.y, info_w, weather_h);
+        let info_bt_card = Rect::new(info_x, info_weather_card.bottom() + card_gap, info_w, bt_h);
+        let info_call_card = Rect::new(info_x, info_bt_card.bottom() + card_gap, info_w, call_h);
 
-        // Flush-aligned rounded-square Phone buttons inside Card 3 & Card 4
-        let phone_btn_w = (c3_h * 0.90).min(info_w * 0.245);
-        let phone_btn_rpad = c3_h * 0.095;
-        let phone_btn_x = info_x + info_w - phone_btn_w - phone_btn_rpad;
-        let bt_btn_h = c3_h * 0.79;
-        let info_bt_call_btn = Rect::new(
-            phone_btn_x,
-            info_bt_card.cy() - bt_btn_h * 0.5,
-            phone_btn_w,
-            bt_btn_h,
-        );
-        let call_btn_h = c4_h * 0.79;
+        let info_bt_call_btn = Rect::default();
+        let call_btn_w = (call_h * 0.92).min(info_w * 0.245);
+        let call_btn_h = call_h * 0.79;
+        let call_btn_rpad = call_h * 0.10;
         let info_call_btn = Rect::new(
-            phone_btn_x,
+            info_call_card.right() - call_btn_w - call_btn_rpad,
             info_call_card.cy() - call_btn_h * 0.5,
-            phone_btn_w,
+            call_btn_w,
             call_btn_h,
         );
 

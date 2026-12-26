@@ -672,12 +672,8 @@ impl LauncherEngine {
             return;
         }
 
-        // 3. Top Header Bar controls (6-dot menu -> Settings, Clock -> 24H/12H toggle)
-        if self.layout.top_menu_btn.contains(x, y) {
-            self.open_overlay(Overlay::Settings);
-            return;
-        }
-        if self.layout.clock_rect.contains(x, y) {
+        // 3. Top Header Bar controls (Clock -> 24H/12H toggle)
+        if self.layout.clock_rect.w > 0.0 && self.layout.clock_rect.contains(x, y) {
             self.config.use_24h = !self.config.use_24h;
             self.save_config();
             self.show_toast(if self.config.use_24h {
@@ -725,30 +721,17 @@ impl LauncherEngine {
     fn handle_sidebar_tap(&mut self, index: usize) {
         match index {
             0 => {
-                // Exit / Return / Home icon ([->])
-                if self.overlay != Overlay::None {
-                    self.overlay = Overlay::None;
-                } else if self.edit_mode {
-                    self.edit_mode = false;
-                    self.show_toast("Edit Mode finished");
-                } else if self.pager.target_page != 0 {
-                    self.pager.snap_to(0);
-                } else {
-                    self.open_overlay(Overlay::Settings);
-                }
-            }
-            1 => {
                 // Microphone / Voice Assistant
                 self.overlay = Overlay::None;
                 self.push_action(action_kind::LAUNCH_VOICE, self.config.voice_package.clone());
             }
-            2 => {
+            1 => {
                 // Page Switch (overlapping cards icon) -> cycles Page 1 -> 2 -> 3
                 self.overlay = Overlay::None;
                 let next_page = (self.pager.target_page + 1) % 3;
                 self.pager.snap_to(next_page);
             }
-            3 => {
+            2 => {
                 // App Drawer (Pioneer asymmetric grid icon)
                 if self.overlay == Overlay::AppDrawer {
                     self.overlay = Overlay::None;
@@ -756,12 +739,12 @@ impl LauncherEngine {
                     self.open_overlay(Overlay::AppDrawer);
                 }
             }
-            4 => {
+            3 => {
                 // Volume +
                 self.push_action(action_kind::VOLUME_UP, String::new());
                 self.volume_osd_timer = 1.8;
             }
-            5 => {
+            4 => {
                 // Volume -
                 self.push_action(action_kind::VOLUME_DOWN, String::new());
                 self.volume_osd_timer = 1.8;
@@ -822,24 +805,10 @@ impl LauncherEngine {
             return;
         }
 
-        // Right Status Cards
-        if self.layout.info_date_card.contains(x, y) {
-            self.config.use_24h = !self.config.use_24h;
-            self.save_config();
-            self.show_toast(if self.config.use_24h {
-                "Clock: 24-Hour"
-            } else {
-                "Clock: 12-Hour"
-            });
-            return;
-        }
+        // Right Status Cards (Expanded Weather, Bluetooth, Recent Call)
         if self.layout.info_weather_card.contains(x, y) {
             self.show_toast("Refreshing weather...");
             self.push_action(action_kind::REFRESH_WEATHER, String::new());
-            return;
-        }
-        if self.layout.info_bt_call_btn.contains(x, y) {
-            self.push_action(action_kind::LAUNCH_PHONE, self.config.phone_package.clone());
             return;
         }
         if self.layout.info_bt_card.contains(x, y) {

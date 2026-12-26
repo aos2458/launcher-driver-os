@@ -795,18 +795,17 @@ mod tests {
 
     #[test]
     fn test_pioneer_reference_layout_proportions() {
-        // Exact inner LCD viewport of the Pioneer DMH reference image (1575x836)
+        // Exact inner LCD viewport (1575x836)
         let w = 1575.0_f32;
         let h = 836.0_f32;
         let l = layout::Layout::compute(w, h, 2.0);
 
-        // 1. Left rail must have all 6 capacitive buttons matching the photo
-        assert_eq!(layout::SIDEBAR_COUNT, 6);
-        assert_eq!(l.sidebar_items.len(), 6);
-        // Sidebar width ~7.4% of W; icons centered near x = 0.037 * W
+        // 1. Left rail has 5 capacitive buttons (top-left Exit icon removed):
+        //    [0] Mic, [1] Page Switch, [2] App Grid, [3] Vol+, [4] Vol-
+        assert_eq!(layout::SIDEBAR_COUNT, 5);
+        assert_eq!(l.sidebar_items.len(), 5);
         assert!((l.sidebar.w / w - 0.074).abs() < 0.008, "sidebar w ratio {}", l.sidebar.w / w);
-        // Rail icons strictly ordered top to bottom without overlapping
-        for i in 0..5 {
+        for i in 0..4 {
             assert!(
                 l.sidebar_items[i].bottom() <= l.sidebar_items[i + 1].y + 0.5,
                 "sidebar items {} and {} overlap",
@@ -815,11 +814,17 @@ mod tests {
             );
         }
 
-        // 2. Top bar must expose Pioneer brand, header date/clock, AND top-right 6-dot menu
+        // 2. Top bar: Pioneer brand left, top-right 6-dot menu REMOVED, clock flush far-right
         assert!(l.brand_rect.w > 100.0 && l.brand_rect.h > 20.0);
+        assert_eq!(l.top_menu_btn.w, 0.0);
+        assert_eq!(l.top_menu_btn.h, 0.0);
         assert!(l.clock_rect.w > 200.0 && l.clock_rect.h > 40.0, "header clock missing");
-        assert!(l.top_menu_btn.w > 40.0 && l.top_menu_btn.h > 40.0, "top-right 6-dot menu missing");
-        // Pioneer logo left edge aligns with Album Art left edge
+        assert!(
+            (l.clock_rect.right() - l.home_dock_bg.right()).abs() < 1.5,
+            "header clock right {} should align flush with dock right {}",
+            l.clock_rect.right(),
+            l.home_dock_bg.right()
+        );
         assert!(
             (l.brand_rect.x - l.album_art.x).abs() < 8.0,
             "brand x {} vs album_art x {}",
@@ -827,29 +832,41 @@ mod tests {
             l.album_art.x
         );
 
-        // 3. Vertical rhythm: top bar ~15.4%, upper cards ~53.0%, dock ~20.2%, bottom bar ~8.3%
+        // 3. Vertical rhythm preserved: top bar ~15.4%, upper cards ~53.0%, dock ~20.2%, bottom bar ~8.3%
         assert!((l.media_card.y / h - 0.154).abs() < 0.012, "media y {}", l.media_card.y / h);
         assert!((l.media_card.h / h - 0.530).abs() < 0.015, "media h {}", l.media_card.h / h);
         assert!((l.home_dock_bg.h / h - 0.202).abs() < 0.012, "dock h {}", l.home_dock_bg.h / h);
         assert!((l.bottom_bar.h / h - 0.083).abs() < 0.010, "bot h {}", l.bottom_bar.h / h);
 
-        // 4. Media card internals: album art sits higher than vertical center (top ~7.9%, size ~69.1%)
+        // 4. Media card internals
         assert!((l.album_art.w - l.album_art.h).abs() < 1.0, "album art must be square");
         let art_top_ratio = (l.album_art.y - l.media_card.y) / l.media_card.h;
-        assert!(
-            (art_top_ratio - 0.079).abs() < 0.02,
-            "album art top ratio {} should match photo ~0.079",
-            art_top_ratio
-        );
-        // Progress bar at ~64.1% of media card height; play ring at ~82.4%
+        assert!((art_top_ratio - 0.079).abs() < 0.02, "album art top ratio {}", art_top_ratio);
         let prog_cy_ratio = (l.media_progress.cy() - l.media_card.y) / l.media_card.h;
         assert!((prog_cy_ratio - 0.641).abs() < 0.02, "progress cy ratio {}", prog_cy_ratio);
         let play_cy_ratio = (l.media_play_btn.cy() - l.media_card.y) / l.media_card.h;
         assert!((play_cy_ratio - 0.824).abs() < 0.02, "play cy ratio {}", play_cy_ratio);
 
-        // 5. Status cards 3 & 4 phone buttons align vertically on left & right edges
-        assert!((l.info_bt_call_btn.x - l.info_call_btn.x).abs() < 1.0);
-        assert!((l.info_bt_call_btn.right() - l.info_call_btn.right()).abs() < 1.0);
+        // 5. Right column: duplicate clock card removed, Weather expanded upward to top of Media Card,
+        //    BT card phone button removed, Recent Call phone button preserved
+        assert_eq!(l.info_date_card.w, 0.0);
+        assert_eq!(l.info_date_card.h, 0.0);
+        assert!(
+            (l.info_weather_card.y - l.media_card.y).abs() < 1.0,
+            "weather card top {} must align with media card top {}",
+            l.info_weather_card.y,
+            l.media_card.y
+        );
+        assert!(
+            l.info_weather_card.h > l.media_card.h * 0.45,
+            "weather card should expand to cover old clock card space (h={} vs media_h={})",
+            l.info_weather_card.h,
+            l.media_card.h
+        );
+        assert_eq!(l.info_bt_call_btn.w, 0.0);
+        assert_eq!(l.info_bt_call_btn.h, 0.0);
+        assert!(l.info_call_btn.w > 40.0 && l.info_call_btn.h > 40.0);
+        assert!((l.info_call_card.bottom() - l.media_card.bottom()).abs() < 1.5);
 
         // 6. All 7 home dock slots tile dock width edge-to-edge without gaps
         let sum_w: f32 = l.home_slots.iter().map(|s| s.w).sum();
@@ -867,13 +884,15 @@ mod tests {
             (2400.0, 1080.0, 2.5),
         ] {
             let l = layout::Layout::compute(w, h, d);
-            assert!(l.media_card.right() < l.info_date_card.x);
+            assert!(l.media_card.right() < l.info_weather_card.x);
+            assert!(l.info_weather_card.bottom() < l.info_bt_card.y);
+            assert!(l.info_bt_card.bottom() < l.info_call_card.y);
             assert!(l.info_call_card.bottom() <= l.home_dock_bg.y);
             assert!(l.home_dock_bg.bottom() <= l.bottom_bar.y + 1.0);
             assert!(l.media_prev_btn.right() < l.media_play_btn.x);
             assert!(l.media_play_btn.right() < l.media_next_btn.x);
-            assert!(l.clock_rect.right() < l.top_menu_btn.x);
             assert!(l.brand_rect.right() < l.clock_rect.x);
+            assert!(l.clock_rect.right() <= w + 0.5);
         }
     }
 
@@ -892,28 +911,36 @@ mod tests {
     }
 
     #[test]
-    fn test_top_menu_and_sidebar_voice_actions() {
+    fn test_five_button_sidebar_and_top_clock_actions() {
         let mut engine = LauncherEngine::new(String::new());
         engine.resize(1575.0, 836.0, 2.0);
         while engine.pop_action().is_some() {}
 
-        // Tap top-right 6-dot menu -> opens Settings overlay
-        let tm = engine.layout.top_menu_btn;
-        engine.on_touch(0, tm.cx(), tm.cy(), 100);
-        engine.on_touch(2, tm.cx(), tm.cy(), 150);
-        assert_eq!(engine.overlay, Overlay::Settings);
-
-        // Tap left rail[0] (Exit/Home) -> closes overlay cleanly
+        // Tap left rail[0] (Microphone) -> emits LAUNCH_VOICE action
         let r0 = engine.layout.sidebar_items[0];
-        engine.on_touch(0, r0.cx(), r0.cy(), 200);
-        engine.on_touch(2, r0.cx(), r0.cy(), 250);
-        assert_eq!(engine.overlay, Overlay::None);
+        engine.on_touch(0, r0.cx(), r0.cy(), 100);
+        engine.on_touch(2, r0.cx(), r0.cy(), 150);
+        let act = engine.pop_action().expect("Expected LAUNCH_VOICE action");
+        assert_eq!(act.kind, state::action_kind::LAUNCH_VOICE);
 
-        // Tap left rail[1] (Microphone) -> emits LAUNCH_VOICE action
+        // Tap left rail[2] (App Drawer) -> opens AppDrawer overlay
+        let r2 = engine.layout.sidebar_items[2];
+        engine.on_touch(0, r2.cx(), r2.cy(), 200);
+        engine.on_touch(2, r2.cx(), r2.cy(), 250);
+        assert_eq!(engine.overlay, Overlay::AppDrawer);
+
+        // Tap left rail[1] (Page Switch) -> closes overlay and switches to Page 2 (index 1)
         let r1 = engine.layout.sidebar_items[1];
         engine.on_touch(0, r1.cx(), r1.cy(), 300);
         engine.on_touch(2, r1.cx(), r1.cy(), 350);
-        let act = engine.pop_action().expect("Expected LAUNCH_VOICE action");
-        assert_eq!(act.kind, state::action_kind::LAUNCH_VOICE);
+        assert_eq!(engine.overlay, Overlay::None);
+        assert_eq!(engine.pager.target_page, 1);
+
+        // Tap far-right header clock -> toggles 24H/12H
+        let before_24h = engine.config.use_24h;
+        let clk = engine.layout.clock_rect;
+        engine.on_touch(0, clk.cx(), clk.cy(), 400);
+        engine.on_touch(2, clk.cx(), clk.cy(), 450);
+        assert_ne!(engine.config.use_24h, before_24h);
     }
 }
