@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.3.4.h7 — Car Stereo Only Hotfix: Direct Head-Unit Bluetooth Device Name (2026-12-28)
+- **Zero-Companion Direct Head-Unit BT Name (`1.3.4.h7-CarStereo`, `versionCode 28` only):** Reads the connected phone's real name directly from the car stereo's built-in Bluetooth app/service without needing the separate Phone Bridge companion app:
+  - Added wire-compatible `com.bt.BTDevice` Parcelable (`6/7/8`-field BC03 firmware safe) + `<queries>` for `com.bt.bc03` / `com.nwd.android.phone` / `com.nwd.bt.music`.
+  - Hardened `CarStereoBridge.bindNwdBtService()` with explicit `com.bt.bc03/.BTService` + package-scoped fallback and automatic retry; added `TX_BT_GET_LOCAL_NAME` (`#10`) guard (never shows head unit's own BT name) and `TX_BT_GET_PAIR_RECORDS` (`#31`) + `ACTION_GET_PAIR_DEVICE_RECORD` / `ACTION_BT_DEVICE_FOUND` / `ACTION_BT_CONNECTING` / `ACTION_SET_BT_DEVICE` MAC→name resolution.
+  - Added colon-free 12-hex MAC (`AABBCCDDEEFF`) lookup for `BTFeature.getRemoteDeviceName` (`#16`), NUL-byte sanitization, non-destructive name preservation while connected, delayed post-connect retries (`+500ms/+1800ms/+4000ms`), and `onLauncherResume()` refresh.
+  - Added `AudioManager.getDevices(OUTPUTS|INPUTS)`, `BluetoothDevice.getAlias()`, `LE_AUDIO`/`GATT` & `ACL_CONNECTED` name resolution to Car Stereo `SystemBridge`, expanded OEM `Settings` (`System`/`Global`/`Secure`) + `SystemProperties` + read-only OEM BT `ContentProvider` probing, and multi-package smart OEM BT notification parsing in `CarNotificationListener`.
+- **Standard Android (`1.3.4.h6-Standard`, `versionCode 27`) & Phone Bridge (`1.3.0-CarStereo`, `versionCode 16`) unchanged:** Only Android Car Stereo installs receive this OTA update.
+
 ## v1.3.4.h6 — Hotfix: Larger Tap-Friendly Gallery Wallpaper Buttons (2026-12-28)
 - **Bigger `+ Gallery` Pill on `General` Tab (~3.5x Touch Area):** Doubled the height (`33px` on `600p`, `40px` on `720p`, `62px` on `1080p`, `70px` on `1200p`) and widened the `+ Gallery` button to `~25%` of pane width with larger photo icon, bold auto-fitted text, brighter cyan-glass rim, and optically centered `Appearance & Wallpaper` header — zero scroll and zero overlap across all resolutions.
 - **Taller `Custom Gallery Wallpaper` Card on `Display` Tab:** Increased the full-width Gallery card height (`row_h * 1.42`) for effortless single-thumb tapping (`1.3.4.h6-CarStereo` & `1.3.4.h6-Standard`, `versionCode 27`).

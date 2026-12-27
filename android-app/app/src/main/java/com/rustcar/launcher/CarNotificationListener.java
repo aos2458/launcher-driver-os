@@ -240,44 +240,119 @@ public class CarNotificationListener extends NotificationListenerService {
         return null;
     }
 
+    private static final String[] KNOWN_OEM_BT_PACKAGES = {
+            "com.bt.bc03",
+            "com.nwd.android.phone",
+            "com.nwd.bt.music",
+            "com.nwd.bt",
+            "com.syu.bt",
+            "com.fyt.bt",
+            "com.ts.bt",
+            "com.tw.bt",
+            "com.xyauto.bt",
+            "com.atc.bt",
+            "com.autochips.bluetooth",
+            "com.goodocom.gocsdk",
+            "com.microntek.bluetooth",
+            "com.microntek.bt",
+            "com.hct.bt",
+            "com.qf.bt",
+            "com.wits.ksw.bt"
+    };
+
     /**
-     * Inspects active notifications from the car stereo's OEM Bluetooth Phone app (e.g. com.syu.bt,
-     * com.ts.bt, com.xyauto.bt) to surface connected phone status when stock Android BT APIs return empty.
+     * Inspects active notifications from the car stereo's OEM Bluetooth Phone / Service app
+     * (e.g. com.bt.bc03, com.nwd.android.phone, com.syu.bt, com.ts.bt, com.xyauto.bt, GOCSDK)
+     * to surface the real connected phone name when stock Android BT APIs return empty.
      */
     public static OemBtNotifInfo findOemBluetoothNotification(String btPkg) {
+        return findOemBluetoothNotification(btPkg, "");
+    }
+
+    public static OemBtNotifInfo findOemBluetoothNotification(String btPhonePkg, String btMusicPkg) {
         CarNotificationListener inst = sInstance;
-        if (inst == null || !sConnected || btPkg == null || btPkg.isEmpty()) return null;
+        if (inst == null || !sConnected) return null;
         try {
             StatusBarNotification[] list = inst.getActiveNotifications();
             if (list == null) return null;
+            OemBtNotifInfo fallbackConnected = null;
             for (StatusBarNotification sbn : list) {
-                if (sbn == null || !btPkg.equals(sbn.getPackageName())) continue;
+                if (sbn == null) continue;
+                String pkg = sbn.getPackageName();
+                if (!matchesOemBtPackage(pkg, btPhonePkg, btMusicPkg)) continue;
                 Notification n = sbn.getNotification();
                 if (n == null || n.extras == null) continue;
                 String title = charSeqToString(n.extras.getCharSequence(Notification.EXTRA_TITLE));
                 String text = charSeqToString(n.extras.getCharSequence(Notification.EXTRA_TEXT));
-                String combined = (title + " " + text).toLowerCase(java.util.Locale.US);
+                String sub = charSeqToString(n.extras.getCharSequence(Notification.EXTRA_SUB_TEXT));
+                String combined = (title + " " + text + " " + sub).toLowerCase(java.util.Locale.US);
                 if (combined.contains("disconnect") || combined.contains("not connect")
                         || combined.contains("no device") || combined.contains("no-device")
                         || combined.contains("nobody") || combined.contains("ไม่ได้เชื่อมต่อ")) {
-                    return new OemBtNotifInfo(false, "", -1);
+                    continue;
                 }
-                if (combined.contains("connect") || combined.contains("เชื่อมต่อ") || sbn.isOngoing()) {
-                    String dev = !text.isEmpty() ? text : title;
-                    if (dev.toLowerCase(java.util.Locale.US).startsWith("connected:")) {
-                        dev = dev.substring("connected:".length()).trim();
-                    } else if (dev.toLowerCase(java.util.Locale.US).startsWith("connected to ")) {
-                        dev = dev.substring("connected to ".length()).trim();
+                if (combined.contains("connect") || combined.contains("เชื่อมต่อ")
+                        || combined.contains("hfp") || combined.contains("a2dp")
+                        || sbn.isOngoing()) {
+                    String dev = extractCleanBtNotifName(text);
+                    if (dev.isEmpty()) dev = extractCleanBtNotifName(title);
+                    if (dev.isEmpty()) dev = extractCleanBtNotifName(sub);
+                    int batPct = extractBatteryPercent(title + " " + text + " " + sub);
+                    if (!dev.isEmpty()) {
+                        return new OemBtNotifInfo(true, dev, batPct);
                     }
-                    if (CarStereoBridge.isPlaceholderBtName(dev)) {
-                        return new OemBtNotifInfo(false, "", -1);
+                    if (fallbackConnected == null && (combined.contains("connect") || combined.contains("เชื่อมต่อ"))) {
+                        fallbackConnected = new OemBtNotifInfo(true, "", batPct);
                     }
-                    int batPct = extractBatteryPercent(title + " " + text);
-                    return new OemBtNotifInfo(true, dev, batPct);
                 }
             }
+            return fallbackConnected;
         } catch (Throwable ignored) {}
         return null;
+    }
+
+    private static boolean matchesOemBtPackage(String pkg, String primary, String secondary) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        if (pkg.equals(primary) || pkg.equals(secondary)) return true;
+        for (String known : KNOWN_OEM_BT_PACKAGES) {
+            if (known.equals(pkg)) return true;
+        }
+        return false;
+    }
+
+    private static String extractCleanBtNotifName(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        if (s.isEmpty()) return "";
+        String low = s.toLowerCase(java.util.Locale.US);
+        String[] prefixes = {
+                "connected to:", "connected to ", "connected:", "connected - ", "connected ",
+                "bluetooth connected:", "bluetooth connected ", "bluetooth:",
+                "เชื่อมต่อกับ:", "เชื่อมต่อกับ ", "เชื่อมต่อ:", "เชื่อมต่อ ",
+                "hfp:", "a2dp:", "device:", "phone:"
+        };
+        for (String p : prefixes) {
+            if (low.startsWith(p)) {
+                s = s.substring(p.length()).trim();
+                low = s.toLowerCase(java.util.Locale.US);
+                break;
+            }
+        }
+        // Strip trailing battery suffix like "HONOR 600 Lite (85%)" or "HONOR 600 Lite - 85%"
+        int paren = s.lastIndexOf('(');
+        if (paren > 1 && s.endsWith("%)")) {
+            s = s.substring(0, paren).trim();
+            low = s.toLowerCase(java.util.Locale.US);
+        }
+        if (s.isEmpty() || CarStereoBridge.isPlaceholderBtName(s)) return "";
+        if ("connected".equals(low) || "bluetooth".equals(low) || "bluetooth connected".equals(low)
+                || "bt connected".equals(low) || "bt phone".equals(low) || "bt music".equals(low)
+                || "bluetooth phone".equals(low) || "bluetooth audio".equals(low)
+                || "bluetooth music".equals(low) || "audio".equals(low) || "phone".equals(low)
+                || "เชื่อมต่อแล้ว".equals(low) || "กำลังเชื่อมต่อ".equals(low) || "บลูทูธ".equals(low)) {
+            return "";
+        }
+        return s;
     }
 
     private static int extractBatteryPercent(String text) {

@@ -3,13 +3,13 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${OTA_REPO_SLUG:-aos2458/launcher-driver-os}"
-RELEASE_TAG="${OTA_RELEASE_TAG:-v1.3.4.h6}"
+RELEASE_TAG="${OTA_RELEASE_TAG:-v1.3.4.h7}"
 LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-v1.3-android7.1+.apk}"
 STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-v1.3-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-v1.3.4.h6 hotfix: เพิ่มขนาดปุ่มเลือกรูปวอลเปเปอร์จาก Gallery (+ Gallery ในหน้า General ใหญ่ขึ้น ~3.5 เท่า และการ์ด Custom Gallery Wallpaper ในหน้า Display สูงขึ้น) ให้กดง่ายบนจอสัมผัสทุกขนาด}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-v1.3.4.h7 hotfix (เฉพาะเวอร์ชันจอ Android ติดรถ): ดึงชื่ออุปกรณ์ที่เชื่อมต่อตรงจากแอพ Bluetooth ของตัวจอ (com.bt.bc03 BTFeature + รายการจับคู่ Paired Records + OEM Broadcasts/Settings/Notifications/AudioManager) โดยไม่ต้องพึ่งแอพแยก Phone Bridge}"
 STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-v1.3.4.h6 hotfix: เพิ่มขนาดปุ่มเลือกรูปวอลเปเปอร์จาก Gallery (+ Gallery ในหน้า General ใหญ่ขึ้น ~3.5 เท่า และการ์ด Custom Gallery Wallpaper ในหน้า Display สูงขึ้น) ให้กดง่ายบนจอสัมผัสทุกขนาด}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-รองรับอัปเดต OTA ผ่าน GitHub ในตัวแอพ (ตรวจ SHA-256 + อัปเดตทับได้ทันที)}"
 

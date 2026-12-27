@@ -3439,7 +3439,7 @@ public final class LauncherView extends View {
         if (strSnap[32] != null && !strSnap[32].isEmpty()) {
             otaSb.append(strSnap[32]);
         } else {
-            otaSb.append("1.3.4.h6");
+            otaSb.append(EditionConfig.IS_CAR_STEREO ? "1.3.4.h7" : "1.3.4.h6");
         }
         float bh = Math.max(26f, cardH * 0.105f);
         textPaint.setTypeface(tfBold);

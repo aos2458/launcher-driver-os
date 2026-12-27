@@ -2708,8 +2708,45 @@ public final class SystemBridge {
                     return;
                 }
 
+                // 1.5 Direct Android AudioManager BT route check (A2DP / SCO / BLE Audio — API 23+, zero hidden-API block)
+                if (audioManager != null && (CarStereoBridge.isPlaceholderBtName(devName) || devAddr.isEmpty())) {
+                    try {
+                        AudioDeviceInfo[] routes = audioManager.getDevices(
+                                AudioManager.GET_DEVICES_OUTPUTS | AudioManager.GET_DEVICES_INPUTS);
+                        if (routes != null) {
+                            for (AudioDeviceInfo info : routes) {
+                                if (info == null) continue;
+                                int t = info.getType();
+                                boolean isBtRoute = (t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                                        || t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                                        || t == 26  // TYPE_BLE_HEADSET
+                                        || t == 27  // TYPE_BLE_SPEAKER
+                                        || t == 23); // TYPE_HEARING_AID
+                                if (!isBtRoute) continue;
+                                connected = true;
+                                enabled = true;
+                                if (CarStereoBridge.isPlaceholderBtName(devName)) {
+                                    CharSequence pn = info.getProductName();
+                                    String cand = CarStereoBridge.sanitizeOemStr(pn != null ? pn.toString() : "");
+                                    if (!CarStereoBridge.isPlaceholderBtName(cand)
+                                            && !carStereoBridge.isLocalHeadUnitBtName(cand)) {
+                                        devName = cand;
+                                    }
+                                }
+                                if (devAddr.isEmpty() && Build.VERSION.SDK_INT >= 28) {
+                                    try {
+                                        String a = CarStereoBridge.normalizeMac(info.getAddress());
+                                        if (!a.isEmpty()) devAddr = a;
+                                    } catch (Throwable ignored) {}
+                                }
+                                if (!CarStereoBridge.isPlaceholderBtName(devName) && !devAddr.isEmpty()) break;
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                }
+
                 if (adapter != null && adapter.isEnabled()) {
-                    // 2. Fallback to standard Android Source profiles (HEADSET/A2DP/bonded) when Car Sink didn't match
+                    // 2. Fallback to standard Android Source/LE/GATT profiles & bonded devices when Car Sink didn't match
                     if (connectedDev == null && btHeadsetProxy != null) {
                         try {
                             List<BluetoothDevice> devs = btHeadsetProxy.getConnectedDevices();
@@ -2725,6 +2762,27 @@ public final class SystemBridge {
                             if (devs != null && !devs.isEmpty()) {
                                 connectedDev = devs.get(0);
                                 connected = true;
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                    if (connectedDev == null && btLeAudioProxy != null) {
+                        try {
+                            List<BluetoothDevice> devs = btLeAudioProxy.getConnectedDevices();
+                            if (devs != null && !devs.isEmpty()) {
+                                connectedDev = devs.get(0);
+                                connected = true;
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                    if (connectedDev == null) {
+                        try {
+                            BluetoothManager bm = (BluetoothManager) appCtx.getSystemService(Context.BLUETOOTH_SERVICE);
+                            if (bm != null) {
+                                List<BluetoothDevice> gattDevs = bm.getConnectedDevices(BluetoothProfile.GATT);
+                                if (gattDevs != null && !gattDevs.isEmpty()) {
+                                    connectedDev = gattDevs.get(0);
+                                    connected = true;
+                                }
                             }
                         } catch (Throwable ignored) {}
                     }
@@ -2758,11 +2816,18 @@ public final class SystemBridge {
                     }
 
                     if (connected && connectedDev != null && CarStereoBridge.isPlaceholderBtName(devName)) {
-                        String nm = safeStr(connectedDev.getName());
-                        if (!CarStereoBridge.isPlaceholderBtName(nm)) {
+                        String nm = CarStereoBridge.sanitizeOemStr(readBestBtDeviceName(connectedDev));
+                        if (!CarStereoBridge.isPlaceholderBtName(nm)
+                                && !carStereoBridge.isLocalHeadUnitBtName(nm)) {
                             devName = nm;
                         }
                     }
+                }
+
+                if (connected && CarStereoBridge.isPlaceholderBtName(devName)
+                        && !CarStereoBridge.isPlaceholderBtName(lastStandardBtName)
+                        && !carStereoBridge.isLocalHeadUnitBtName(lastStandardBtName)) {
+                    devName = lastStandardBtName;
                 }
 
                 if (!connected) {
