@@ -1756,4 +1756,45 @@ mod tests {
         assert_eq!(loaded.bt_phone_package, "com.xyauto.bt");
         assert_eq!(loaded.bt_phone_label, "Car BT Phone");
     }
+
+    #[test]
+    fn test_nwd_k2401_bt_phone_bt_music_dsp_auto_detect() {
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1280.0, 720.0, 1.5);
+        engine.set_installed_apps(vec![
+            dsp_matcher::InstalledApp {
+                package_name: "com.nwd.android.phone".to_string(),
+                label: "Bluetooth".to_string(),
+                is_system: true,
+            },
+            dsp_matcher::InstalledApp {
+                package_name: "com.nwd.bt.music".to_string(),
+                label: "BT Music".to_string(),
+                is_system: true,
+            },
+            dsp_matcher::InstalledApp {
+                package_name: "com.nwd.audioset".to_string(),
+                label: "EQ".to_string(),
+                is_system: true,
+            },
+            dsp_matcher::InstalledApp {
+                package_name: "com.nwd.radio".to_string(),
+                label: "Radio".to_string(),
+                is_system: true,
+            },
+        ]);
+        while engine.pop_action().is_some() {}
+
+        assert_eq!(engine.config.bt_phone_package, "com.nwd.android.phone");
+        assert_eq!(engine.config.bt_music_package, "com.nwd.bt.music");
+        assert_eq!(engine.config.dsp_package, "com.nwd.audioset");
+        assert_eq!(
+            engine.config.home_slots[4].as_ref().map(|s| s.package_name.as_str()),
+            Some("com.nwd.bt.music")
+        );
+        assert_eq!(
+            engine.config.home_slots[5].as_ref().map(|s| s.package_name.as_str()),
+            Some("com.nwd.android.phone")
+        );
+    }
 }

@@ -16,6 +16,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.LauncherActivityInfo;
+import android.content.pm.LauncherApps;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.database.Cursor;
@@ -52,7 +54,9 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.Process;
 import android.os.SystemClock;
+import android.os.UserHandle;
 import android.provider.CallLog;
 import android.provider.Settings;
 import android.util.LruCache;
@@ -118,8 +122,40 @@ public final class SystemBridge {
 
     private final AudioManager audioManager;
     private final CarStereoBridge carStereoBridge;
+    private final LauncherApps launcherApps;
+    private boolean launcherAppsCallbackRegistered = false;
+    private volatile String lastAppsSerialized = "";
     private volatile List<AppEntry> installedApps = new ArrayList<>();
     private final HashMap<String, AppEntry> appMap = new HashMap<>();
+
+    private final Runnable delayedAppsRefreshRunnable = this::loadInstalledAppsAsync;
+
+    private final LauncherApps.Callback launcherAppsCallback = new LauncherApps.Callback() {
+        private void onPackagesMutated(String pkg) {
+            if (pkg != null && !pkg.isEmpty()) {
+                iconCache.remove(pkg);
+            }
+            loadInstalledAppsAsync();
+            // Secondary scan after PackageManager finishes flushing newly installed launcher activities
+            mainHandler.removeCallbacks(delayedAppsRefreshRunnable);
+            mainHandler.postDelayed(delayedAppsRefreshRunnable, 1200L);
+        }
+
+        @Override public void onPackageRemoved(String packageName, UserHandle user) { onPackagesMutated(packageName); }
+        @Override public void onPackageAdded(String packageName, UserHandle user) { onPackagesMutated(packageName); }
+        @Override public void onPackageChanged(String packageName, UserHandle user) { onPackagesMutated(packageName); }
+        @Override public void onPackagesAvailable(String[] packageNames, UserHandle user, boolean replacing) {
+            if (packageNames != null) {
+                for (String p : packageNames) {
+                    if (p != null) iconCache.remove(p);
+                }
+            }
+            onPackagesMutated(null);
+        }
+        @Override public void onPackagesUnavailable(String[] packageNames, UserHandle user, boolean replacing) {
+            onPackagesMutated(null);
+        }
+    };
 
     // Strictly bounded LRU icon cache (~1.8 MB max RAM even with 100+ apps installed!)
     private final LruCache<String, Bitmap> iconCache = new LruCache<String, Bitmap>(48) {
@@ -495,6 +531,7 @@ public final class SystemBridge {
         this.appCtx = context.getApplicationContext();
         this.listener = listener;
         this.audioManager = (AudioManager) appCtx.getSystemService(Context.AUDIO_SERVICE);
+        this.launcherApps = (LauncherApps) appCtx.getSystemService(Context.LAUNCHER_APPS_SERVICE);
         this.locationManager = (LocationManager) appCtx.getSystemService(Context.LOCATION_SERVICE);
         this.wifiManager = (WifiManager) appCtx.getSystemService(Context.WIFI_SERVICE);
         this.connectivityManager = (ConnectivityManager) appCtx.getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -527,15 +564,25 @@ public final class SystemBridge {
                             long positionMs,
                             long durationMs) {
                         mainHandler.post(() -> {
-                            if (title != null && !title.isEmpty()) bcTitle = title;
-                            if (artist != null && !artist.isEmpty()) bcArtist = artist;
-                            if (album != null && !album.isEmpty()) bcAlbum = album;
-                            if (pkg != null && !pkg.isEmpty()) bcPackage = pkg;
-                            bcPlaying = playing;
-                            if (durationMs > 0L) bcDurationMs = durationMs;
-                            if (positionMs >= 0L) {
-                                bcPositionMs = positionMs;
-                                bcUpdateElapsedMs = SystemClock.elapsedRealtime();
+                            if ((title == null || title.isEmpty()) && !playing) {
+                                bcTitle = "";
+                                bcArtist = "";
+                                bcAlbum = "";
+                                bcPackage = "";
+                                bcPlaying = false;
+                                bcDurationMs = 0L;
+                                bcPositionMs = 0L;
+                            } else {
+                                if (title != null && !title.isEmpty()) bcTitle = title;
+                                if (artist != null) bcArtist = artist;
+                                if (album != null) bcAlbum = album;
+                                if (pkg != null && !pkg.isEmpty()) bcPackage = pkg;
+                                bcPlaying = playing;
+                                if (durationMs > 0L) bcDurationMs = durationMs;
+                                if (positionMs >= 0L) {
+                                    bcPositionMs = positionMs;
+                                    bcUpdateElapsedMs = SystemClock.elapsedRealtime();
+                                }
                             }
                             if (activeMediaController == null
                                     || (playing && !isStatePlaying(activeMediaController.getPlaybackState()))) {
@@ -570,6 +617,7 @@ public final class SystemBridge {
     public void start() {
         isResumed = true;
         displayBlackout = false;
+        registerLauncherAppsCallback();
         loadInstalledAppsAsync();
         initAudioEffects();
         registerPowerAndAccReceiver();
@@ -591,7 +639,9 @@ public final class SystemBridge {
     public void resume() {
         isResumed = true;
         displayBlackout = false;
+        loadInstalledAppsAsync();
         carStereoBridge.initCarSinkProfiles();
+        carStereoBridge.refreshNwdStateAsync();
         ensureSessionsListenerRegistered();
         refreshMediaController();
         refreshBluetoothAsync();
@@ -643,10 +693,12 @@ public final class SystemBridge {
     public void destroy() {
         isResumed = false;
         mainHandler.removeCallbacks(mediaProgressTicker);
+        mainHandler.removeCallbacks(delayedAppsRefreshRunnable);
         closeActiveBtGatt();
         stopWeatherSync();
         pauseLocationUpdates();
         carStereoBridge.destroy();
+        unregisterLauncherAppsCallback();
         unregisterPowerAndAccReceiver();
         unregisterMediaBroadcastReceiver();
         unregisterBluetoothTelemetryReceiver();
@@ -663,31 +715,86 @@ public final class SystemBridge {
     // App Discovery & Bounded LRU Icon Cache
     // -------------------------------------------------------------------------
 
+    private void registerLauncherAppsCallback() {
+        if (launcherAppsCallbackRegistered || launcherApps == null) return;
+        try {
+            launcherApps.registerCallback(launcherAppsCallback, mainHandler);
+            launcherAppsCallbackRegistered = true;
+        } catch (Throwable ignored) {}
+    }
+
+    private void unregisterLauncherAppsCallback() {
+        if (!launcherAppsCallbackRegistered || launcherApps == null) return;
+        try {
+            launcherApps.unregisterCallback(launcherAppsCallback);
+        } catch (Throwable ignored) {}
+        launcherAppsCallbackRegistered = false;
+    }
+
     public void loadInstalledAppsAsync() {
         bgExec.execute(() -> {
             PackageManager pm = appCtx.getPackageManager();
             String selfPkg = appCtx.getPackageName();
             HashMap<String, AppEntry> found = new HashMap<>();
 
-            // 1. Standard launchable apps
-            Intent mainIntent = new Intent(Intent.ACTION_MAIN, null);
-            mainIntent.addCategory(Intent.CATEGORY_LAUNCHER);
-            List<ResolveInfo> list = pm.queryIntentActivities(mainIntent, 0);
-            if (list != null) {
-                for (ResolveInfo ri : list) {
-                    if (ri.activityInfo == null) continue;
-                    String pkg = ri.activityInfo.packageName;
-                    if (pkg == null || pkg.equals(selfPkg)) continue;
-                    CharSequence lblCs = ri.loadLabel(pm);
-                    String lbl = lblCs != null ? lblCs.toString().trim() : pkg;
-                    boolean isSys = (ri.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
-                    if (!found.containsKey(pkg)) {
+            // 1. Official Android LauncherApps API (discovers newly installed apps reliably across Android 7.1-16)
+            if (launcherApps != null) {
+                try {
+                    List<LauncherActivityInfo> laList = launcherApps.getActivityList(null, Process.myUserHandle());
+                    if (laList != null) {
+                        for (LauncherActivityInfo info : laList) {
+                            if (info == null || info.getApplicationInfo() == null) continue;
+                            String pkg = info.getApplicationInfo().packageName;
+                            if (pkg == null || pkg.equals(selfPkg) || found.containsKey(pkg)) continue;
+                            CharSequence lblCs = info.getLabel();
+                            String lbl = lblCs != null ? lblCs.toString().trim() : pkg;
+                            if (lbl.isEmpty()) lbl = pkg;
+                            boolean isSys = (info.getApplicationInfo().flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+                            found.put(pkg, new AppEntry(pkg, lbl, isSys));
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
+
+            // 2. Standard CATEGORY_LAUNCHER apps (MATCH_ALL ensures freshly installed APKs are never hidden)
+            try {
+                Intent mainIntent = new Intent(Intent.ACTION_MAIN, null);
+                mainIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+                List<ResolveInfo> list = pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL);
+                if (list != null) {
+                    for (ResolveInfo ri : list) {
+                        if (ri.activityInfo == null) continue;
+                        String pkg = ri.activityInfo.packageName;
+                        if (pkg == null || pkg.equals(selfPkg) || found.containsKey(pkg)) continue;
+                        CharSequence lblCs = ri.loadLabel(pm);
+                        String lbl = lblCs != null ? lblCs.toString().trim() : pkg;
+                        if (lbl.isEmpty()) lbl = pkg;
+                        boolean isSys = (ri.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
                         found.put(pkg, new AppEntry(pkg, lbl, isSys));
                     }
                 }
-            }
+            } catch (Throwable ignored) {}
 
-            // 2. Also discover hidden OEM DSP / Equalizer Control Panels!
+            // 3. Also discover Android TV / Car Leanback launcher apps installed on head units
+            try {
+                Intent leanbackIntent = new Intent(Intent.ACTION_MAIN, null);
+                leanbackIntent.addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER);
+                List<ResolveInfo> lbList = pm.queryIntentActivities(leanbackIntent, PackageManager.MATCH_ALL);
+                if (lbList != null) {
+                    for (ResolveInfo ri : lbList) {
+                        if (ri.activityInfo == null) continue;
+                        String pkg = ri.activityInfo.packageName;
+                        if (pkg == null || pkg.equals(selfPkg) || found.containsKey(pkg)) continue;
+                        CharSequence lblCs = ri.loadLabel(pm);
+                        String lbl = lblCs != null ? lblCs.toString().trim() : pkg;
+                        if (lbl.isEmpty()) lbl = pkg;
+                        boolean isSys = (ri.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+                        found.put(pkg, new AppEntry(pkg, lbl, isSys));
+                    }
+                }
+            } catch (Throwable ignored) {}
+
+            // 4. Also discover hidden OEM DSP / Equalizer Control Panels!
             try {
                 Intent eqIntent = new Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL);
                 List<ResolveInfo> eqList = pm.queryIntentActivities(eqIntent, 0);
@@ -720,13 +827,18 @@ public final class SystemBridge {
                   .append(e.isSystem ? '1' : '0')
                   .append('\n');
             }
+            String serialized = sb.toString();
+            if (serialized.equals(lastAppsSerialized) && !installedApps.isEmpty()) {
+                return;
+            }
+            lastAppsSerialized = serialized;
 
             synchronized (appMap) {
                 appMap.clear();
                 for (AppEntry e : sorted) appMap.put(e.packageName, e);
             }
             installedApps = sorted;
-            NativeBridge.nativeSetInstalledApps(sb.toString());
+            NativeBridge.nativeSetInstalledApps(serialized);
 
             mainHandler.post(listener::onAppsLoaded);
         });
@@ -807,12 +919,28 @@ public final class SystemBridge {
         try {
             PackageManager pm = appCtx.getPackageManager();
             Intent i = pm.getLaunchIntentForPackage(pkg);
+            if (i == null) {
+                i = pm.getLeanbackLaunchIntentForPackage(pkg);
+            }
             if (i != null) {
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 appCtx.startActivity(i);
                 return true;
             }
         } catch (Throwable ignored) {}
+        if (launcherApps != null) {
+            try {
+                List<LauncherActivityInfo> list = launcherApps.getActivityList(pkg, Process.myUserHandle());
+                if (list != null && !list.isEmpty()) {
+                    launcherApps.startMainActivity(
+                            list.get(0).getComponentName(),
+                            Process.myUserHandle(),
+                            null,
+                            null);
+                    return true;
+                }
+            } catch (Throwable ignored) {}
+        }
         return false;
     }
 
@@ -999,12 +1127,9 @@ public final class SystemBridge {
     }
 
     private void syncVolumeToRust(boolean notify) {
-        if (audioManager == null) return;
         try {
-            int cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
-            int max = Math.max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
-            int pct = Math.round((cur * 100f) / max);
-            if (notify) {
+            int pct = carStereoBridge.getCurrentVolumePct();
+            if (pct >= 0 && notify) {
                 NativeBridge.nativeUpdateVolume(pct);
                 listener.onSystemStateUpdated();
             }
@@ -1301,10 +1426,12 @@ public final class SystemBridge {
         mainHandler.removeCallbacks(mediaProgressTicker);
 
         MediaController mc = activeMediaController;
-        boolean oemBroadcastActive = !bcTitle.isEmpty() && bcPlaying;
+        CarStereoBridge.BtAudioSnapshot btAudio = carStereoBridge.getBtAudioSnapshot();
+        boolean btPlaying = btAudio.available && btAudio.playing;
+        boolean oemBroadcastActive = (!bcTitle.isEmpty() && bcPlaying) || btPlaying;
 
-        // If an active Car Stereo OEM BT Music broadcast is playing while an older MediaSession is paused,
-        // prefer the live OEM BT Music track so car stereo Bluetooth playback displays immediately.
+        // If Car Stereo Bluetooth Audio (or OEM BT Music) is actively playing while a local MediaSession
+        // is paused, prefer the live Bluetooth Audio playback immediately.
         if (mc != null && oemBroadcastActive && !isStatePlaying(mc.getPlaybackState())) {
             mc = null;
         }
@@ -1383,7 +1510,35 @@ public final class SystemBridge {
             return;
         }
 
-        // Tier 3: Legacy/OEM Broadcast metadata fallback (works even before Notification Access!)
+        // Tier 3A: Car Stereo Native Bluetooth Audio (NWD BTFeature / A2DP Sink / OEM BT Music)
+        if (btAudio.available) {
+            boolean playing = btAudio.playing;
+            long pos = Math.max(0L, btAudio.positionMs);
+            if (playing && btAudio.updateElapsedMs > 0L) {
+                pos += (SystemClock.elapsedRealtime() - btAudio.updateElapsedMs);
+            }
+            if (btAudio.durationMs > 0L) pos = Math.min(pos, btAudio.durationMs);
+            float progress = btAudio.durationMs > 0L
+                    ? Math.max(0f, Math.min(1f, (float) pos / (float) btAudio.durationMs))
+                    : 0f;
+            NativeBridge.nativeUpdateMedia(
+                    btAudio.title,
+                    btAudio.artist,
+                    btAudio.album,
+                    btAudio.packageName,
+                    playing,
+                    progress,
+                    pos,
+                    btAudio.durationMs);
+            resolveAlbumArtAsync(btAudio.packageName, btAudio.title, null, null);
+            listener.onSystemStateUpdated();
+            if (isResumed && playing && btAudio.durationMs > 0L) {
+                mainHandler.postDelayed(mediaProgressTicker, 1000L);
+            }
+            return;
+        }
+
+        // Tier 3B: Legacy/OEM Broadcast metadata fallback (works even before Notification Access!)
         if (!bcTitle.isEmpty()) {
             boolean playing = bcPlaying || (audioManager != null && audioManager.isMusicActive());
             long pos = Math.max(0L, bcPositionMs);
@@ -1458,6 +1613,26 @@ public final class SystemBridge {
                 listener.onSystemStateUpdated();
                 return true;
             }
+        }
+        CarStereoBridge.BtAudioSnapshot btAudio = carStereoBridge.getBtAudioSnapshot();
+        if (btAudio.available && btAudio.playing && btAudio.durationMs > 0L) {
+            long pos = Math.max(0L, btAudio.positionMs);
+            if (btAudio.updateElapsedMs > 0L) {
+                pos += (SystemClock.elapsedRealtime() - btAudio.updateElapsedMs);
+            }
+            pos = Math.min(pos, btAudio.durationMs);
+            float progress = Math.max(0f, Math.min(1f, (float) pos / (float) btAudio.durationMs));
+            NativeBridge.nativeUpdateMedia(
+                    btAudio.title,
+                    btAudio.artist,
+                    btAudio.album,
+                    btAudio.packageName,
+                    true,
+                    progress,
+                    pos,
+                    btAudio.durationMs);
+            listener.onSystemStateUpdated();
+            return true;
         }
         if (!bcTitle.isEmpty() && bcPlaying && bcDurationMs > 0L) {
             long pos = Math.max(0L, bcPositionMs);
@@ -1712,9 +1887,12 @@ public final class SystemBridge {
     }
 
     public void mediaControl(int action) {
-        boolean oemBroadcastActive = !bcTitle.isEmpty() && bcPlaying;
-        if (activeMediaController != null
-                && (!oemBroadcastActive || isStatePlaying(activeMediaController.getPlaybackState()))) {
+        boolean mcPlaying = activeMediaController != null
+                && isStatePlaying(activeMediaController.getPlaybackState());
+        boolean btAvailable = carStereoBridge.isBtAudioAvailable();
+
+        // 1. Actively playing local MediaSession (Spotify / YouTube Music / etc.) always gets control first
+        if (mcPlaying) {
             try {
                 MediaController.TransportControls tc = activeMediaController.getTransportControls();
                 if (action == NativeBridge.ACTION_MEDIA_PREV) {
@@ -1724,18 +1902,48 @@ public final class SystemBridge {
                     tc.skipToNext();
                     return;
                 } else if (action == NativeBridge.ACTION_MEDIA_PLAY_PAUSE) {
-                    PlaybackState ps = activeMediaController.getPlaybackState();
-                    if (isStatePlaying(ps)) {
-                        tc.pause();
-                    } else {
-                        tc.play();
-                    }
+                    tc.pause();
                     return;
                 }
             } catch (Throwable ignored) {}
         }
 
-        // Car Stereo OEM BT Music transport fallback + universal Android media key dispatch
+        // 2. Native Car Stereo Bluetooth Audio (NWD BTFeature Binder / A2DP Sink / OEM BT Music)
+        if (btAvailable) {
+            if (carStereoBridge.controlBluetoothAudio(action)) {
+                return;
+            }
+            if (audioManager != null) {
+                int keyCode = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+                if (action == NativeBridge.ACTION_MEDIA_PREV) keyCode = KeyEvent.KEYCODE_MEDIA_PREVIOUS;
+                else if (action == NativeBridge.ACTION_MEDIA_NEXT) keyCode = KeyEvent.KEYCODE_MEDIA_NEXT;
+                long now = SystemClock.uptimeMillis();
+                audioManager.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
+                audioManager.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
+            }
+            mainHandler.postDelayed(this::refreshMediaController, 300);
+            return;
+        }
+
+        // 3. Paused local MediaSession
+        if (activeMediaController != null) {
+            try {
+                MediaController.TransportControls tc = activeMediaController.getTransportControls();
+                if (action == NativeBridge.ACTION_MEDIA_PREV) {
+                    tc.skipToPrevious();
+                    return;
+                } else if (action == NativeBridge.ACTION_MEDIA_NEXT) {
+                    tc.skipToNext();
+                    return;
+                } else if (action == NativeBridge.ACTION_MEDIA_PLAY_PAUSE) {
+                    tc.play();
+                    return;
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        // 4. Fallback: OEM BT Music control + universal Android media key dispatch; if still idle on Play,
+        //    open the head unit's Bluetooth Audio app so the user can connect/start Bluetooth music immediately.
         carStereoBridge.sendOemMediaControl(action);
         if (audioManager != null) {
             int keyCode = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
@@ -1747,21 +1955,32 @@ public final class SystemBridge {
             audioManager.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
         }
 
-        // Re-check music active state shortly after toggle
+        if (action == NativeBridge.ACTION_MEDIA_PLAY_PAUSE
+                && (audioManager == null || !audioManager.isMusicActive())) {
+            String btMusicPkg = carStereoBridge.getActiveBtMusicPackage();
+            if (btMusicPkg != null && !btMusicPkg.isEmpty()) {
+                launchPackage(btMusicPkg);
+            }
+        }
+
         mainHandler.postDelayed(this::refreshMediaController, 300);
     }
 
     public void openMediaApp(String pkg) {
-        if ((pkg == null || pkg.isEmpty()) && !isNotificationAccessEnabled()) {
-            openNotificationAccessSettings();
-            return;
-        }
         if (pkg != null && !pkg.isEmpty() && launchPackage(pkg)) return;
         if (activeMediaController != null) {
             String activePkg = safeStr(activeMediaController.getPackageName());
             if (!activePkg.isEmpty() && launchPackage(activePkg)) return;
         }
         String btMusicPkg = carStereoBridge.getActiveBtMusicPackage();
+        if (carStereoBridge.isBtAudioAvailable() && btMusicPkg != null && !btMusicPkg.isEmpty()
+                && launchPackage(btMusicPkg)) {
+            return;
+        }
+        if ((pkg == null || pkg.isEmpty()) && !isNotificationAccessEnabled()) {
+            openNotificationAccessSettings();
+            return;
+        }
         if (btMusicPkg != null && !btMusicPkg.isEmpty() && launchPackage(btMusicPkg)) return;
         try {
             Intent i = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC);

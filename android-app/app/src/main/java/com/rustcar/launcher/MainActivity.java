@@ -8,12 +8,12 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
 
@@ -54,8 +54,14 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             String act = intent.getAction();
             if (Intent.ACTION_PACKAGE_ADDED.equals(act)
                     || Intent.ACTION_PACKAGE_REMOVED.equals(act)
-                    || Intent.ACTION_PACKAGE_REPLACED.equals(act)) {
-                if (systemBridge != null) systemBridge.loadInstalledAppsAsync();
+                    || Intent.ACTION_PACKAGE_REPLACED.equals(act)
+                    || Intent.ACTION_PACKAGE_CHANGED.equals(act)) {
+                if (systemBridge != null) {
+                    systemBridge.loadInstalledAppsAsync();
+                    handler.postDelayed(() -> {
+                        if (systemBridge != null) systemBridge.loadInstalledAppsAsync();
+                    }, 1200L);
+                }
             } else {
                 if (systemBridge != null) systemBridge.refreshBluetoothAsync();
             }
@@ -70,6 +76,7 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         NativeBridge.nativeInit(getFilesDir().getAbsolutePath());
 
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        setVolumeControlStream(AudioManager.STREAM_MUSIC);
         applyImmersiveMode();
 
         systemBridge = new SystemBridge(this, this);
@@ -149,18 +156,6 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         }
     }
 
-    @Override
-    public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP && systemBridge != null) {
-            systemBridge.adjustVolume(true);
-            return true;
-        } else if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && systemBridge != null) {
-            systemBridge.adjustVolume(false);
-            return true;
-        }
-        return super.onKeyDown(keyCode, event);
-    }
-
     private void applyImmersiveMode() {
         View decor = getWindow().getDecorView();
         decor.setSystemUiVisibility(
@@ -179,6 +174,7 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             pkgFilter.addAction(Intent.ACTION_PACKAGE_ADDED);
             pkgFilter.addAction(Intent.ACTION_PACKAGE_REMOVED);
             pkgFilter.addAction(Intent.ACTION_PACKAGE_REPLACED);
+            pkgFilter.addAction(Intent.ACTION_PACKAGE_CHANGED);
             pkgFilter.addDataScheme("package");
             if (Build.VERSION.SDK_INT >= 33) {
                 registerReceiver(packageAndBtReceiver, pkgFilter, Context.RECEIVER_EXPORTED);

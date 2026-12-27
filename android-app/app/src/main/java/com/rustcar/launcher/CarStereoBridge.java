@@ -2,25 +2,31 @@ package com.rustcar.launcher;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
-import android.app.Instrumentation;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothProfile;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.content.pm.ServiceInfo;
 import android.database.ContentObserver;
 import android.database.Cursor;
 import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.PlaybackState;
 import android.net.Uri;
+import android.os.Binder;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.IBinder;
 import android.os.Looper;
+import android.os.Parcel;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.KeyEvent;
@@ -33,21 +39,27 @@ import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 
 /**
- * Android Car Stereo Edition Hardware Bridge (FYT/SYU, Topway TS10/TS18, XYAuto/8227L,
- * AutoChips, Goodocom GOCSDK, Microntek/MTC/HCT, KSW/Snapdragon, and AOSP Automotive).
+ * Universal Android Car Stereo Hardware Bridge supporting:
+ *   - NWD (K2401 / K4811 / K2501 / K2001): SettingService Binder + MCU 9-byte key frame + BTFeature Binder
+ *   - FYT / SYU (UIS7862 / UIS8581 / Mekede / Joying / Teyes)
+ *   - Topway (TS7 / TS10 / TS18 / Forfan)
+ *   - XYAuto (AC8227L / YT9216 / AutoChips / Goodocom GOCSDK)
+ *   - Microntek (MTCD / MTCE / HCT), Qianfeng (QF), KSW, and AOSP Automotive / Generic Android
  *
- * Bridges three hardware gaps that stock Android phone APIs miss on car stereos:
- *   1. MCU + AudioManager volume up/down without double-stepping + live SWC/knob volume sync
- *   2. Car Sink Bluetooth profiles (HEADSET_CLIENT=16, A2DP_SINK=11, AVRCP_CONTROLLER=12)
- *   3. OEM Car Stereo Bluetooth Phone / BT Music / Call Log broadcasts, system settings & providers
+ * Bridges:
+ *   1. Real MCU + AudioManager Volume Control (zero double-stepping, live knob/SWC sync)
+ *   2. Native Car Stereo Bluetooth Audio (A2DP/AVRCP ID3 + progress + Play/Pause/Prev/Next + MCU audio source claim)
+ *   3. Native Car Stereo Bluetooth Phone telemetry, connected phone name & OEM call history
  */
 public final class CarStereoBridge {
 
     public enum Platform {
+        NWD,
         FYT_SYU,
         TOPWAY_TS,
         XYAUTO,
         MICRONTEK,
+        QF,
         KSW,
         GENERIC_CAR
     }
@@ -66,10 +78,71 @@ public final class CarStereoBridge {
         void onCarOemCallUpdated(String display, String dateStr, int callType);
     }
 
-    // Hidden AOSP Car Head-Unit BluetoothProfile constants (standard across Android 7.1 -> 16)
+    public static final class BtSnapshot {
+        public boolean connected;
+        public String deviceName = "";
+        public int batteryPct = -1;
+        public int signalBars = -1;
+        public BluetoothDevice device;
+    }
+
+    public static final class BtAudioSnapshot {
+        public boolean available;
+        public boolean playing;
+        public String title = "";
+        public String artist = "";
+        public String album = "";
+        public String deviceName = "";
+        public String packageName = "";
+        public long positionMs = 0L;
+        public long durationMs = 0L;
+        public long updateElapsedMs = 0L;
+    }
+
+    // Hidden AOSP Car Head-Unit BluetoothProfile constants (Android 7.1 -> 16)
     public static final int PROFILE_A2DP_SINK = 11;
     public static final int PROFILE_AVRCP_CONTROLLER = 12;
     public static final int PROFILE_HEADSET_CLIENT = 16;
+
+    // NWD K2401/K4811 SettingService (MCU volume) raw AIDL constants (zero external SDK dependency)
+    private static final String NWD_SETTING_PKG = "com.nwd.setting.service";
+    private static final String NWD_SETTING_CLS = "com.nwd.setting.service.SettingService";
+    private static final String DESC_NWD_SETTING = "com.nwd.setting.service.SettingFeature";
+    private static final String DESC_NWD_AUDIO_CB = "com.nwd.setting.service.AudioSettingCallback";
+    private static final int TX_NWD_SET_AUDIO_PARAM = IBinder.FIRST_CALL_TRANSACTION + 5;     // #6
+    private static final int TX_NWD_GET_AUDIO_PARAM = IBinder.FIRST_CALL_TRANSACTION + 6;     // #7
+    private static final int TX_NWD_REG_AUDIO_CB = IBinder.FIRST_CALL_TRANSACTION + 23;       // #24
+    private static final int TX_NWD_UNREG_AUDIO_CB = IBinder.FIRST_CALL_TRANSACTION + 24;     // #25
+    private static final int NWD_AUDIO_VOLUME = 14;
+    private static final String NWD_SETTING_MCU_VOL = "mcu_system_volume";
+    private static final String NWD_SETTING_MCU_MAX_VOL = "mcu_max_volume";
+    private static final String ACTION_NWD_EMU_MCU = "com.nwd.action.EMU_RECEIVER_MCU_PROTOCAL";
+    private static final String ACTION_NWD_VOL_DISPLAY = "com.nwd.ACTION_REQUEST_VLOUME_DISPLAY";
+    private static final String ACTION_NWD_VOL_CHANGED = "com.nwd.action.VOLUME_CHANGED";
+    private static final String ACTION_NWD_APP_IN_OUT = "com.nwd.action.ACTION_APP_IN_OUT";
+    private static final byte NWD_MCU_KEY_VOL_UP = 14;
+    private static final byte NWD_MCU_KEY_VOL_DOWN = 15;
+    private static final int NWD_APP_ID_BT_MUSIC = 15;
+
+    // NWD K2401/K4811 Bluetooth Service (com.bt.BTFeature) raw AIDL constants
+    private static final String ACTION_NWD_BT_SERVICE = "com.bt.ACTION_START_SERVICE";
+    private static final String DESC_BT_FEATURE = "com.bt.BTFeature";
+    private static final String DESC_BT_PIM_CB = "com.bt.BTPIMCallback";
+    private static final int TX_BT_PLAY_CONTROL = IBinder.FIRST_CALL_TRANSACTION + 22;        // #23
+    private static final int TX_BT_IS_MUSIC_PLAYING = IBinder.FIRST_CALL_TRANSACTION + 23;    // #24
+    private static final int TX_BT_GET_CALL_LOG = IBinder.FIRST_CALL_TRANSACTION + 25;        // #26
+    private static final int TX_BT_REG_PIM_CB = IBinder.FIRST_CALL_TRANSACTION + 32;          // #33
+    private static final int TX_BT_UNREG_PIM_CB = IBinder.FIRST_CALL_TRANSACTION + 33;        // #34
+    private static final int TX_BT_IS_CONNECT_HFP = IBinder.FIRST_CALL_TRANSACTION + 34;      // #35
+    private static final int TX_BT_IS_CONNECT_A2DP = IBinder.FIRST_CALL_TRANSACTION + 35;     // #36
+    private static final int TX_BT_GET_CONNECT_DEV = IBinder.FIRST_CALL_TRANSACTION + 37;     // #38
+    private static final int TX_BT_SET_MUSIC_MUTE = IBinder.FIRST_CALL_TRANSACTION + 38;      // #39
+    private static final int TX_BT_QUERY_A2DP_ID3 = IBinder.FIRST_CALL_TRANSACTION + 59;      // #60
+    private static final int NWD_BT_CMD_PLAY = 0;
+    private static final int NWD_BT_CMD_PAUSE = 1;
+    private static final int NWD_BT_CMD_NEXT = 2;
+    private static final int NWD_BT_CMD_PREV = 3;
+    private static final int NWD_BT_CMD_FORCE_PLAY = 4;
 
     private static final String ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION";
     private static final String ACTION_HFP_CLIENT_CONN =
@@ -85,11 +158,27 @@ public final class CarStereoBridge {
 
     private static final String[] OEM_BT_AND_MEDIA_ACTIONS = {
             ACTION_VOLUME_CHANGED,
+            ACTION_NWD_VOL_CHANGED,
             ACTION_HFP_CLIENT_CONN,
             ACTION_HFP_CLIENT_AG,
             ACTION_A2DP_SINK_CONN,
             ACTION_AVRCP_CTRL_TRACK,
             ACTION_AVRCP_CTRL_STATE,
+            // NWD (K2401 / K4811 / K2501 / K2001) Bluetooth Audio & Phone broadcasts
+            "com.bt.ACTION_A2DP_ESTABLISHED",
+            "com.bt.ACTION_A2DP_RELEASE",
+            "com.bt.ACTION_HFP_ESTABLISHED",
+            "com.bt.ACTION_HFP_RELEASE",
+            "com.bt.ACTION_BT_MUSIC_PLAY",
+            "com.bt.ACTION_BT_MUSIC_PAUSE",
+            "com.bt.ACTION_AVRCP_MUSIC_ID3",
+            "com.bt.ACTION_AVRCP_ESTABLISHED",
+            "com.bt.ACTION_BT_INCOMING_NUMBER",
+            "com.bt.ACTION_BT_OUTGOING_NUMBER",
+            "com.bt.ACTION_BT_INCOMING_NAME",
+            "com.bt.ACTION_BT_OUTGOING_NAME",
+            "com.nwd.bt.state",
+            "com.nwd.bt.music",
             // FYT / SYU (UIS7862 / UIS8581 / FYT 8227L)
             "com.syu.bt.state",
             "com.syu.bt.connect",
@@ -110,7 +199,7 @@ public final class CarStereoBridge {
             "com.tw.bt.state",
             "com.tw.music.info",
             "com.forfan.carassistant.bt",
-            // XYAuto / 8227L / AutoChips / Goodocom GOCSDK / NWD
+            // XYAuto / 8227L / AutoChips / Goodocom GOCSDK
             "com.xyauto.bt.state",
             "com.xyauto.bt.connect",
             "com.xyauto.bt.music",
@@ -121,9 +210,7 @@ public final class CarStereoBridge {
             "com.autochips.bluetooth.hf.BluetoothHfUtility.action.callStateChange",
             "com.goodocom.gocsdk.btstate",
             "com.goodocom.gocsdk.musicinfo",
-            "com.nwd.bt.state",
-            "com.nwd.bt.music",
-            // Microntek / MTC / HCT / KSW
+            // Microntek / MTC / HCT / QF / KSW
             "com.microntek.bt.report",
             "com.microntek.btmusic.report",
             "com.microntek.music.report",
@@ -131,6 +218,9 @@ public final class CarStereoBridge {
             "com.hct.bt.state",
             "com.hct.bt.connect",
             "com.hct.bt.music",
+            "com.qf.action.VOLUME_CHANGED",
+            "com.qf.bt.state",
+            "com.qf.bt.music",
             "com.wits.ksw.bt.state",
             "com.car.bt.state",
             "com.car.bt.music"
@@ -156,7 +246,22 @@ public final class CarStereoBridge {
     private volatile BluetoothProfile hfpClientProxy;
     private volatile BluetoothProfile a2dpSinkProxy;
 
-    // Live cached OEM Car Stereo Bluetooth state (populated from broadcasts, props, settings, or notifications)
+    // NWD SettingService (MCU Volume) live state
+    private volatile IBinder nwdSettingBinder;
+    private volatile boolean nwdSettingBound = false;
+    private volatile int nwdVol = -1;
+    private volatile int nwdMaxVol = 40;
+
+    // NWD BTFeature (Bluetooth Audio & Phone) live state
+    private volatile IBinder nwdBtBinder;
+    private volatile boolean nwdBtBound = false;
+    private volatile boolean nwdBtA2dpConnected = false;
+    private volatile boolean nwdBtHfpConnected = false;
+    private volatile boolean nwdCallLogCaptured = false;
+    private volatile String nwdPendingCallNum = "";
+    private volatile String nwdPendingCallName = "";
+
+    // Live cached OEM Car Stereo Bluetooth state
     private volatile boolean oemBtKnown = false;
     private volatile boolean oemBtConnected = false;
     private volatile String oemBtDeviceName = "";
@@ -165,17 +270,173 @@ public final class CarStereoBridge {
     private volatile String activeBtPhonePkg = "";
     private volatile String activeBtMusicPkg = "";
 
-    // Cached OEM BT music fields
+    // Cached OEM / Car Stereo BT music fields
     private volatile String oemMediaTitle = "";
     private volatile String oemMediaArtist = "";
     private volatile String oemMediaAlbum = "";
     private volatile boolean oemMediaPlaying = false;
     private volatile long oemMediaDurationMs = 0L;
     private volatile long oemMediaPositionMs = 0L;
+    private volatile long oemMediaUpdateElapsedMs = 0L;
 
+    private volatile boolean destroyed = false;
     private volatile boolean receiversRegistered = false;
     private volatile boolean volumeObserverRegistered = false;
     private volatile int lastObservedMusicVol = -1;
+    private volatile int lastObservedNwdVol = -1;
+
+    private final Runnable reconnectNwdServicesRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (destroyed) return;
+            if (!nwdSettingBound && nwdSettingBinder == null && shouldTryNwdServices()) {
+                bindNwdSettingService();
+            }
+            if (!nwdBtBound && nwdBtBinder == null) {
+                bindNwdBtService();
+            }
+        }
+    };
+
+    private final Binder nwdAudioCallbackBinder = new Binder() {
+        @Override
+        protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws android.os.RemoteException {
+            if (code == INTERFACE_TRANSACTION) {
+                reply.writeString(DESC_NWD_AUDIO_CB);
+                return true;
+            }
+            if (code == IBinder.FIRST_CALL_TRANSACTION) {
+                data.enforceInterface(DESC_NWD_AUDIO_CB);
+                int type = data.readInt();
+                int value = data.readInt();
+                reply.writeNoException();
+                if (type == NWD_AUDIO_VOLUME && value >= 0) {
+                    if (value > nwdMaxVol) nwdMaxVol = value;
+                    nwdVol = value;
+                    lastObservedNwdVol = value;
+                    callback.onCarVolumeChanged(toVolumePct(value, nwdMaxVol));
+                }
+                return true;
+            }
+            if (code == IBinder.FIRST_CALL_TRANSACTION + 1 || code == IBinder.FIRST_CALL_TRANSACTION + 2) {
+                data.enforceInterface(DESC_NWD_AUDIO_CB);
+                data.readInt();
+                data.readInt();
+                reply.writeNoException();
+                return true;
+            }
+            return super.onTransact(code, data, reply, flags);
+        }
+    };
+
+    private final Binder nwdBtPimCallbackBinder = new Binder() {
+        @Override
+        protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws android.os.RemoteException {
+            if (code == INTERFACE_TRANSACTION) {
+                reply.writeString(DESC_BT_PIM_CB);
+                return true;
+            }
+            if (code == IBinder.FIRST_CALL_TRANSACTION) {
+                // onGetContact(String name, String number)
+                data.enforceInterface(DESC_BT_PIM_CB);
+                data.readString();
+                data.readString();
+                reply.writeNoException();
+                return true;
+            }
+            if (code == IBinder.FIRST_CALL_TRANSACTION + 1) {
+                // onGetCallLog(int type, String name, String number, String extra)
+                data.enforceInterface(DESC_BT_PIM_CB);
+                int type = data.readInt();
+                String name = safeStr(data.readString());
+                String number = safeStr(data.readString());
+                String extra = safeStr(data.readString());
+                reply.writeNoException();
+                if (!nwdCallLogCaptured) {
+                    String display = !name.isEmpty() ? name : number;
+                    if (!display.isEmpty()) {
+                        nwdCallLogCaptured = true;
+                        // NWD call log types: 0=received -> 1, 1=dialed -> 2, 2=missed -> 3
+                        int mappedType = (type == 0) ? 1 : (type == 1 ? 2 : 3);
+                        String dt = !extra.isEmpty()
+                                ? extra
+                                : new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(new Date());
+                        callback.onCarOemCallUpdated(display, dt, mappedType);
+                    }
+                }
+                return true;
+            }
+            if (code == IBinder.FIRST_CALL_TRANSACTION + 2) {
+                // onGetSMS(String address, String body, int type)
+                data.enforceInterface(DESC_BT_PIM_CB);
+                data.readString();
+                data.readString();
+                data.readInt();
+                reply.writeNoException();
+                return true;
+            }
+            if (code == IBinder.FIRST_CALL_TRANSACTION + 3) {
+                // onGetA2dpProgress(int position, int duration)
+                data.enforceInterface(DESC_BT_PIM_CB);
+                int pos = data.readInt();
+                int dur = data.readInt();
+                reply.writeNoException();
+                if (dur > 0) {
+                    long durMs = (dur < 10000) ? dur * 1000L : dur;
+                    long posMs = (pos >= 0 && pos < 10000 && pos * 1000L <= durMs) ? pos * 1000L : Math.max(0L, pos);
+                    oemMediaDurationMs = durMs;
+                    oemMediaPositionMs = Math.min(posMs, durMs);
+                    oemMediaUpdateElapsedMs = SystemClock.elapsedRealtime();
+                    pushOemBtMediaUpdate();
+                }
+                return true;
+            }
+            return super.onTransact(code, data, reply, flags);
+        }
+    };
+
+    private final ServiceConnection nwdSettingConn = new ServiceConnection() {
+        @Override
+        public void onServiceConnected(ComponentName name, IBinder service) {
+            nwdSettingBinder = service;
+            bgExec.execute(() -> {
+                nwdSettingRegisterCallback(service, true);
+                int v = nwdSettingGetAudioParam(service, NWD_AUDIO_VOLUME);
+                if (v >= 0) {
+                    if (v > nwdMaxVol) nwdMaxVol = v;
+                    nwdVol = v;
+                    lastObservedNwdVol = v;
+                    callback.onCarVolumeChanged(toVolumePct(v, nwdMaxVol));
+                }
+            });
+        }
+
+        @Override
+        public void onServiceDisconnected(ComponentName name) {
+            nwdSettingBinder = null;
+            nwdSettingBound = false;
+            if (!destroyed) {
+                mainHandler.postDelayed(reconnectNwdServicesRunnable, 12000L);
+            }
+        }
+    };
+
+    private final ServiceConnection nwdBtConn = new ServiceConnection() {
+        @Override
+        public void onServiceConnected(ComponentName name, IBinder service) {
+            nwdBtBinder = service;
+            refreshNwdStateAsync();
+        }
+
+        @Override
+        public void onServiceDisconnected(ComponentName name) {
+            nwdBtBinder = null;
+            nwdBtBound = false;
+            if (!destroyed) {
+                mainHandler.postDelayed(reconnectNwdServicesRunnable, 12000L);
+            }
+        }
+    };
 
     private final BluetoothProfile.ServiceListener sinkProfileListener =
             new BluetoothProfile.ServiceListener() {
@@ -187,6 +448,7 @@ public final class CarStereoBridge {
                     } else if (profile == PROFILE_A2DP_SINK) {
                         a2dpSinkProxy = proxy;
                         callback.onCarBtTelemetryUpdated();
+                        pushOemBtMediaUpdate();
                     }
                 }
 
@@ -203,14 +465,24 @@ public final class CarStereoBridge {
     private final ContentObserver systemVolumeObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
         @Override
         public void onChange(boolean selfChange) {
+            // Check NWD real MCU volume first!
+            int mcuV = readNwdMcuVolumeSetting();
+            if (mcuV >= 0) {
+                if (mcuV > nwdMaxVol) nwdMaxVol = mcuV;
+                nwdVol = mcuV;
+                if (mcuV != lastObservedNwdVol) {
+                    lastObservedNwdVol = mcuV;
+                    callback.onCarVolumeChanged(toVolumePct(mcuV, nwdMaxVol));
+                }
+                return;
+            }
             if (audioManager == null) return;
             try {
                 int cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
                 int max = Math.max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
                 if (cur != lastObservedMusicVol) {
                     lastObservedMusicVol = cur;
-                    int pct = Math.round((cur * 100f) / max);
-                    callback.onCarVolumeChanged(pct);
+                    callback.onCarVolumeChanged(Math.round((cur * 100f) / max));
                 }
             } catch (Throwable ignored) {}
         }
@@ -223,7 +495,15 @@ public final class CarStereoBridge {
             String act = intent.getAction();
             String low = act.toLowerCase(Locale.US);
 
-            if (ACTION_VOLUME_CHANGED.equals(act) || low.contains("volume")) {
+            if (ACTION_VOLUME_CHANGED.equals(act) || ACTION_NWD_VOL_CHANGED.equals(act) || low.contains("volume")) {
+                int mcuV = readNwdMcuVolumeSetting();
+                if (mcuV >= 0) {
+                    if (mcuV > nwdMaxVol) nwdMaxVol = mcuV;
+                    nwdVol = mcuV;
+                    lastObservedNwdVol = mcuV;
+                    callback.onCarVolumeChanged(toVolumePct(mcuV, nwdMaxVol));
+                    return;
+                }
                 if (audioManager != null) {
                     try {
                         int cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
@@ -231,6 +511,107 @@ public final class CarStereoBridge {
                         lastObservedMusicVol = cur;
                         callback.onCarVolumeChanged(Math.round((cur * 100f) / max));
                     } catch (Throwable ignored) {}
+                }
+                return;
+            }
+
+            // NWD K2401 / K4811 Bluetooth Audio & Phone real-time broadcasts
+            if ("com.bt.ACTION_A2DP_ESTABLISHED".equals(act)) {
+                nwdBtA2dpConnected = true;
+                oemBtKnown = true;
+                oemBtConnected = true;
+                refreshNwdStateAsync();
+                return;
+            }
+            if ("com.bt.ACTION_A2DP_RELEASE".equals(act)) {
+                nwdBtA2dpConnected = false;
+                oemMediaPlaying = false;
+                oemMediaTitle = "";
+                oemMediaArtist = "";
+                oemMediaAlbum = "";
+                oemMediaDurationMs = 0L;
+                oemMediaPositionMs = 0L;
+                if (!nwdBtHfpConnected) {
+                    oemBtConnected = false;
+                    oemBtBatteryPct = -1;
+                    oemBtSignalBars = -1;
+                }
+                callback.onCarBtTelemetryUpdated();
+                pushOemBtMediaUpdate();
+                return;
+            }
+            if ("com.bt.ACTION_HFP_ESTABLISHED".equals(act)) {
+                nwdBtHfpConnected = true;
+                oemBtKnown = true;
+                oemBtConnected = true;
+                refreshNwdStateAsync();
+                return;
+            }
+            if ("com.bt.ACTION_HFP_RELEASE".equals(act)) {
+                nwdBtHfpConnected = false;
+                if (!nwdBtA2dpConnected) {
+                    oemBtConnected = false;
+                    oemBtBatteryPct = -1;
+                    oemBtSignalBars = -1;
+                }
+                callback.onCarBtTelemetryUpdated();
+                return;
+            }
+            if ("com.bt.ACTION_BT_MUSIC_PLAY".equals(act)) {
+                nwdBtA2dpConnected = true;
+                oemBtKnown = true;
+                oemBtConnected = true;
+                oemMediaPlaying = true;
+                oemMediaUpdateElapsedMs = SystemClock.elapsedRealtime();
+                nwdBtQueryId3Async();
+                pushOemBtMediaUpdate();
+                return;
+            }
+            if ("com.bt.ACTION_BT_MUSIC_PAUSE".equals(act)) {
+                oemMediaPlaying = false;
+                pushOemBtMediaUpdate();
+                return;
+            }
+            if ("com.bt.ACTION_AVRCP_ESTABLISHED".equals(act)) {
+                nwdBtA2dpConnected = true;
+                oemBtKnown = true;
+                oemBtConnected = true;
+                nwdBtQueryId3Async();
+                callback.onCarBtTelemetryUpdated();
+                return;
+            }
+            if ("com.bt.ACTION_AVRCP_MUSIC_ID3".equals(act)) {
+                nwdBtA2dpConnected = true;
+                oemBtKnown = true;
+                oemBtConnected = true;
+                String t = safeStr(intent.getStringExtra("extra_avrcp_id3_title"));
+                String a = safeStr(intent.getStringExtra("extra_avrcp_id3_artist"));
+                String al = safeStr(intent.getStringExtra("extra_avrcp_id3_album"));
+                if (!t.isEmpty()) oemMediaTitle = t;
+                if (!a.isEmpty()) oemMediaArtist = a;
+                if (!al.isEmpty()) oemMediaAlbum = al;
+                oemMediaUpdateElapsedMs = SystemClock.elapsedRealtime();
+                pushOemBtMediaUpdate();
+                return;
+            }
+            if ("com.bt.ACTION_BT_INCOMING_NUMBER".equals(act) || "com.bt.ACTION_BT_OUTGOING_NUMBER".equals(act)) {
+                String n = safeStr(intent.getStringExtra("extra_phone_number"));
+                if (!n.isEmpty()) {
+                    nwdPendingCallNum = n;
+                    int cType = act.contains("INCOMING") ? 1 : 2;
+                    String display = !nwdPendingCallName.isEmpty() ? nwdPendingCallName : nwdPendingCallNum;
+                    String dt = new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(new Date());
+                    callback.onCarOemCallUpdated(display, dt, cType);
+                }
+                return;
+            }
+            if ("com.bt.ACTION_BT_INCOMING_NAME".equals(act) || "com.bt.ACTION_BT_OUTGOING_NAME".equals(act)) {
+                String nm = safeStr(intent.getStringExtra("extra_phone_name"));
+                if (!nm.isEmpty()) {
+                    nwdPendingCallName = nm;
+                    int cType = act.contains("INCOMING") ? 1 : 2;
+                    String dt = new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(new Date());
+                    callback.onCarOemCallUpdated(nm, dt, cType);
                 }
                 return;
             }
@@ -251,6 +632,7 @@ public final class CarStereoBridge {
                     oemBtSignalBars = -1;
                 }
                 callback.onCarBtTelemetryUpdated();
+                pushOemBtMediaUpdate();
                 return;
             }
 
@@ -271,7 +653,6 @@ public final class CarStereoBridge {
                 return;
             }
 
-            // Parse generic OEM Car Stereo BT Phone / BT Music / Call intents
             Bundle ex = intent.getExtras();
             if (ex == null) return;
 
@@ -324,6 +705,17 @@ public final class CarStereoBridge {
     }
 
     public void start() {
+        destroyed = false;
+        int maxMcu = readIntSetting(NWD_SETTING_MCU_MAX_VOL, -1);
+        if (maxMcu >= 10 && maxMcu <= 100) {
+            nwdMaxVol = maxMcu;
+        }
+        int curMcu = readNwdMcuVolumeSetting();
+        if (curMcu >= 0) {
+            if (curMcu > nwdMaxVol) nwdMaxVol = curMcu;
+            nwdVol = curMcu;
+            lastObservedNwdVol = curMcu;
+        }
         if (audioManager != null) {
             try {
                 lastObservedMusicVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
@@ -331,55 +723,163 @@ public final class CarStereoBridge {
         }
         registerReceivers();
         initCarSinkProfiles();
+        if (shouldTryNwdServices()) {
+            bindNwdSettingService();
+        }
+        bindNwdBtService();
     }
 
     public void destroy() {
+        destroyed = true;
+        mainHandler.removeCallbacks(reconnectNwdServicesRunnable);
         unregisterReceivers();
         closeCarSinkProfiles();
+        unbindNwdSettingService();
+        unbindNwdBtService();
+    }
+
+    public int getCurrentVolumePct() {
+        int mcuV = (nwdVol >= 0) ? nwdVol : readNwdMcuVolumeSetting();
+        if (mcuV >= 0) {
+            if (mcuV > nwdMaxVol) nwdMaxVol = mcuV;
+            return toVolumePct(mcuV, nwdMaxVol);
+        }
+        if (audioManager != null) {
+            try {
+                int cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                int max = Math.max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                return Math.round((cur * 100f) / max);
+            } catch (Throwable ignored) {}
+        }
+        return -1;
     }
 
     // -------------------------------------------------------------------------
-    // 1. Multi-Layer Car Stereo Volume Engine (AudioManager + MCU Fallback, Zero Double-Step)
+    // 1. Universal Car Stereo Volume Engine (NWD MCU + All OEMs + AudioManager)
     // -------------------------------------------------------------------------
 
     public int adjustVolume(boolean up) {
+        int delta = up ? 1 : -1;
+
+        // Path A: NWD K2401 / K4811 / K2501 / K2001 real MCU volume!
+        // Android STREAM_MUSIC is locked at max on NWD; real volume lives in SettingService (param 14) / mcu_system_volume.
+        int mcuBefore = readNwdMcuVolumeSetting();
+        if (mcuBefore >= 0) {
+            if (mcuBefore > nwdMaxVol) nwdMaxVol = mcuBefore;
+            nwdVol = mcuBefore;
+        }
+        if (nwdSettingBinder != null || platform == Platform.NWD || mcuBefore >= 0) {
+            int baseVol = (nwdVol >= 0) ? nwdVol : (mcuBefore >= 0 ? mcuBefore : Math.max(1, nwdMaxVol / 2));
+            final int targetVol = Math.max(0, Math.min(nwdMaxVol, baseVol + delta));
+            final IBinder binder = nwdSettingBinder;
+
+            if (binder != null) {
+                nwdVol = targetVol;
+                lastObservedNwdVol = targetVol;
+                bgExec.execute(() -> {
+                    boolean ok = nwdSettingSetAudioParam(binder, NWD_AUDIO_VOLUME, targetVol);
+                    if (!ok) {
+                        sendNwdMcuVolumeKey(up);
+                    }
+                    try {
+                        appCtx.sendBroadcast(new Intent(ACTION_NWD_VOL_DISPLAY));
+                    } catch (Throwable ignored) {}
+                });
+                // Verify MCU volume actually moved; if SettingService ignored our UID, auto-fallback to MCU frame!
+                if (mcuBefore >= 0 && targetVol != mcuBefore) {
+                    final int expectedBefore = mcuBefore;
+                    mainHandler.postDelayed(() -> {
+                        int check = readNwdMcuVolumeSetting();
+                        if (check == expectedBefore) {
+                            sendNwdMcuVolumeKey(up);
+                            dispatchMediaKeyVolume(up);
+                        } else if (check >= 0) {
+                            nwdVol = check;
+                            lastObservedNwdVol = check;
+                            callback.onCarVolumeChanged(toVolumePct(check, nwdMaxVol));
+                        }
+                    }, 220L);
+                }
+                return toVolumePct(targetVol, nwdMaxVol);
+            } else {
+                // Not bound to SettingService: send stock NWD 9-byte MCU frame (same as com.nwd.statusbarbottom!)
+                sendNwdMcuVolumeKey(up);
+                bindNwdSettingService();
+                final int expectedBefore = mcuBefore;
+                mainHandler.postDelayed(() -> {
+                    int after = readNwdMcuVolumeSetting();
+                    if (after >= 0 && after != expectedBefore) {
+                        if (after > nwdMaxVol) nwdMaxVol = after;
+                        nwdVol = after;
+                        lastObservedNwdVol = after;
+                        callback.onCarVolumeChanged(toVolumePct(after, nwdMaxVol));
+                    } else {
+                        // Fallback for NWD builds that only accept AudioManager volume keys
+                        dispatchMediaKeyVolume(up);
+                        if (audioManager != null) {
+                            try {
+                                audioManager.adjustStreamVolume(
+                                        AudioManager.STREAM_MUSIC,
+                                        up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER,
+                                        AudioManager.FLAG_SHOW_UI);
+                            } catch (Throwable ignored) {}
+                        }
+                        mainHandler.postDelayed(() -> {
+                            int after2 = readNwdMcuVolumeSetting();
+                            if (after2 >= 0) {
+                                nwdVol = after2;
+                                lastObservedNwdVol = after2;
+                                callback.onCarVolumeChanged(toVolumePct(after2, nwdMaxVol));
+                            }
+                        }, 180L);
+                    }
+                }, 220L);
+                return toVolumePct(targetVol, nwdMaxVol);
+            }
+        }
+
+        // Path B: All other Android Car Stereos (FYT/SYU, Topway TS, XYAuto, Microntek, QF, KSW, Generic)
         int dir = up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER;
         int beforeMusic = -1;
         int maxMusic = 15;
         int afterMusic = -1;
+        boolean fixedVolume = false;
 
         if (audioManager != null) {
             try {
+                fixedVolume = audioManager.isVolumeFixed();
                 maxMusic = Math.max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
                 beforeMusic = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
 
-                // Step 1: Official suggested-stream volume with FLAG_SHOW_UI so Topway/FYT/AOSP
-                // AudioService + MCU volume overlays intercept and update hardware volume cleanly.
-                audioManager.adjustSuggestedStreamVolume(
-                        dir,
-                        AudioManager.USE_DEFAULT_STREAM_TYPE,
-                        AudioManager.FLAG_SHOW_UI);
-                afterMusic = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                if (!fixedVolume) {
+                    audioManager.adjustSuggestedStreamVolume(
+                            dir,
+                            AudioManager.USE_DEFAULT_STREAM_TYPE,
+                            AudioManager.FLAG_SHOW_UI);
+                    afterMusic = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
 
-                // Step 2: If suggested stream didn't adjust STREAM_MUSIC, try STREAM_MUSIC directly.
-                int desired = Math.max(0, Math.min(maxMusic, beforeMusic + (up ? 1 : -1)));
-                if (afterMusic == beforeMusic) {
-                    audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI);
-                    afterMusic = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
-                }
-                if (afterMusic == beforeMusic && desired != beforeMusic) {
-                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, desired, AudioManager.FLAG_SHOW_UI);
-                    afterMusic = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                    int desired = Math.max(0, Math.min(maxMusic, beforeMusic + delta));
+                    if (afterMusic == beforeMusic) {
+                        audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI);
+                        afterMusic = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                    }
+                    if (afterMusic == beforeMusic && desired != beforeMusic) {
+                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, desired, AudioManager.FLAG_SHOW_UI);
+                        afterMusic = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                    }
+                } else {
+                    afterMusic = beforeMusic;
                 }
             } catch (Throwable ignored) {}
         }
 
-        boolean androidStreamMoved = (beforeMusic >= 0 && afterMusic >= 0 && afterMusic != beforeMusic);
+        boolean androidStreamMoved = (!fixedVolume && beforeMusic >= 0 && afterMusic >= 0 && afterMusic != beforeMusic);
         boolean atBoundary = (beforeMusic >= 0 && ((up && beforeMusic >= maxMusic) || (!up && beforeMusic <= 0)));
 
-        // Step 3: On MCU-master Chinese head units where Android STREAM_MUSIC is locked/ignored
-        // (including units fixed at max 15/15 while MCU amp is separate), dispatch hardware key + OEM MCU broadcast.
-        if (!androidStreamMoved && (!atBoundary || platform != Platform.GENERIC_CAR)) {
+        // If Android STREAM_MUSIC is locked/fixed (common on MCU-master car stereos), dispatch via
+        // AudioManager media key + platform-specific OEM MCU volume broadcast!
+        if (!androidStreamMoved && (fixedVolume || !atBoundary || platform != Platform.GENERIC_CAR)) {
+            dispatchMediaKeyVolume(up);
             dispatchCarStereoMcuVolumeAsync(up);
         }
 
@@ -390,26 +890,37 @@ public final class CarStereoBridge {
         return -1;
     }
 
+    private void dispatchMediaKeyVolume(boolean up) {
+        if (audioManager == null) return;
+        try {
+            int code = up ? KeyEvent.KEYCODE_VOLUME_UP : KeyEvent.KEYCODE_VOLUME_DOWN;
+            long now = SystemClock.uptimeMillis();
+            audioManager.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0));
+            audioManager.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0));
+        } catch (Throwable ignored) {}
+    }
+
+    private void sendNwdMcuVolumeKey(boolean up) {
+        try {
+            byte key = up ? NWD_MCU_KEY_VOL_UP : NWD_MCU_KEY_VOL_DOWN;
+            byte[] frame = {(byte) 0xF0, 6, 1, 1, 0, 0, 0, key, 0};
+            byte sum = 0;
+            for (int i = 1; i < frame.length - 1; i++) sum += frame[i];
+            frame[frame.length - 1] = sum;
+            Intent intent = new Intent(ACTION_NWD_EMU_MCU);
+            intent.putExtra("protocal", frame);
+            appCtx.sendBroadcast(intent);
+        } catch (Throwable ignored) {}
+    }
+
     private void dispatchCarStereoMcuVolumeAsync(final boolean up) {
-        final int keyCode = up ? KeyEvent.KEYCODE_VOLUME_UP : KeyEvent.KEYCODE_VOLUME_DOWN;
         bgExec.execute(() -> {
-            boolean keyInjected = false;
-            try {
-                Instrumentation inst = new Instrumentation();
-                inst.sendKeyDownUpSync(keyCode);
-                keyInjected = true;
-            } catch (Throwable ignored) {}
-
-            if (!keyInjected) {
-                try {
-                    Process p = Runtime.getRuntime().exec(new String[]{"input", "keyevent", String.valueOf(keyCode)});
-                    p.waitFor();
-                } catch (Throwable ignored) {}
-            }
-
-            // Send ONLY the detected head-unit platform's MCU volume broadcast (never spam other vendors)
             try {
                 switch (platform) {
+                    case NWD: {
+                        sendNwdMcuVolumeKey(up);
+                        break;
+                    }
                     case MICRONTEK: {
                         Intent i = new Intent("com.microntek.irkeyDown");
                         i.putExtra("keyCode", up ? 273 : 281);
@@ -434,6 +945,12 @@ public final class CarStereoBridge {
                                 : "com.ts.MainUI.VOLUME_DOWN"));
                         break;
                     }
+                    case QF: {
+                        appCtx.sendBroadcast(new Intent(up
+                                ? "com.qf.action.VOLUME_UP"
+                                : "com.qf.action.VOLUME_DOWN"));
+                        break;
+                    }
                     case KSW: {
                         appCtx.sendBroadcast(new Intent(up
                                 ? "com.wits.ksw.VOLUME_UP"
@@ -441,6 +958,8 @@ public final class CarStereoBridge {
                         break;
                     }
                     default: {
+                        // Also try NWD MCU frame harmlessly on unidentified Chinese stereos (ignored if no NWD kernel)
+                        sendNwdMcuVolumeKey(up);
                         appCtx.sendBroadcast(new Intent(up
                                 ? "android.intent.action.VOLUME_UP"
                                 : "android.intent.action.VOLUME_DOWN"));
@@ -449,22 +968,179 @@ public final class CarStereoBridge {
                 }
             } catch (Throwable ignored) {}
 
-            // Re-sync actual AudioManager level after MCU processes key
-            if (audioManager != null) {
-                mainHandler.postDelayed(() -> {
-                    try {
-                        int cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
-                        int max = Math.max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
-                        lastObservedMusicVol = cur;
-                        callback.onCarVolumeChanged(Math.round((cur * 100f) / max));
-                    } catch (Throwable ignored) {}
-                }, 120L);
-            }
+            mainHandler.postDelayed(() -> {
+                int pct = getCurrentVolumePct();
+                if (pct >= 0) {
+                    callback.onCarVolumeChanged(pct);
+                }
+            }, 160L);
         });
     }
 
     // -------------------------------------------------------------------------
-    // 2. Car Stereo Bluetooth Sink Profiles (HEADSET_CLIENT=16, A2DP_SINK=11) + OEM State
+    // 2. Native Car Stereo Bluetooth Audio (NWD BTFeature + A2DP Sink + OEM BT)
+    // -------------------------------------------------------------------------
+
+    public void refreshNwdStateAsync() {
+        final IBinder bt = nwdBtBinder;
+        if (bt == null) {
+            bindNwdBtService();
+            return;
+        }
+        bgExec.execute(() -> {
+            nwdBtRegisterPimCallback(bt, true);
+            boolean a2dp = nwdBtCallBool(bt, TX_BT_IS_CONNECT_A2DP);
+            boolean hfp = nwdBtCallBool(bt, TX_BT_IS_CONNECT_HFP);
+            boolean playing = nwdBtCallBool(bt, TX_BT_IS_MUSIC_PLAYING);
+            String devName = nwdBtGetConnectedDeviceName(bt);
+
+            nwdBtA2dpConnected = a2dp;
+            nwdBtHfpConnected = hfp;
+            oemBtKnown = true;
+            oemBtConnected = a2dp || hfp;
+            if (!devName.isEmpty()) {
+                oemBtDeviceName = devName;
+            }
+            if (a2dp) {
+                oemMediaPlaying = playing;
+                nwdBtCallVoid(bt, TX_BT_QUERY_A2DP_ID3);
+            } else {
+                oemMediaPlaying = false;
+            }
+            if (hfp && !nwdCallLogCaptured) {
+                nwdBtCallBool(bt, TX_BT_GET_CALL_LOG);
+            }
+            callback.onCarBtTelemetryUpdated();
+            pushOemBtMediaUpdate();
+        });
+    }
+
+    private void nwdBtQueryId3Async() {
+        final IBinder bt = nwdBtBinder;
+        if (bt == null) return;
+        bgExec.execute(() -> nwdBtCallVoid(bt, TX_BT_QUERY_A2DP_ID3));
+    }
+
+    @SuppressLint("MissingPermission")
+    public boolean isBtAudioAvailable() {
+        if (nwdBtA2dpConnected) return true;
+        if (oemMediaPlaying || !oemMediaTitle.isEmpty()) return true;
+        if (hasBluetoothPermission() && a2dpSinkProxy != null) {
+            try {
+                List<BluetoothDevice> devs = a2dpSinkProxy.getConnectedDevices();
+                if (devs != null && !devs.isEmpty()) return true;
+            } catch (Throwable ignored) {}
+        }
+        return oemBtConnected && !getActiveBtMusicPackage().isEmpty();
+    }
+
+    @SuppressLint("MissingPermission")
+    public BtAudioSnapshot getBtAudioSnapshot() {
+        BtAudioSnapshot s = new BtAudioSnapshot();
+        boolean a2dpSinkConn = false;
+        String sinkDevName = "";
+        if (hasBluetoothPermission() && a2dpSinkProxy != null) {
+            try {
+                List<BluetoothDevice> devs = a2dpSinkProxy.getConnectedDevices();
+                if (devs != null && !devs.isEmpty()) {
+                    a2dpSinkConn = true;
+                    sinkDevName = safeDevName(devs.get(0));
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        s.available = nwdBtA2dpConnected || a2dpSinkConn || oemMediaPlaying || !oemMediaTitle.isEmpty()
+                || (oemBtConnected && !getActiveBtMusicPackage().isEmpty());
+        if (!s.available) return s;
+
+        s.playing = oemMediaPlaying;
+        s.deviceName = !oemBtDeviceName.isEmpty() ? oemBtDeviceName : sinkDevName;
+        s.title = !oemMediaTitle.isEmpty() ? oemMediaTitle : "Bluetooth Audio";
+        if (!oemMediaArtist.isEmpty()) {
+            s.artist = oemMediaArtist;
+        } else if (!s.deviceName.isEmpty()) {
+            s.artist = s.playing ? s.deviceName : (s.deviceName + " - Tap Play");
+        } else {
+            s.artist = s.playing ? "Connected Phone" : "Tap Play to start Bluetooth music";
+        }
+        s.album = !oemMediaAlbum.isEmpty() ? oemMediaAlbum : "Bluetooth Audio";
+        s.packageName = getActiveBtMusicPackage();
+        s.positionMs = oemMediaPositionMs;
+        s.durationMs = oemMediaDurationMs;
+        s.updateElapsedMs = oemMediaUpdateElapsedMs;
+        return s;
+    }
+
+    /**
+     * Controls Bluetooth Audio directly from DriveOS's Media Player (Play / Pause / Next / Prev).
+     * On NWD K2401/K4811: claims MCU BT Music audio source (APP_ID_BT_MUSIC=15), unmutes BT audio,
+     * sends BTFeature.playControl, and requests live ID3 metadata.
+     * Returns true if handled via native Car Stereo BT Binder (no duplicate media key needed).
+     */
+    public boolean controlBluetoothAudio(final int action) {
+        final IBinder bt = nwdBtBinder;
+        if (bt != null) {
+            final int cmd;
+            if (action == NativeBridge.ACTION_MEDIA_PREV) {
+                cmd = NWD_BT_CMD_PREV;
+            } else if (action == NativeBridge.ACTION_MEDIA_NEXT) {
+                cmd = NWD_BT_CMD_NEXT;
+            } else {
+                cmd = oemMediaPlaying ? NWD_BT_CMD_PAUSE : NWD_BT_CMD_PLAY;
+            }
+
+            if (cmd == NWD_BT_CMD_PLAY || cmd == NWD_BT_CMD_FORCE_PLAY) {
+                oemMediaPlaying = true;
+            } else if (cmd == NWD_BT_CMD_PAUSE) {
+                oemMediaPlaying = false;
+            }
+            oemMediaUpdateElapsedMs = SystemClock.elapsedRealtime();
+
+            bgExec.execute(() -> {
+                if (cmd != NWD_BT_CMD_PAUSE) {
+                    claimNwdBtMusicSource();
+                    nwdBtSetMusicMute(bt, false);
+                }
+                nwdBtPlayControl(bt, cmd);
+                nwdBtCallVoid(bt, TX_BT_QUERY_A2DP_ID3);
+            });
+            pushOemBtMediaUpdate();
+            return true;
+        }
+
+        // Non-NWD Car Stereos (FYT/SYU, Topway TS, XYAuto, Microntek, AOSP Car):
+        sendOemMediaControl(action);
+        return false;
+    }
+
+    private void claimNwdBtMusicSource() {
+        try {
+            Intent in = new Intent(ACTION_NWD_APP_IN_OUT);
+            in.putExtra("extra_app_id", NWD_APP_ID_BT_MUSIC);
+            in.putExtra("extra_app_operation", 1);
+            in.putExtra("extra_app_event", 0);
+            appCtx.sendBroadcast(in);
+        } catch (Throwable ignored) {}
+    }
+
+    private void pushOemBtMediaUpdate() {
+        BtAudioSnapshot s = getBtAudioSnapshot();
+        if (s.available) {
+            callback.onCarOemMediaUpdated(
+                    s.title,
+                    s.artist,
+                    s.album,
+                    s.packageName,
+                    s.playing,
+                    s.positionMs,
+                    s.durationMs);
+        } else {
+            callback.onCarOemMediaUpdated("", "", "", "", false, 0L, 0L);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. Car Stereo Bluetooth Sink Profiles (HEADSET_CLIENT=16, A2DP_SINK=11) + OEM State
     // -------------------------------------------------------------------------
 
     @SuppressLint("MissingPermission")
@@ -498,23 +1174,19 @@ public final class CarStereoBridge {
         } catch (Throwable ignored) {}
     }
 
-    public static final class BtSnapshot {
-        public boolean connected;
-        public String deviceName = "";
-        public int batteryPct = -1;
-        public int signalBars = -1;
-        public BluetoothDevice device;
-    }
-
-    /**
-     * Queries Car Head Unit Sink Profiles (HEADSET_CLIENT=16 & A2DP_SINK=11) + live OEM BT state
-     * (broadcasts, Settings.System/Global, SystemProperties, and OEM BT app notifications).
-     */
     @SuppressLint("MissingPermission")
     public BtSnapshot queryCarStereoBluetooth() {
         BtSnapshot out = new BtSnapshot();
 
-        // 1. Official Android Car HEADSET_CLIENT (16) -> gives connected phone + real HFP battery & cellular signal!
+        // 0. Live NWD BTFeature hardware service (K2401 / K4811)
+        if (nwdBtA2dpConnected || nwdBtHfpConnected) {
+            out.connected = true;
+            if (!oemBtDeviceName.isEmpty()) {
+                out.deviceName = oemBtDeviceName;
+            }
+        }
+
+        // 1. Official Android Car HEADSET_CLIENT (16) -> connected phone + real HFP battery & cellular signal!
         if (hasBluetoothPermission() && hfpClientProxy != null) {
             try {
                 List<BluetoothDevice> devs = hfpClientProxy.getConnectedDevices();
@@ -522,26 +1194,26 @@ public final class CarStereoBridge {
                     BluetoothDevice d = devs.get(0);
                     out.device = d;
                     out.connected = true;
-                    out.deviceName = safeDevName(d);
+                    if (out.deviceName.isEmpty()) out.deviceName = safeDevName(d);
                     readHfpClientAgEvents(hfpClientProxy, d, out);
                 }
             } catch (Throwable ignored) {}
         }
 
         // 2. Official Android Car A2DP_SINK (11) -> connected phone streaming Bluetooth audio!
-        if (!out.connected && hasBluetoothPermission() && a2dpSinkProxy != null) {
+        if (out.device == null && hasBluetoothPermission() && a2dpSinkProxy != null) {
             try {
                 List<BluetoothDevice> devs = a2dpSinkProxy.getConnectedDevices();
                 if (devs != null && !devs.isEmpty()) {
                     BluetoothDevice d = devs.get(0);
                     out.device = d;
                     out.connected = true;
-                    out.deviceName = safeDevName(d);
+                    if (out.deviceName.isEmpty()) out.deviceName = safeDevName(d);
                 }
             } catch (Throwable ignored) {}
         }
 
-        // 3. Merge live OEM Car Stereo Bluetooth broadcast cache (FYT, Topway, XYAuto, MTC, Goodocom)
+        // 3. Merge live OEM Car Stereo Bluetooth broadcast cache
         if (oemBtKnown && oemBtConnected) {
             out.connected = true;
             if (out.deviceName.isEmpty() && !oemBtDeviceName.isEmpty()) {
@@ -555,7 +1227,7 @@ public final class CarStereoBridge {
             }
         }
 
-        // 4. Probe read-only OEM SystemProperties & Settings.System/Global (works immediately on boot!)
+        // 4. Probe read-only OEM SystemProperties & Settings.System/Global
         probeOemSettingsAndProps(out);
 
         // 5. Fallback: inspect ongoing notification posted by the car stereo's OEM Bluetooth Phone app
@@ -594,7 +1266,6 @@ public final class CarStereoBridge {
     }
 
     private void probeOemSettingsAndProps(BtSnapshot out) {
-        // Check common Chinese Android Car Stereo Settings.System / Settings.Global keys
         String[] connKeys = {"bt_connect_state", "bt_state", "syu_bt_connect", "ts_bt_connect", "xy_bt_connect"};
         String[] nameKeys = {"bt_device_name", "bt_phone_name", "bt_connect_name", "syu_bt_name", "ts_bt_name"};
         String[] batKeys = {"bt_battery", "bt_battery_level", "phone_battery"};
@@ -639,7 +1310,6 @@ public final class CarStereoBridge {
             }
         }
 
-        // Read-only SystemProperties check (FYT / SYU / Topway / XYAuto)
         if (!out.connected) {
             String pConn = getSystemProperty("sys.bt.connect");
             if (pConn.isEmpty()) pConn = getSystemProperty("persist.syu.bt.connect");
@@ -658,10 +1328,14 @@ public final class CarStereoBridge {
         }
     }
 
-    /**
-     * Probes OEM Car Stereo Bluetooth Phone call-log ContentProviders when standard CallLog is empty.
-     */
     public boolean queryOemLastCallFallback() {
+        // Trigger NWD BTFeature call-log callback if bound
+        final IBinder bt = nwdBtBinder;
+        if (bt != null && (nwdBtHfpConnected || nwdBtA2dpConnected)) {
+            nwdCallLogCaptured = false;
+            bgExec.execute(() -> nwdBtCallBool(bt, TX_BT_GET_CALL_LOG));
+        }
+
         for (String uriStr : OEM_CALLLOG_URIS) {
             Cursor c = null;
             try {
@@ -691,10 +1365,6 @@ public final class CarStereoBridge {
         return false;
     }
 
-    /**
-     * Forwards Play/Pause/Prev/Next commands to the head unit's OEM BT Music service when no
-     * standard Android MediaSession owns playback.
-     */
     public void sendOemMediaControl(int action) {
         try {
             int keyCode = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
@@ -732,7 +1402,6 @@ public final class CarStereoBridge {
                     break;
             }
 
-            // Standard AVRCP / media button broadcast fallback targeted to active BT Music app
             String btMusic = getActiveBtMusicPackage();
             if (!btMusic.isEmpty()) {
                 long now = SystemClock.uptimeMillis();
@@ -747,6 +1416,220 @@ public final class CarStereoBridge {
                 appCtx.sendBroadcast(up);
             }
         } catch (Throwable ignored) {}
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. Raw Binder Clients for NWD SettingService & NWD BTFeature (Zero External JARs)
+    // -------------------------------------------------------------------------
+
+    private boolean shouldTryNwdServices() {
+        return platform == Platform.NWD
+                || readNwdMcuVolumeSetting() >= 0
+                || isPkgInstalled(appCtx.getPackageManager(), NWD_SETTING_PKG);
+    }
+
+    private void bindNwdSettingService() {
+        if (destroyed || nwdSettingBound || nwdSettingBinder != null) return;
+        try {
+            Intent intent = new Intent();
+            intent.setClassName(NWD_SETTING_PKG, NWD_SETTING_CLS);
+            try { appCtx.startService(intent); } catch (Throwable ignored) {}
+            nwdSettingBound = appCtx.bindService(intent, nwdSettingConn, Context.BIND_AUTO_CREATE);
+        } catch (Throwable ignored) {
+            nwdSettingBound = false;
+        }
+    }
+
+    private void unbindNwdSettingService() {
+        IBinder b = nwdSettingBinder;
+        nwdSettingBinder = null;
+        if (b != null) {
+            nwdSettingRegisterCallback(b, false);
+        }
+        if (nwdSettingBound) {
+            try { appCtx.unbindService(nwdSettingConn); } catch (Throwable ignored) {}
+            nwdSettingBound = false;
+        }
+    }
+
+    private void bindNwdBtService() {
+        if (destroyed || nwdBtBound || nwdBtBinder != null) return;
+        try {
+            Intent implicit = new Intent(ACTION_NWD_BT_SERVICE);
+            List<ResolveInfo> list = appCtx.getPackageManager().queryIntentServices(implicit, 0);
+            if (list == null || list.isEmpty() || list.get(0).serviceInfo == null) return;
+            ServiceInfo si = list.get(0).serviceInfo;
+            Intent explicit = new Intent(implicit);
+            explicit.setComponent(new ComponentName(si.packageName, si.name));
+            try { appCtx.startService(explicit); } catch (Throwable ignored) {}
+            nwdBtBound = appCtx.bindService(explicit, nwdBtConn, Context.BIND_AUTO_CREATE);
+        } catch (Throwable ignored) {
+            nwdBtBound = false;
+        }
+    }
+
+    private void unbindNwdBtService() {
+        IBinder b = nwdBtBinder;
+        nwdBtBinder = null;
+        if (b != null) {
+            nwdBtRegisterPimCallback(b, false);
+        }
+        if (nwdBtBound) {
+            try { appCtx.unbindService(nwdBtConn); } catch (Throwable ignored) {}
+            nwdBtBound = false;
+        }
+    }
+
+    private boolean nwdSettingSetAudioParam(IBinder binder, int type, int value) {
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(DESC_NWD_SETTING);
+            data.writeInt(type);
+            data.writeInt(value);
+            if (binder.transact(TX_NWD_SET_AUDIO_PARAM, data, reply, 0)) {
+                reply.readException();
+                return true;
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            data.recycle();
+            reply.recycle();
+        }
+        return false;
+    }
+
+    private int nwdSettingGetAudioParam(IBinder binder, int type) {
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(DESC_NWD_SETTING);
+            data.writeInt(type);
+            if (binder.transact(TX_NWD_GET_AUDIO_PARAM, data, reply, 0)) {
+                reply.readException();
+                return reply.readInt();
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            data.recycle();
+            reply.recycle();
+        }
+        return -1;
+    }
+
+    private void nwdSettingRegisterCallback(IBinder binder, boolean register) {
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(DESC_NWD_SETTING);
+            data.writeStrongBinder(nwdAudioCallbackBinder);
+            binder.transact(register ? TX_NWD_REG_AUDIO_CB : TX_NWD_UNREG_AUDIO_CB, data, reply, 0);
+            reply.readException();
+        } catch (Throwable ignored) {
+        } finally {
+            data.recycle();
+            reply.recycle();
+        }
+    }
+
+    private void nwdBtRegisterPimCallback(IBinder binder, boolean register) {
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(DESC_BT_FEATURE);
+            data.writeStrongBinder(nwdBtPimCallbackBinder);
+            binder.transact(register ? TX_BT_REG_PIM_CB : TX_BT_UNREG_PIM_CB, data, reply, 0);
+            reply.readException();
+        } catch (Throwable ignored) {
+        } finally {
+            data.recycle();
+            reply.recycle();
+        }
+    }
+
+    private boolean nwdBtCallBool(IBinder binder, int txCode) {
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(DESC_BT_FEATURE);
+            if (binder.transact(txCode, data, reply, 0)) {
+                reply.readException();
+                return reply.readInt() != 0;
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            data.recycle();
+            reply.recycle();
+        }
+        return false;
+    }
+
+    private void nwdBtCallVoid(IBinder binder, int txCode) {
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(DESC_BT_FEATURE);
+            if (binder.transact(txCode, data, reply, 0)) {
+                reply.readException();
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            data.recycle();
+            reply.recycle();
+        }
+    }
+
+    private void nwdBtPlayControl(IBinder binder, int cmd) {
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(DESC_BT_FEATURE);
+            data.writeInt(cmd);
+            if (binder.transact(TX_BT_PLAY_CONTROL, data, reply, 0)) {
+                reply.readException();
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            data.recycle();
+            reply.recycle();
+        }
+    }
+
+    private void nwdBtSetMusicMute(IBinder binder, boolean mute) {
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(DESC_BT_FEATURE);
+            data.writeInt(mute ? 1 : 0);
+            if (binder.transact(TX_BT_SET_MUSIC_MUTE, data, reply, 0)) {
+                reply.readException();
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            data.recycle();
+            reply.recycle();
+        }
+    }
+
+    private String nwdBtGetConnectedDeviceName(IBinder binder) {
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(DESC_BT_FEATURE);
+            if (binder.transact(TX_BT_GET_CONNECT_DEV, data, reply, 0)) {
+                reply.readException();
+                if (reply.readInt() != 0) {
+                    String address = safeStr(reply.readString());
+                    String name = safeStr(reply.readString());
+                    return !name.isEmpty() ? name : address;
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            data.recycle();
+            reply.recycle();
+        }
+        return "";
     }
 
     // -------------------------------------------------------------------------
@@ -775,7 +1658,6 @@ public final class CarStereoBridge {
             int st = firstIntExtra(ex, -1, "connect_state", "bt_state", "state", "status");
             if (st >= 0) {
                 oemBtKnown = true;
-                // On most OEM BT stacks: 0 = disconnected, 1/2/3/4/5 = connected/talking/ringing
                 oemBtConnected = (st >= 1);
                 if (!oemBtConnected) {
                     oemBtBatteryPct = -1;
@@ -817,9 +1699,9 @@ public final class CarStereoBridge {
     }
 
     private void parseOemMusicExtras(Bundle ex) {
-        String title = firstStringExtra(ex, "title", "track", "song", "music_title", "bt_title", "name");
-        String artist = firstStringExtra(ex, "artist", "singer", "music_artist", "bt_artist");
-        String album = firstStringExtra(ex, "album", "music_album", "bt_album");
+        String title = firstStringExtra(ex, "extra_avrcp_id3_title", "title", "track", "song", "music_title", "bt_title", "name");
+        String artist = firstStringExtra(ex, "extra_avrcp_id3_artist", "artist", "singer", "music_artist", "bt_artist");
+        String album = firstStringExtra(ex, "extra_avrcp_id3_album", "album", "music_album", "bt_album");
 
         boolean hasPlayField = ex.containsKey("playing") || ex.containsKey("is_playing")
                 || ex.containsKey("play_state") || ex.containsKey("state");
@@ -836,7 +1718,7 @@ public final class CarStereoBridge {
         long dur = firstLongExtra(ex, -1L, "duration", "total_time", "total");
         long pos = firstLongExtra(ex, -1L, "position", "cur_time", "current");
 
-        // Also unpack AOSP Car AVRCP-Controller MediaMetadata & PlaybackState parcelables
+        // Unpack AOSP Car AVRCP-Controller MediaMetadata & PlaybackState parcelables safely
         try {
             Object metaObj = ex.get("android.bluetooth.avrcp-controller.profile.extra.METADATA");
             if (!(metaObj instanceof MediaMetadata)) {
@@ -875,20 +1757,14 @@ public final class CarStereoBridge {
         oemMediaPlaying = playing;
         if (dur > 0L) oemMediaDurationMs = (dur < 10000L) ? dur * 1000L : dur;
         if (pos >= 0L) oemMediaPositionMs = (oemMediaDurationMs > 0L && pos < 10000L && pos * 1000L <= oemMediaDurationMs) ? pos * 1000L : pos;
+        oemMediaUpdateElapsedMs = SystemClock.elapsedRealtime();
 
-        callback.onCarOemMediaUpdated(
-                oemMediaTitle,
-                oemMediaArtist,
-                oemMediaAlbum.isEmpty() ? "Bluetooth Audio" : oemMediaAlbum,
-                getActiveBtMusicPackage(),
-                oemMediaPlaying,
-                oemMediaPositionMs,
-                oemMediaDurationMs);
+        pushOemBtMediaUpdate();
     }
 
     private void parseOemCallExtras(Bundle ex) {
-        String num = firstStringExtra(ex, "number", "phone_number", "call_number", "tel");
-        String cname = firstStringExtra(ex, "caller_name", "call_name", "contact_name");
+        String num = firstStringExtra(ex, "extra_phone_number", "number", "phone_number", "call_number", "tel");
+        String cname = firstStringExtra(ex, "extra_phone_name", "caller_name", "call_name", "contact_name");
         String display = !cname.isEmpty() ? cname : num;
         if (display.isEmpty()) return;
         int type = firstIntExtra(ex, 1, "call_type", "direction");
@@ -934,6 +1810,19 @@ public final class CarStereoBridge {
             } catch (Throwable ignored) {}
             volumeObserverRegistered = false;
         }
+    }
+
+    private int readNwdMcuVolumeSetting() {
+        try {
+            return Settings.System.getInt(appCtx.getContentResolver(), NWD_SETTING_MCU_VOL, -1);
+        } catch (Throwable ignored) {
+            return -1;
+        }
+    }
+
+    private static int toVolumePct(int cur, int max) {
+        int m = Math.max(1, max);
+        return Math.max(0, Math.min(100, Math.round((cur * 100f) / m)));
     }
 
     private boolean hasBluetoothPermission() {
@@ -992,19 +1881,41 @@ public final class CarStereoBridge {
 
     private static Platform detectPlatform(Context ctx) {
         PackageManager pm = ctx.getPackageManager();
-        if (isPkgInstalled(pm, "com.syu.ms") || isPkgInstalled(pm, "com.syu.bt") || isPkgInstalled(pm, "com.fyt.bt")) {
+        try {
+            if (Settings.System.getInt(ctx.getContentResolver(), NWD_SETTING_MCU_VOL, -1) >= 0) {
+                return Platform.NWD;
+            }
+        } catch (Throwable ignored) {}
+        if (isPkgInstalled(pm, NWD_SETTING_PKG)
+                || isPkgInstalled(pm, "com.nwd.android.phone")
+                || isPkgInstalled(pm, "com.nwd.bt.music")
+                || isPkgInstalled(pm, "com.nwd.radio")
+                || isPkgInstalled(pm, "com.nwd.bt")
+                || isPkgInstalled(pm, "com.nwd.statusbarbottom")
+                || isPkgInstalled(pm, "nwd.launcher.default")) {
+            return Platform.NWD;
+        }
+        if (isPkgInstalled(pm, "com.syu.ms") || isPkgInstalled(pm, "com.syu.bt")
+                || isPkgInstalled(pm, "com.fyt.bt") || isPkgInstalled(pm, "com.syu.canbus")) {
             return Platform.FYT_SYU;
         }
-        if (isPkgInstalled(pm, "com.ts.MainUI") || isPkgInstalled(pm, "com.ts.bt") || isPkgInstalled(pm, "com.tw.bt")) {
+        if (isPkgInstalled(pm, "com.ts.MainUI") || isPkgInstalled(pm, "com.ts.bt")
+                || isPkgInstalled(pm, "com.tw.bt") || isPkgInstalled(pm, "com.tw.service")
+                || isPkgInstalled(pm, "com.forfan.carassistant")) {
             return Platform.TOPWAY_TS;
         }
-        if (isPkgInstalled(pm, "com.xyauto.bt") || isPkgInstalled(pm, "com.atc.bt")
-                || isPkgInstalled(pm, "com.autochips.bluetooth") || isPkgInstalled(pm, "com.goodocom.gocsdk")) {
+        if (isPkgInstalled(pm, "com.xyauto.bt") || isPkgInstalled(pm, "com.xyauto.Settings")
+                || isPkgInstalled(pm, "com.atc.bt") || isPkgInstalled(pm, "com.autochips.bluetooth")
+                || isPkgInstalled(pm, "com.goodocom.gocsdk")) {
             return Platform.XYAUTO;
         }
         if (isPkgInstalled(pm, "com.microntek.bluetooth") || isPkgInstalled(pm, "com.microntek.bt")
-                || isPkgInstalled(pm, "com.hct.bt")) {
+                || isPkgInstalled(pm, "com.hct.bt") || isPkgInstalled(pm, "android.microntek.service")) {
             return Platform.MICRONTEK;
+        }
+        if (isPkgInstalled(pm, "com.qf.bt") || isPkgInstalled(pm, "com.qf.eq")
+                || isPkgInstalled(pm, "com.qf.framework")) {
+            return Platform.QF;
         }
         if (isPkgInstalled(pm, "com.wits.ksw") || isPkgInstalled(pm, "com.wits.pms")) {
             return Platform.KSW;
@@ -1027,6 +1938,10 @@ public final class CarStereoBridge {
         if (level0to5 == 2) return 2;
         if (level0to5 == 3) return 3;
         return 4;
+    }
+
+    private static String safeStr(String s) {
+        return s == null ? "" : s.trim();
     }
 
     private static String firstStringExtra(Bundle b, String... keys) {

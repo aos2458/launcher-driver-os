@@ -30,6 +30,7 @@ pub fn score_dsp_app(app: &InstalledApp) -> i32 {
         "com.microntek.eq",
         "com.hct.eq",
         "com.xyauto.eq",
+        "com.nwd.audioset",
         "com.nwd.eq",
         "com.jancar.eq",
         "com.qf.eq",
@@ -251,7 +252,7 @@ pub fn build_default_home_slots(apps: &[InstalledApp]) -> [Option<AppSlot>; MAX_
     slots[3] = pick(
         apps,
         &mut used,
-        &[".radio", "fmradio", "syu.radio", "tw.radio", "microntek.radio", "ts.radio", "xyauto.radio"],
+        &[".radio", "com.nwd.radio", "fmradio", "syu.radio", "tw.radio", "microntek.radio", "ts.radio", "xyauto.radio"],
         &["radio", "fm", "วิทยุ"],
     )
     .map(|s| AppSlot::new(s.package_name, "Radio"))
@@ -261,7 +262,7 @@ pub fn build_default_home_slots(apps: &[InstalledApp]) -> [Option<AppSlot>; MAX_
     slots[4] = pick(
         apps,
         &mut used,
-        &["btmusic", "btav", "bluetoothmusic", "a2dp", "syu.music", "ts.btmusic", "xyauto.btmusic", "microntek.btmusic", "hct.btmusic"],
+        &["com.nwd.bt.music", "bt.music", "btmusic", "btav", "bluetoothmusic", "a2dp", "syu.music", "ts.btmusic", "xyauto.btmusic", "microntek.btmusic", "hct.btmusic"],
         &["bt music", "bluetooth audio", "bluetooth music", "เพลงบลูทูธ"],
     )
     .map(|s| AppSlot::new(s.package_name, "Bluetooth Audio"))
@@ -272,10 +273,10 @@ pub fn build_default_home_slots(apps: &[InstalledApp]) -> [Option<AppSlot>; MAX_
         apps,
         &mut used,
         &[
-            "com.syu.bt", "com.ts.bt", "com.tw.bt", "com.xyauto.bt", "com.autochips.bluetooth",
-            "com.atc.bt", "com.microntek.bluetooth", "com.microntek.bt", "com.hct.bt",
-            "com.goodocom.gocsdk", "com.nwd.bt", "com.jancar.bt", "com.qf.bt", "com.car.bt",
-            "com.wits.ksw.bt", "btphone", "dialer", "telecom", "phone",
+            "com.nwd.android.phone", "com.nwd.bt", "com.syu.bt", "com.ts.bt", "com.tw.bt",
+            "com.xyauto.bt", "com.autochips.bluetooth", "com.atc.bt", "com.microntek.bluetooth",
+            "com.microntek.bt", "com.hct.bt", "com.goodocom.gocsdk", "com.jancar.bt",
+            "com.qf.bt", "com.car.bt", "com.wits.ksw.bt", "btphone", "dialer", "telecom", "phone",
         ],
         &["bt phone", "car bluetooth", "bluetooth", "phone", "dialer", "โทรศัพท์", "บลูทูธ"],
     )
@@ -339,6 +340,7 @@ pub fn score_bt_phone_app(app: &InstalledApp) -> i32 {
         "com.microntek.bt",
         "com.hct.bt",
         "com.hct.bluetooth",
+        "com.nwd.android.phone",
         "com.nwd.bt",
         "com.jancar.bt",
         "com.qf.bt",
@@ -377,8 +379,14 @@ pub fn score_bt_phone_app(app: &InstalledApp) -> i32 {
     }
 
     // Avoid matching standalone BT Music player when a dedicated BT Phone app exists
-    if pkg.contains("btmusic") || lbl.contains("bt music") || lbl.contains("bluetooth music") {
-        score -= 60;
+    if pkg.contains("btmusic")
+        || pkg.contains("bt.music")
+        || pkg.contains("bluetoothmusic")
+        || lbl.contains("bt music")
+        || lbl.contains("bluetooth music")
+        || lbl.contains("bluetooth audio")
+    {
+        score -= 120;
     }
     if score > 0 && app.is_system {
         score += 20;
@@ -398,8 +406,9 @@ pub fn detect_best_bt_music_app(apps: &[InstalledApp]) -> Option<&InstalledApp> 
     find_best_matching(
         apps,
         &[
-            "com.syu.btmusic", "com.ts.btmusic", "com.xyauto.btmusic", "com.microntek.btmusic",
-            "com.hct.btmusic", "btmusic", "btav", "bluetoothmusic", "a2dp", "com.syu.music",
+            "com.nwd.bt.music", "com.syu.btmusic", "com.ts.btmusic", "com.xyauto.btmusic",
+            "com.microntek.btmusic", "com.hct.btmusic", "bt.music", "btmusic", "btav",
+            "bluetoothmusic", "a2dp", "com.syu.music",
         ],
         &["bt music", "bluetooth music", "bluetooth audio", "เพลงบลูทูธ"],
     )

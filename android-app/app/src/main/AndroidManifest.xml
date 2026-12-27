@@ -49,6 +49,10 @@
         <intent>
             <action android:name="android.intent.action.DIAL" />
         </intent>
+        <intent>
+            <action android:name="com.bt.ACTION_START_SERVICE" />
+        </intent>
+        <package android:name="com.nwd.setting.service" />
     </queries>
 
     <application

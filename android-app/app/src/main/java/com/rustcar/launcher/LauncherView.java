@@ -124,6 +124,7 @@ public final class LauncherView extends View {
 
     private long lastTickMs = 0L;
     private boolean animScheduled = false;
+    private int lastSyncedOverlay = 0;
 
     private final Runnable frameRunnable = new Runnable() {
         @Override
@@ -302,9 +303,14 @@ public final class LauncherView extends View {
             bridge.setKnownBtPackages(strSnap[29], strSnap[31]);
             bridge.prewarmIcons(homePkgs);
         }
-        if (iState[1] == 1) {
+        int curOverlay = iState[1];
+        if (curOverlay == 1) {
             settingsItemCount = NativeBridge.nativeGetSettingsItems(settingsItems) / 5;
+        } else if (curOverlay != lastSyncedOverlay && curOverlay >= 2 && curOverlay <= 7) {
+            // Ensure newly installed APKs always appear immediately when opening App Drawer or App Picker
+            bridge.loadInstalledAppsAsync();
         }
+        lastSyncedOverlay = curOverlay;
     }
 
     private static void parseSlotLine(String line, String[] pkgs, String[] labels, int idx) {
