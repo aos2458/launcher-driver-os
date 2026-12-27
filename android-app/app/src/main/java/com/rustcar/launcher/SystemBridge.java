@@ -128,6 +128,7 @@ public final class SystemBridge {
     private final AudioManager audioManager;
     private final CarStereoBridge carStereoBridge;
     private final LocalDeviceTelemetry localTelemetry;
+    private final OverVolumeController overVolume;
     private final GitHubOtaUpdater otaUpdater;
     private final Runnable otaAutoCheckRunnable = new Runnable() {
         @Override
@@ -816,6 +817,14 @@ public final class SystemBridge {
         this.localTelemetry = EditionConfig.IS_CAR_STEREO
                 ? null
                 : new LocalDeviceTelemetry(this.appCtx, this::refreshBluetoothAsync);
+
+        this.overVolume = EditionConfig.IS_CAR_STEREO
+                ? null
+                : new OverVolumeController(this.appCtx, this.audioManager, normalPct ->
+                        mainHandler.post(() -> {
+                            NativeBridge.nativeUpdateVolume(normalPct);
+                            listener.onSystemStateUpdated();
+                        }));
     }
 
     public void setKnownBtPackages(String btPhonePkg, String btMusicPkg) {
@@ -832,6 +841,10 @@ public final class SystemBridge {
         registerLauncherAppsCallback();
         loadInstalledAppsAsync();
         initAudioEffects();
+        if (overVolume != null) {
+            overVolume.start(eq13Engine);
+            NativeBridge.nativeSetDetectedOverVolumeMax(overVolume.getDetectedMaxPct());
+        }
         registerPowerAndAccReceiver();
         registerMediaBroadcastReceiver();
         registerBluetoothTelemetryReceiver();
@@ -1019,6 +1032,9 @@ public final class SystemBridge {
         otaUpdater.destroy();
         if (localTelemetry != null) {
             localTelemetry.stop();
+        }
+        if (overVolume != null) {
+            overVolume.release();
         }
         closeActiveBtGatt();
         stopWeatherSync();
@@ -1459,6 +1475,14 @@ public final class SystemBridge {
 
     public void adjustVolume(boolean up) {
         try {
+            if (!EditionConfig.IS_CAR_STEREO && overVolume != null) {
+                int pct = overVolume.adjustVolume(up, eq13Engine);
+                if (pct >= 0) {
+                    NativeBridge.nativeUpdateVolume(pct);
+                    listener.onSystemStateUpdated();
+                }
+                return;
+            }
             if (!EditionConfig.IS_CAR_STEREO && audioManager != null) {
                 int dir = up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER;
                 // Flag 0 hides Android's System UI volume popup; DriveOS renders its own clean top-center VOL OSD
@@ -1477,6 +1501,12 @@ public final class SystemBridge {
                 syncVolumeToRust(true);
             }
         } catch (Throwable ignored) {}
+    }
+
+    public void setOverVolumeMaxPct(int maxPct) {
+        if (overVolume != null) {
+            overVolume.setEffectiveMaxPct(maxPct, eq13Engine);
+        }
     }
 
     private void syncVolumeToRust(boolean notify) {

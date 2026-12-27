@@ -391,6 +391,11 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             case NativeBridge.ACTION_OTA_ACTION:
                 systemBridge.triggerOtaAction(this);
                 break;
+            case NativeBridge.ACTION_SET_OVER_VOLUME_MAX:
+                try {
+                    systemBridge.setOverVolumeMaxPct(Integer.parseInt(arg));
+                } catch (Throwable ignored) {}
+                break;
             default:
                 break;
         }

@@ -92,6 +92,7 @@ pub mod action_kind {
     pub const OPEN_RECENTS: i32 = 23;
     pub const OPEN_WIFI: i32 = 24;
     pub const OTA_ACTION: i32 = 25;
+    pub const SET_OVER_VOLUME_MAX: i32 = 26;
 }
 
 pub mod ota_status {
@@ -346,6 +347,7 @@ pub mod settings_id {
     pub const TOGGLE_AUTO_MAP: i32 = 202;
     pub const PICK_MAP_APP: i32 = 203;
     pub const PICK_BT_PHONE_APP: i32 = 204;
+    pub const CYCLE_OVER_VOLUME: i32 = 205;
 
     pub const EDIT_HOME_GRID: i32 = 300;
     pub const EDIT_PAGE3_GRID: i32 = 301;
@@ -381,6 +383,7 @@ pub struct LauncherEngine {
     pub local_device_telemetry: bool,
 
     pub volume_pct: i32,
+    pub detected_over_volume_max_pct: i32,
     pub volume_osd_timer: f32,
     pub toast_msg: String,
     pub toast_timer: f32,
@@ -430,6 +433,7 @@ impl LauncherEngine {
             ota: OtaState::default(),
             local_device_telemetry: false,
             volume_pct: 50,
+            detected_over_volume_max_pct: 200,
             volume_osd_timer: 0.0,
             toast_msg: String::new(),
             toast_timer: 0.0,
@@ -1363,19 +1367,40 @@ impl LauncherEngine {
         });
         y += row_h + gap_y;
 
-        let third_w = (c.w - gap_x * 2.0) / 3.0;
-        items.push(SettingsHitItem {
-            id: settings_id::PICK_DSP_APP,
-            rect: Rect::new(c.x, y, third_w, row_h),
-        });
-        items.push(SettingsHitItem {
-            id: settings_id::PICK_MAP_APP,
-            rect: Rect::new(c.x + third_w + gap_x, y, third_w, row_h),
-        });
-        items.push(SettingsHitItem {
-            id: settings_id::PICK_BT_PHONE_APP,
-            rect: Rect::new(c.x + (third_w + gap_x) * 2.0, y, third_w, row_h),
-        });
+        if self.local_device_telemetry {
+            // Standard Edition: 4 equal columns including per-model Over-Volume ceiling selector
+            let q2_w = (c.w - gap_x * 3.0) / 4.0;
+            items.push(SettingsHitItem {
+                id: settings_id::PICK_DSP_APP,
+                rect: Rect::new(c.x, y, q2_w, row_h),
+            });
+            items.push(SettingsHitItem {
+                id: settings_id::PICK_MAP_APP,
+                rect: Rect::new(c.x + q2_w + gap_x, y, q2_w, row_h),
+            });
+            items.push(SettingsHitItem {
+                id: settings_id::PICK_BT_PHONE_APP,
+                rect: Rect::new(c.x + (q2_w + gap_x) * 2.0, y, q2_w, row_h),
+            });
+            items.push(SettingsHitItem {
+                id: settings_id::CYCLE_OVER_VOLUME,
+                rect: Rect::new(c.x + (q2_w + gap_x) * 3.0, y, q2_w, row_h),
+            });
+        } else {
+            let third_w = (c.w - gap_x * 2.0) / 3.0;
+            items.push(SettingsHitItem {
+                id: settings_id::PICK_DSP_APP,
+                rect: Rect::new(c.x, y, third_w, row_h),
+            });
+            items.push(SettingsHitItem {
+                id: settings_id::PICK_MAP_APP,
+                rect: Rect::new(c.x + third_w + gap_x, y, third_w, row_h),
+            });
+            items.push(SettingsHitItem {
+                id: settings_id::PICK_BT_PHONE_APP,
+                rect: Rect::new(c.x + (third_w + gap_x) * 2.0, y, third_w, row_h),
+            });
+        }
         y += row_h + sec_gap + sec_hdr_h;
 
         // Section 3: 4x2 grid of Display, Dock & System controls
@@ -1621,6 +1646,32 @@ impl LauncherEngine {
             settings_id::PICK_BT_PHONE_APP => {
                 self.open_overlay(Overlay::AppPicker(PickerTarget::BtPhoneApp));
             }
+            settings_id::CYCLE_OVER_VOLUME => {
+                let next = match self.config.over_volume_max_pct {
+                    0 => 150,
+                    150 => 200,
+                    200 => 250,
+                    250 => 300,
+                    300 => 400,
+                    400 => 100,
+                    _ => 0,
+                };
+                self.config.over_volume_max_pct = next;
+                let eff = self.effective_volume_max_pct();
+                if self.volume_pct > eff {
+                    self.volume_pct = eff;
+                }
+                self.save_config();
+                self.push_action(action_kind::SET_OVER_VOLUME_MAX, eff.to_string());
+                let msg = if next == 0 {
+                    format!("Over Volume: Auto ({}%)", eff)
+                } else if next == 100 {
+                    "Over Volume: Off (100%)".to_string()
+                } else {
+                    format!("Over Volume Max: {}%", eff)
+                };
+                self.show_toast(msg);
+            }
             settings_id::EDIT_HOME_GRID => {
                 self.overlay = Overlay::None;
                 self.pager.snap_to(0);
@@ -1720,6 +1771,28 @@ impl LauncherEngine {
 
     pub fn set_device_telemetry_mode(&mut self, local_device: bool) {
         self.local_device_telemetry = local_device;
+    }
+
+    pub fn effective_volume_max_pct(&self) -> i32 {
+        if !self.local_device_telemetry {
+            return 100;
+        }
+        if self.config.over_volume_max_pct <= 0 {
+            self.detected_over_volume_max_pct.clamp(100, 400)
+        } else {
+            self.config.over_volume_max_pct.clamp(100, 400)
+        }
+    }
+
+    pub fn set_detected_over_volume_max(&mut self, detected_max_pct: i32) {
+        self.detected_over_volume_max_pct = detected_max_pct.clamp(100, 400);
+        let eff = self.effective_volume_max_pct();
+        if self.volume_pct > eff {
+            self.volume_pct = eff;
+        }
+        if self.local_device_telemetry {
+            self.push_action(action_kind::SET_OVER_VOLUME_MAX, eff.to_string());
+        }
     }
 
     pub fn display_bt_name(&self) -> &str {

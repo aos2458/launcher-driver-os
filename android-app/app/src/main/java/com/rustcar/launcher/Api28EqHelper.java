@@ -72,6 +72,20 @@ final class Api28EqHelper {
         } catch (Throwable ignored) {}
     }
 
+    /**
+     * Applies clip-safe Over-Volume input gain (0..+12 dB) ahead of the built-in -0.5 dB 10:1 soft limiter.
+     */
+    boolean setInputGainDb(float gainDb) {
+        if (dp == null) return false;
+        try {
+            float clamped = Math.max(0f, Math.min(12f, gainDb));
+            dp.setInputGainAllChannelsTo(clamped);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     void release() {
         try {
             if (dp != null) dp.release();

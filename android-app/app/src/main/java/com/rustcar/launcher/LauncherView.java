@@ -61,7 +61,7 @@ public final class LauncherView extends View {
     // Pre-allocated JNI transfer buffers (0 allocations per frame)
     private final float[] rects = new float[460];
     private final float[] fState = new float[16];
-    private final int[] iState = new int[60];
+    private final int[] iState = new int[62];
     private final float[] settingsItems = new float[160];
     private int settingsItemCount = 0;
 
@@ -2974,6 +2974,55 @@ public final class LauncherView extends View {
             return;
         }
 
+        // 2.5 Standard Edition Over-Volume Max Ceiling selector (id == 205)
+        if (id == 205) {
+            int effMax = Math.max(100, Math.min(400, iState[60]));
+            int cfgMax = iState[61];
+            boolean boostEnabled = effMax > 100;
+
+            fillPaint.setShader(null);
+            fillPaint.setColor(boostEnabled ? 0x22FFA726 : 0x18FFFFFF);
+            c.drawRoundRect(r, rad, rad, fillPaint);
+            strokePaint.setShader(null);
+            strokePaint.setColor(boostEnabled ? 0x99FFA726 : 0x32FFFFFF);
+            strokePaint.setStrokeWidth(Math.max(1.1f, 1.2f * sc));
+            c.drawRoundRect(r, rad, rad, strokePaint);
+
+            otaSb.setLength(0);
+            if (cfgMax <= 0) {
+                otaSb.append("Auto ").append(effMax).append('%');
+            } else if (cfgMax <= 100) {
+                otaSb.append("Off");
+            } else {
+                otaSb.append(effMax).append('%');
+            }
+
+            float bh = r.height() * 0.50f;
+            textPaint.setTypeface(tfBold);
+            textPaint.setTextSize(bh * 0.52f);
+            float bw = Math.max(bh * 1.45f, textPaint.measureText(otaSb, 0, otaSb.length()) + bh * 0.65f);
+            float bRight = r.right - padX * 0.70f;
+            float bLeft = bRight - bw;
+            rTmp3.set(bLeft, r.centerY() - bh * 0.5f, bRight, r.centerY() + bh * 0.5f);
+            fillPaint.setColor(boostEnabled ? 0x38FFA726 : 0x26FFFFFF);
+            c.drawRoundRect(rTmp3, bh * 0.5f, bh * 0.5f, fillPaint);
+            textPaint.setTextAlign(Paint.Align.CENTER);
+            textPaint.setColor(boostEnabled ? 0xFFFFC166 : 0xDCE6EEF6);
+            textPaint.getFontMetrics(fmTmp);
+            float bBaseY = rTmp3.centerY() - (fmTmp.ascent + fmTmp.descent) * 0.5f;
+            c.drawText(otaSb, 0, otaSb.length(), rTmp3.centerX(), bBaseY, textPaint);
+
+            textPaint.setTypeface(tfRegular);
+            textPaint.setTextAlign(Paint.Align.LEFT);
+            textPaint.setColor(0xFFFFFFFF);
+            float avail = Math.max(28f, bLeft - (r.left + padX * 0.80f) - 6f * sc);
+            float maxTileSz = Math.min(txtSz * 0.94f, avail * 0.19f);
+            textPaint.setTextSize(Math.max(11f * sc, maxTileSz));
+            CharSequence ellOv = TextUtils.ellipsize("Over Vol", textPaint, avail, TextUtils.TruncateAt.END);
+            canvasDrawCenteredText(c, ellOv.toString(), r.left + padX * 0.80f, r.centerY());
+            return;
+        }
+
         // 3. Full-width GitHub OTA Software Update Card (id == 308)
         if (id == 308) {
             drawOtaSettingsCard(c, r, rad, padX, txtSz);
@@ -3216,43 +3265,72 @@ public final class LauncherView extends View {
     // -------------------------------------------------------------------------
 
     private void drawVolumeOsd(Canvas c) {
-        float w = 260f * sc;
+        int volPct = Math.max(0, Math.min(400, iState[19]));
+        int maxVolPct = Math.max(100, Math.min(400, iState[60]));
+        boolean isBoost = volPct > 100;
+        boolean isHighBoost = volPct >= 250;
+
+        float w = (isBoost ? 292f : 268f) * sc;
         float h = 48f * sc;
         float x = rects[2] + (getWidth() - rects[2] - w) * 0.5f;
         float y = 20f * sc;
         float alpha = Math.max(0f, Math.min(1f, fState[6] / 0.35f));
-        int bgA = Math.round(220f * alpha);
-        int brA = Math.round(72f * alpha);
+        int bgA = Math.round(224f * alpha);
+        int brA = Math.round((isBoost ? 190f : 72f) * alpha);
         int fgA = Math.round(255f * alpha);
         int trA = Math.round(54f * alpha);
+        int accentRgb = isHighBoost ? 0xFF6D3B : (isBoost ? 0xFFA726 : 0x38B6FF);
 
         rTmp.set(x, y, x + w, y + h);
         fillPaint.setShader(null);
         fillPaint.setColor((bgA << 24) | 0x0A0D12);
         c.drawRoundRect(rTmp, 12f * sc, 12f * sc, fillPaint);
         strokePaint.setShader(null);
-        strokePaint.setColor((brA << 24) | 0xFFFFFF);
-        strokePaint.setStrokeWidth(Math.max(1f, 1.2f * sc));
+        strokePaint.setColor((brA << 24) | (isBoost ? accentRgb : 0xFFFFFF));
+        strokePaint.setStrokeWidth(Math.max(1f, (isBoost ? 1.6f : 1.2f) * sc));
         c.drawRoundRect(rTmp, 12f * sc, 12f * sc, strokePaint);
 
-        int volPct = Math.max(0, Math.min(100, iState[19]));
         timeSb.setLength(0);
-        timeSb.append("VOL ").append(volPct);
-        textPaint.setTypeface(tfRegular);
+        timeSb.append("VOL ").append(volPct).append('%');
+        textPaint.setTypeface(isBoost ? tfBold : tfRegular);
         textPaint.setTextAlign(Paint.Align.LEFT);
-        textPaint.setColor((fgA << 24) | 0xFFFFFF);
-        textPaint.setTextSize(16f * sc);
+        textPaint.setColor((fgA << 24) | (isBoost ? accentRgb : 0xFFFFFF));
+        textPaint.setTextSize(15.5f * sc);
         textPaint.getFontMetrics(fmTmp);
         float baseY = rTmp.centerY() - (fmTmp.ascent + fmTmp.descent) * 0.5f;
-        c.drawText(timeSb, 0, timeSb.length(), x + 18f * sc, baseY, textPaint);
+        c.drawText(timeSb, 0, timeSb.length(), x + 16f * sc, baseY, textPaint);
+        textPaint.setTypeface(tfRegular);
 
-        float bx = x + 92f * sc;
-        float bw = w - 112f * sc;
-        float barH = 2.0f * sc;
+        float bx = x + 110f * sc;
+        float bw = w - 128f * sc;
+        float barH = 2.4f * sc;
+        float cy = rTmp.centerY();
         fillPaint.setColor((trA << 24) | 0xFFFFFF);
-        c.drawRect(bx, rTmp.centerY() - barH, bx + bw, rTmp.centerY() + barH, fillPaint);
-        fillPaint.setColor((fgA << 24) | 0x38B6FF);
-        c.drawRect(bx, rTmp.centerY() - barH, bx + bw * (volPct / 100f), rTmp.centerY() + barH, fillPaint);
+        c.drawRoundRect(bx, cy - barH, bx + bw, cy + barH, barH, barH, fillPaint);
+
+        if (maxVolPct > 100 && isBoost) {
+            // Adaptive two-zone bar scaled to this device's Over-Volume ceiling (150%/200%/300%/400%)
+            float normSplit = 100f / (float) maxVolPct;
+            float splitX = bx + bw * normSplit;
+            fillPaint.setColor((fgA << 24) | 0x38B6FF);
+            c.drawRoundRect(bx, cy - barH, splitX, cy + barH, barH, barH, fillPaint);
+
+            float totalFrac = Math.min(1f, volPct / (float) maxVolPct);
+            float fillEndX = bx + bw * totalFrac;
+            if (fillEndX > splitX) {
+                fillPaint.setColor((fgA << 24) | accentRgb);
+                c.drawRoundRect(splitX, cy - barH, fillEndX, cy + barH, barH, barH, fillPaint);
+            }
+            // Subtle crisp tick marking the 100% native ceiling
+            fillPaint.setColor((fgA << 24) | 0xFFFFFF);
+            c.drawRect(splitX - 1f, cy - barH * 2.1f, splitX + 1f, cy + barH * 2.1f, fillPaint);
+        } else {
+            float frac = Math.min(1f, volPct / 100f);
+            fillPaint.setColor((fgA << 24) | 0x38B6FF);
+            if (bw * frac > 0.5f) {
+                c.drawRoundRect(bx, cy - barH, bx + bw * frac, cy + barH, barH, barH, fillPaint);
+            }
+        }
     }
 
     private void drawToast(Canvas c, String msg, float alpha) {

@@ -119,6 +119,8 @@ pub struct LauncherConfig {
     pub custom_eq_2: [i32; EQ_BAND_COUNT],
     pub custom_bass_2: i32,
     pub custom_virt_2: i32,
+    /// Standard Edition Over-Volume ceiling: 0 = Auto (per-device), 100 = Off, or 150/200/250/300/400.
+    pub over_volume_max_pct: i32,
 }
 
 impl Default for LauncherConfig {
@@ -156,6 +158,7 @@ impl Default for LauncherConfig {
             custom_eq_2: [0; EQ_BAND_COUNT],
             custom_bass_2: 30,
             custom_virt_2: 20,
+            over_volume_max_pct: 0, // Auto per-model ceiling
         }
     }
 }
@@ -243,6 +246,7 @@ impl LauncherConfig {
         out.push_str(&format!("custom_eq_2={}\n", format_eq_bands(&self.custom_eq_2)));
         out.push_str(&format!("custom_bass_2={}\n", self.custom_bass_2));
         out.push_str(&format!("custom_virt_2={}\n", self.custom_virt_2));
+        out.push_str(&format!("over_volume_max_pct={}\n", self.over_volume_max_pct));
 
         for (i, slot) in self.home_slots.iter().enumerate() {
             if let Some(s) = slot {
@@ -361,6 +365,11 @@ impl LauncherConfig {
                 "custom_virt_2" => {
                     if let Ok(n) = v.parse::<i32>() {
                         cfg.custom_virt_2 = n.clamp(0, 100);
+                    }
+                }
+                "over_volume_max_pct" => {
+                    if let Ok(n) = v.parse::<i32>() {
+                        cfg.over_volume_max_pct = if n <= 0 { 0 } else { n.clamp(100, 400) };
                     }
                 }
                 _ => {

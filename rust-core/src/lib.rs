@@ -305,13 +305,23 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeUpdateVolu
     volume_pct: jint,
 ) {
     with_engine(|e| {
-        e.volume_pct = volume_pct.clamp(0, 100);
+        let max_pct = e.effective_volume_max_pct();
+        e.volume_pct = volume_pct.clamp(0, max_pct);
         if e.local_device_telemetry {
             e.volume_osd_timer = 1.8;
         } else {
             e.volume_osd_timer = 0.0;
         }
     });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeSetDetectedOverVolumeMax(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    detected_max_pct: jint,
+) {
+    with_engine(|e| e.set_detected_over_volume_max(detected_max_pct));
 }
 
 #[no_mangle]
@@ -624,6 +634,9 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetFrameSt
             // GitHub OTA updater state [58..60]
             e.ota.status,
             e.ota.progress,
+            // Standard Edition Over-Volume ceiling [60..62]
+            e.effective_volume_max_pct(),
+            e.config.over_volume_max_pct,
         ];
         (f, i)
     });
@@ -2094,5 +2107,26 @@ mod tests {
         assert!(engine.volume_osd_timer > 1.5);
         engine.tick(2.0, 2140);
         assert_eq!(engine.volume_osd_timer, 0.0);
+        while engine.pop_action().is_some() {}
+
+        // Adaptive per-model Over-Volume: Auto adapts to 200%/300%/etc., and Settings cycles 150..400/Off/Auto
+        engine.set_detected_over_volume_max(300);
+        assert_eq!(engine.effective_volume_max_pct(), 300);
+        let a_init = engine.pop_action().expect("Expected SET_OVER_VOLUME_MAX action");
+        assert_eq!(a_init.kind, state::action_kind::SET_OVER_VOLUME_MAX);
+        assert_eq!(a_init.arg, "300");
+
+        // Standard Settings includes CYCLE_OVER_VOLUME tile (27 items) with zero overlaps
+        engine.open_overlay(state::Overlay::Settings);
+        let (items, _) = engine.compute_settings_layout();
+        assert_eq!(items.len(), 27);
+        let ov = items
+            .iter()
+            .find(|i| i.id == state::settings_id::CYCLE_OVER_VOLUME)
+            .expect("Expected CYCLE_OVER_VOLUME tile in Standard Settings");
+        engine.on_touch(0, ov.rect.cx(), ov.rect.cy(), 3000);
+        engine.on_touch(2, ov.rect.cx(), ov.rect.cy(), 3040);
+        assert_eq!(engine.config.over_volume_max_pct, 150);
+        assert_eq!(engine.effective_volume_max_pct(), 150);
     }
 }

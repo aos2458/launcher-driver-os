@@ -10,7 +10,7 @@ BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
 LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-รองรับอัปเดต OTA ผ่าน GitHub ในตัวแอพ (ตรวจ SHA-256 + กุญแจถาวร อัปเดตทับได้ทันที)}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-v1.3.2: คืนแถบ OSD Volume บนหน้าจอและซ่อนแถบเสียง System UI ของเครื่อง (เฉพาะเวอร์ชันทั่วไป)}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-v1.3.3: รองรับ Over-Volume ทุกรุ่น (Auto 200%/300% + ปรับเพดาน 100%-400% ใน Settings) พร้อมแถบ OSD 2 สี และระบบป้องกันหูเมื่อเสียบหูฟัง}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-รองรับอัปเดต OTA ผ่าน GitHub ในตัวแอพ (ตรวจ SHA-256 + อัปเดตทับได้ทันที)}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"
