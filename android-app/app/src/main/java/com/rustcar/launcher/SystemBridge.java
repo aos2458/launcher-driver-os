@@ -831,6 +831,16 @@ public final class SystemBridge {
         carStereoBridge.setKnownBtPackages(btPhonePkg, btMusicPkg);
     }
 
+    public String[] getCarBtDiagLines() {
+        return carStereoBridge.getBtDiagLines();
+    }
+
+    public void refreshCarBtDiagAsync() {
+        if (EditionConfig.IS_CAR_STEREO) {
+            carStereoBridge.refreshBtDiagnosticsAsync();
+        }
+    }
+
     public List<AppEntry> getInstalledApps() {
         return installedApps;
     }

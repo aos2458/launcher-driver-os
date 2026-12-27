@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.3.4.h8 — Car Stereo Only: Live BT Diagnostics in Settings → Bluetooth (2026-12-28)
+- **Live Head-Unit BT Probe (`1.3.4.h8-CarStereo`, `versionCode 29` only):** Added a zero-allocation smoked-glass **BT Diagnostics** panel inside Settings → `Bluetooth` (Car Stereo edition only) displaying live raw responses from `com.bt.bc03` (`TX #38 getConnectDevice`, `TX #16 getRemoteDeviceName`, `TX #31` paired cache, `TX #10/#20` local BT info), `Settings.System`/`Global` BT keys, `getprop` BT/NWD properties, Android `BluetoothAdapter` bonded/sink devices, `AudioManager` BT routes, `CarNotificationListener` BT notifications, and installed BT packages so head-unit quirks (such as LEXIA K2401 returning `Nobody`/MAC) can be diagnosed in one screenshot.
+- **Standard Android (`1.3.4.h6-Standard`, `versionCode 27`) & Phone Bridge (`1.3.0-CarStereo`, `versionCode 16`) unchanged.**
+
 ## v1.3.4.h7 — Car Stereo Only Hotfix: Direct Head-Unit Bluetooth Device Name (2026-12-28)
 - **Zero-Companion Direct Head-Unit BT Name (`1.3.4.h7-CarStereo`, `versionCode 28` only):** Reads the connected phone's real name directly from the car stereo's built-in Bluetooth app/service without needing the separate Phone Bridge companion app:
   - Added wire-compatible `com.bt.BTDevice` Parcelable (`6/7/8`-field BC03 firmware safe) + `<queries>` for `com.bt.bc03` / `com.nwd.android.phone` / `com.nwd.bt.music`.

@@ -311,6 +311,36 @@ public class CarNotificationListener extends NotificationListenerService {
         return null;
     }
 
+    public static String dumpOemBtNotificationsSummary() {
+        CarNotificationListener inst = sInstance;
+        if (inst == null || !sConnected) return "MediaAccess=OFF";
+        StringBuilder sb = new StringBuilder("MediaAccess=ON");
+        try {
+            StatusBarNotification[] list = inst.getActiveNotifications();
+            if (list == null || list.length == 0) return "MediaAccess=ON (0 notifs)";
+            int shown = 0;
+            for (StatusBarNotification sbn : list) {
+                if (sbn == null) continue;
+                String pkg = sbn.getPackageName();
+                if (pkg == null) continue;
+                String lp = pkg.toLowerCase(java.util.Locale.US);
+                if (!(lp.contains("bt") || lp.contains("blue") || lp.contains("phone")
+                        || lp.contains("goc") || lp.contains("nwd"))) continue;
+                Notification n = sbn.getNotification();
+                String t = (n != null && n.extras != null)
+                        ? charSeqToString(n.extras.getCharSequence(Notification.EXTRA_TITLE)) : "";
+                String x = (n != null && n.extras != null)
+                        ? charSeqToString(n.extras.getCharSequence(Notification.EXTRA_TEXT)) : "";
+                sb.append(" | ").append(pkg).append(":[").append(t).append('/').append(x).append(']');
+                if (++shown >= 3) break;
+            }
+            if (shown == 0) sb.append(" (no BT notif)");
+        } catch (Throwable e) {
+            sb.append(" ERR:").append(e.getClass().getSimpleName());
+        }
+        return sb.toString();
+    }
+
     private static boolean matchesOemBtPackage(String pkg, String primary, String secondary) {
         if (pkg == null || pkg.isEmpty()) return false;
         if (pkg.equals(primary) || pkg.equals(secondary)) return true;

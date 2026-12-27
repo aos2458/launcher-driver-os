@@ -526,6 +526,9 @@ public final class LauncherView extends View {
         int curOverlay = iState[1];
         if (curOverlay == 1) {
             settingsItemCount = NativeBridge.nativeGetSettingsItems(settingsItems) / 5;
+            if (EditionConfig.IS_CAR_STEREO && iState[62] == 3) {
+                bridge.refreshCarBtDiagAsync();
+            }
         } else if (curOverlay != lastSyncedOverlay && curOverlay >= 2 && curOverlay <= 7) {
             // Ensure newly installed APKs always appear immediately when opening App Drawer or App Picker
             bridge.loadInstalledAppsAsync();
@@ -3340,6 +3343,8 @@ public final class LauncherView extends View {
 
         if (activeTab == 6) {
             drawAboutHeroCard(canvas, content);
+        } else if (EditionConfig.IS_CAR_STEREO && activeTab == 3) {
+            drawBtDiagnosticsCard(canvas, content);
         }
 
         for (int i = 0; i < settingsItemCount; i++) {
@@ -3401,6 +3406,66 @@ public final class LauncherView extends View {
         }
     }
 
+    private void drawBtDiagnosticsCard(Canvas c, RectF content) {
+        float h = content.height();
+        float cardL = content.left;
+        float cardT = content.top + h * 0.440f;
+        float cardR = content.right;
+        float cardB = content.bottom;
+        float cardH = cardB - cardT;
+        if (cardH < 90f) return;
+
+        rTmp4.set(cardL, cardT, cardR, cardB);
+        float rad = Math.max(10f * sc, cardH * 0.055f);
+        applyUnitShader(settingsCardGrad, rTmp4);
+        c.drawRoundRect(rTmp4, rad, rad, fillPaint);
+        fillPaint.setShader(null);
+        strokePaint.setShader(null);
+        strokePaint.setColor(0x4638B6FF);
+        strokePaint.setStrokeWidth(Math.max(1.0f, 1.15f * sc));
+        c.drawRoundRect(rTmp4, rad, rad, strokePaint);
+
+        float padX = Math.max(12f, content.width() * 0.018f);
+        float padT = Math.max(8f, cardH * 0.060f);
+        float hdrSz = Math.max(11.5f, Math.min(cardH * 0.068f, 16f * sc));
+        textPaint.setTypeface(tfBold);
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setColor(0xFF70D6FF);
+        textPaint.setTextSize(hdrSz);
+        textPaint.getFontMetrics(fmTmp);
+        float hdrY = cardT + padT - fmTmp.ascent;
+        c.drawText("BT Diagnostics (Live Head-Unit Probe)", cardL + padX, hdrY, textPaint);
+
+        String[] lines = bridge.getCarBtDiagLines();
+        if (lines == null || lines.length == 0) {
+            textPaint.setTypeface(tfRegular);
+            return;
+        }
+        float bodyTop = hdrY + fmTmp.descent + Math.max(4f, cardH * 0.025f);
+        float bodyAvailH = Math.max(40f, cardB - bodyTop - Math.max(6f, cardH * 0.035f));
+        float rowStep = bodyAvailH / Math.max(1, lines.length);
+        float baseLineSz = Math.max(9.0f, Math.min(rowStep * 0.64f, 13.5f * sc));
+        float maxW = Math.max(80f, (cardR - cardL) - padX * 2f);
+
+        c.save();
+        c.clipRect(cardL + padX * 0.5f, bodyTop - 2f, cardR - padX * 0.5f, cardB - 2f);
+        textPaint.setTypeface(tfRegular);
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        for (int i = 0; i < lines.length; i++) {
+            String ln = lines[i];
+            if (ln == null || ln.isEmpty()) continue;
+            float sz = baseLineSz;
+            textPaint.setTextSize(sz);
+            while (sz > 8.2f && textPaint.measureText(ln) > maxW) {
+                sz -= 0.4f;
+                textPaint.setTextSize(sz);
+            }
+            textPaint.setColor((i % 2 == 0) ? 0xFFE6F0FA : 0xFFB8CCE2);
+            canvasDrawCenteredText(c, ln, cardL + padX, bodyTop + rowStep * (i + 0.5f));
+        }
+        c.restore();
+    }
+
     private void drawAboutHeroCard(Canvas c, RectF content) {
         float h = content.height();
         float cardL = content.left;
@@ -3439,7 +3504,7 @@ public final class LauncherView extends View {
         if (strSnap[32] != null && !strSnap[32].isEmpty()) {
             otaSb.append(strSnap[32]);
         } else {
-            otaSb.append(EditionConfig.IS_CAR_STEREO ? "1.3.4.h7" : "1.3.4.h6");
+            otaSb.append(EditionConfig.IS_CAR_STEREO ? "1.3.4.h8" : "1.3.4.h6");
         }
         float bh = Math.max(26f, cardH * 0.105f);
         textPaint.setTypeface(tfBold);

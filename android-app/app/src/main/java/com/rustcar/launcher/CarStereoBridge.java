@@ -11,11 +11,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.ServiceConnection;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
 import android.database.ContentObserver;
 import android.database.Cursor;
+import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.PlaybackState;
@@ -31,11 +33,15 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.KeyEvent;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.lang.reflect.Method;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 
@@ -137,6 +143,7 @@ public final class CarStereoBridge {
     private static final int TX_BT_IS_CONNECT_DEVICE = IBinder.FIRST_CALL_TRANSACTION + 5;    // #6
     private static final int TX_BT_GET_LOCAL_NAME = IBinder.FIRST_CALL_TRANSACTION + 9;       // #10
     private static final int TX_BT_GET_REMOTE_NAME = IBinder.FIRST_CALL_TRANSACTION + 15;     // #16
+    private static final int TX_BT_GET_LOCAL_ADDR = IBinder.FIRST_CALL_TRANSACTION + 19;      // #20
     private static final int TX_BT_PLAY_CONTROL = IBinder.FIRST_CALL_TRANSACTION + 22;        // #23
     private static final int TX_BT_IS_MUSIC_PLAYING = IBinder.FIRST_CALL_TRANSACTION + 23;    // #24
     private static final int TX_BT_GET_CONTACT = IBinder.FIRST_CALL_TRANSACTION + 24;         // #25
@@ -321,6 +328,14 @@ public final class CarStereoBridge {
     private final ConcurrentHashMap<String, String> nwdContactsByDigits = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, String> nwdPairedNamesByMac = new ConcurrentHashMap<>();
     private volatile String nwdLocalBtName = "";
+    private volatile String nwdBoundComponent = "none";
+    private volatile String nwdLastTx38Diag = "not queried";
+    private volatile String nwdLastTx16Diag = "none";
+    private volatile long lastBtDiagRefreshMs = 0L;
+    private volatile String[] btDiagLines = new String[]{
+            "Scanning head-unit Bluetooth service...",
+            "", "", "", "", "", "", ""
+    };
     private volatile String nwdBtBroadcastName = "";
     private volatile String nwdPendingCallNum = "";
     private volatile String nwdPendingCallName = "";
@@ -560,6 +575,7 @@ public final class CarStereoBridge {
         @Override
         public void onServiceConnected(ComponentName name, IBinder service) {
             nwdBtBinder = service;
+            nwdBoundComponent = (name != null) ? name.flattenToShortString() : "bound";
             refreshNwdStateAsync();
         }
 
@@ -567,6 +583,7 @@ public final class CarStereoBridge {
         public void onServiceDisconnected(ComponentName name) {
             nwdBtBinder = null;
             nwdBtBound = false;
+            nwdBoundComponent = "disconnected";
             if (!destroyed) {
                 mainHandler.postDelayed(reconnectNwdServicesRunnable, 12000L);
             }
@@ -2452,17 +2469,34 @@ public final class CarStereoBridge {
             data.writeInterfaceToken(DESC_BT_FEATURE);
             if (binder.transact(TX_BT_GET_CONNECT_DEV, data, reply, 0)) {
                 reply.readException();
-                if (reply.readInt() != 0) {
-                    String first = sanitizeOemStr(reply.readString());
-                    String second = sanitizeOemStr(reply.readString());
+                int present = reply.readInt();
+                if (present != 0) {
+                    String rawFirst = reply.readString();
+                    String rawSecond = reply.readString();
+                    String first = sanitizeOemStr(rawFirst);
+                    String second = sanitizeOemStr(rawSecond);
+                    String extra = "";
+                    try {
+                        int cls = reply.dataAvail() >= 4 ? reply.readInt() : -9;
+                        int svc = reply.dataAvail() >= 4 ? reply.readInt() : -9;
+                        int pair = reply.dataAvail() >= 4 ? reply.readInt() : -9;
+                        int idx = reply.dataAvail() >= 4 ? reply.readInt() : -9;
+                        extra = " [" + cls + "," + svc + "," + pair + "," + idx + ",rem=" + reply.dataAvail() + "]";
+                    } catch (Throwable ignored) {}
+                    nwdLastTx38Diag = "p=1 f='" + first + "' s='" + second + "'" + extra;
                     // Handle both (address, name) and swapped (name, address) Parcelable orders on NWD variants
                     if (normalizeMac(first).isEmpty() && !normalizeMac(second).isEmpty()) {
                         return new String[]{second, first};
                     }
                     return new String[]{first, second};
+                } else {
+                    nwdLastTx38Diag = "p=0 (null)";
                 }
+            } else {
+                nwdLastTx38Diag = "transact=false";
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable e) {
+            nwdLastTx38Diag = "ERR:" + e.getClass().getSimpleName() + ":" + safeStr(e.getMessage());
         } finally {
             data.recycle();
             reply.recycle();
@@ -2479,14 +2513,242 @@ public final class CarStereoBridge {
             data.writeString(address);
             if (binder.transact(TX_BT_GET_REMOTE_NAME, data, reply, 0)) {
                 reply.readException();
-                return sanitizeOemStr(reply.readString());
+                String res = sanitizeOemStr(reply.readString());
+                nwdLastTx16Diag = "arg='" + address + "'->'" + res + "'";
+                return res;
             }
-        } catch (Throwable ignored) {
+            nwdLastTx16Diag = "arg='" + address + "'->false";
+        } catch (Throwable e) {
+            nwdLastTx16Diag = "arg='" + address + "'->ERR:" + e.getClass().getSimpleName();
         } finally {
             data.recycle();
             reply.recycle();
         }
         return "";
+    }
+
+    public String[] getBtDiagLines() {
+        return btDiagLines;
+    }
+
+    @SuppressLint("MissingPermission")
+    public void refreshBtDiagnosticsAsync() {
+        long nowMono = SystemClock.elapsedRealtime();
+        if ((nowMono - lastBtDiagRefreshMs) < 2_500L) return;
+        lastBtDiagRefreshMs = nowMono;
+        bgExec.execute(() -> {
+            try {
+                final IBinder bt = nwdBtBinder;
+                String localMac = "";
+                if (bt != null && bt.isBinderAlive()) {
+                    if (nwdLocalBtName.isEmpty()) {
+                        nwdLocalBtName = sanitizeOemStr(nwdBtCallString(bt, TX_BT_GET_LOCAL_NAME));
+                    }
+                    localMac = sanitizeOemStr(nwdBtCallString(bt, TX_BT_GET_LOCAL_ADDR));
+                    // Request paired records so ACTION_GET_PAIR_DEVICE_RECORD populates cache right away
+                    if ((SystemClock.elapsedRealtime() - lastNwdPairReqMs) >= 4_000L) {
+                        lastNwdPairReqMs = SystemClock.elapsedRealtime();
+                        nwdBtCallBool(bt, TX_BT_GET_PAIR_RECORDS);
+                    }
+                    String[] live38 = nwdBtGetConnectedDevice(bt);
+                    if (!live38[0].isEmpty()) {
+                        nwdBtGetRemoteDeviceName(bt, live38[0]);
+                    }
+                } else if (shouldTryNwdBtService()) {
+                    bindNwdBtService();
+                }
+
+                // 1. Service & NWD BTFeature status
+                String l1 = "SVC: plat=" + platform + " bind=" + (bt != null && bt.isBinderAlive())
+                        + "(" + nwdBoundComponent + ") d=" + (nwdBtDevConnected ? 1 : 0)
+                        + " a=" + (nwdBtA2dpConnected ? 1 : 0) + " h=" + (nwdBtHfpConnected ? 1 : 0)
+                        + " loc='" + nwdLocalBtName + "'/" + localMac;
+
+                // 2. Raw TX #38 & TX #16 responses
+                String l2 = "TX38: " + nwdLastTx38Diag + " | TX16: " + nwdLastTx16Diag;
+
+                // 3. Paired cache & OEM live cache
+                StringBuilder pSb = new StringBuilder();
+                pSb.append("CACHE: oem='").append(oemBtDeviceName).append("' addr=").append(oemBtDeviceAddr)
+                        .append(" bc='").append(nwdBtBroadcastName).append("' pair(")
+                        .append(nwdPairedNamesByMac.size()).append(")=");
+                int pc = 0;
+                for (Map.Entry<String, String> en : nwdPairedNamesByMac.entrySet()) {
+                    if (pc > 0) pSb.append(',');
+                    String mk = en.getKey();
+                    pSb.append(mk.length() >= 5 ? mk.substring(mk.length() - 5) : mk)
+                            .append('=').append(en.getValue());
+                    if (++pc >= 4) break;
+                }
+                String l3 = pSb.toString();
+
+                // 4. Scan Settings.System & Settings.Global for any BT/Phone keys
+                String l4 = "SETTINGS: " + dumpBtSettingsKeys();
+
+                // 5. Scan getprop for any BT/NWD/Zlink device/name/address props
+                String l5 = "PROPS: " + dumpBtSystemProps();
+
+                // 6. Android BluetoothAdapter + Sink proxies + Bonded devices
+                StringBuilder aSb = new StringBuilder("AND_BT: ");
+                boolean perm = hasBluetoothPermission();
+                BluetoothAdapter ad = perm ? BluetoothAdapter.getDefaultAdapter() : null;
+                aSb.append("perm=").append(perm ? 1 : 0)
+                        .append(" ad=").append(ad != null ? (ad.isEnabled() ? "ON" : "OFF") : "NULL");
+                if (ad != null && ad.isEnabled()) {
+                    try {
+                        Set<BluetoothDevice> bds = ad.getBondedDevices();
+                        aSb.append(" bonded(").append(bds != null ? bds.size() : 0).append(")=[");
+                        if (bds != null) {
+                            int bc = 0;
+                            for (BluetoothDevice d : bds) {
+                                if (bc > 0) aSb.append(", ");
+                                String ma = normalizeMac(d.getAddress());
+                                String tail = ma.length() >= 5 ? ma.substring(ma.length() - 5) : ma;
+                                aSb.append(safeDevName(d)).append('(').append(tail).append(')');
+                                if (++bc >= 4) break;
+                            }
+                        }
+                        aSb.append(']');
+                    } catch (Throwable e) {
+                        aSb.append(" bErr=").append(e.getClass().getSimpleName());
+                    }
+                }
+                try {
+                    int hc = (hfpClientProxy != null && perm) ? hfpClientProxy.getConnectedDevices().size() : -1;
+                    int ac = (a2dpSinkProxy != null && perm) ? a2dpSinkProxy.getConnectedDevices().size() : -1;
+                    aSb.append(" hfpC=").append(hc).append(" a2dpS=").append(ac);
+                } catch (Throwable ignored) {}
+                String l6 = aSb.toString();
+
+                // 7. AudioManager BT routes & NotificationListener status
+                StringBuilder auSb = new StringBuilder("AUDIO/NOTIF: routes=[");
+                if (audioManager != null) {
+                    try {
+                        AudioDeviceInfo[] routes = audioManager.getDevices(
+                                AudioManager.GET_DEVICES_OUTPUTS | AudioManager.GET_DEVICES_INPUTS);
+                        int rc = 0;
+                        if (routes != null) {
+                            for (AudioDeviceInfo info : routes) {
+                                if (info == null) continue;
+                                int t = info.getType();
+                                if (t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                                        || t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                                        || t == 26 || t == 27 || t == 23) {
+                                    if (rc > 0) auSb.append(',');
+                                    auSb.append(t).append(':').append(info.getProductName());
+                                    if (++rc >= 3) break;
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                }
+                auSb.append("] | ").append(CarNotificationListener.dumpOemBtNotificationsSummary());
+                String l7 = auSb.toString();
+
+                // 8. Installed BT / GOC / Phone packages & active Car BT selector
+                String l8 = "PKGS: sel=" + activeBtPhonePkg + "/" + activeBtMusicPkg
+                        + " | " + dumpInstalledBtPackages();
+
+                btDiagLines = new String[]{l1, l2, l3, l4, l5, l6, l7, l8};
+                callback.onCarBtTelemetryUpdated();
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    private String dumpBtSettingsKeys() {
+        StringBuilder sb = new StringBuilder();
+        int count = 0;
+        Uri[] uris = {Settings.System.CONTENT_URI, Settings.Global.CONTENT_URI};
+        String[] tags = {"S:", "G:"};
+        for (int u = 0; u < uris.length && count < 8; u++) {
+            Cursor c = null;
+            try {
+                c = appCtx.getContentResolver().query(uris[u], new String[]{"name", "value"}, null, null, null);
+                if (c != null) {
+                    while (c.moveToNext() && count < 8) {
+                        String k = safeStr(c.getString(0));
+                        String v = sanitizeOemStr(c.getString(1));
+                        if (k.isEmpty() || v.isEmpty()) continue;
+                        String lk = k.toLowerCase(Locale.US);
+                        if (lk.contains("bt") || lk.contains("blue") || lk.contains("hfp")
+                                || lk.contains("a2dp") || lk.contains("goc")) {
+                            if (lk.contains("bluetooth_on") || lk.contains("discoverability")) continue;
+                            if (count > 0) sb.append(" | ");
+                            sb.append(tags[u]).append(k).append('=').append(v.length() > 26 ? v.substring(0, 26) : v);
+                            count++;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (c != null) c.close();
+            }
+        }
+        return count == 0 ? "(none)" : sb.toString();
+    }
+
+    private String dumpBtSystemProps() {
+        StringBuilder sb = new StringBuilder();
+        int count = 0;
+        Process p = null;
+        BufferedReader br = null;
+        try {
+            p = Runtime.getRuntime().exec(new String[]{"getprop"});
+            br = new BufferedReader(new InputStreamReader(p.getInputStream()));
+            String line;
+            while ((line = br.readLine()) != null && count < 7) {
+                int mid = line.indexOf("]: [");
+                if (mid <= 1 || !line.endsWith("]")) continue;
+                String k = line.substring(1, mid).trim();
+                String v = line.substring(mid + 4, line.length() - 1).trim();
+                if (v.isEmpty()) continue;
+                String lk = k.toLowerCase(Locale.US);
+                if ((lk.contains("bt") || lk.contains("goc") || lk.contains("phone"))
+                        && (lk.contains("name") || lk.contains("addr") || lk.contains("dev")
+                        || lk.contains("conn") || lk.contains("mac") || lk.contains("nwd")
+                        || lk.contains("zlink") || lk.contains("syu") || lk.contains("gocsdk"))) {
+                    if (lk.contains("boottime") || lk.contains("profile.") || lk.contains("cache_key")
+                            || lk.contains("btsnoop") || lk.contains("timeout") || lk.contains("init.svc_debug")) {
+                        continue;
+                    }
+                    if (count > 0) sb.append(" | ");
+                    sb.append(k).append('=').append(v.length() > 24 ? v.substring(0, 24) : v);
+                    count++;
+                }
+            }
+        } catch (Throwable e) {
+            return "ERR:" + e.getClass().getSimpleName();
+        } finally {
+            try { if (br != null) br.close(); } catch (Throwable ignored) {}
+            try { if (p != null) p.destroy(); } catch (Throwable ignored) {}
+        }
+        return count == 0 ? "(none)" : sb.toString();
+    }
+
+    private String dumpInstalledBtPackages() {
+        StringBuilder sb = new StringBuilder();
+        int count = 0;
+        try {
+            List<PackageInfo> pkgs = appCtx.getPackageManager().getInstalledPackages(0);
+            if (pkgs != null) {
+                for (PackageInfo pi : pkgs) {
+                    if (pi == null || pi.packageName == null) continue;
+                    String pn = pi.packageName;
+                    String lp = pn.toLowerCase(Locale.US);
+                    if (lp.contains(".bt") || lp.contains("bt.") || lp.contains("bluetooth")
+                            || lp.contains("gocsdk") || lp.contains("nwd.android.phone")
+                            || lp.contains("bc0")) {
+                        if (count > 0) sb.append(", ");
+                        sb.append(pn);
+                        if (pi.versionName != null && !pi.versionName.isEmpty()) {
+                            sb.append('(').append(pi.versionName).append(')');
+                        }
+                        if (++count >= 6) break;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return count == 0 ? "(none)" : sb.toString();
     }
 
     private String[] extractNwdIntentDeviceInfo(Intent intent) {
