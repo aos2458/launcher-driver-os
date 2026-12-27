@@ -1758,6 +1758,80 @@ mod tests {
     }
 
     #[test]
+    fn test_reset_confirm_dialog_proportional_and_blocks_background_scroll() {
+        for &(w, h, d) in &[
+            (1024.0_f32, 600.0_f32, 1.0_f32),
+            (1280.0, 720.0, 1.5),
+            (1920.0, 720.0, 1.5),
+            (1920.0, 1080.0, 2.0),
+            (2000.0, 1200.0, 2.0),
+            (2400.0, 1080.0, 2.5),
+        ] {
+            let mut engine = LauncherEngine::new(String::new());
+            engine.resize(w, h, d);
+            engine.open_overlay(state::Overlay::Settings);
+            engine.settings_tab = 5; // System tab
+            engine.reset_confirm_open = true;
+
+            let shell = engine.settings_shell_rect();
+            let dlg = engine.reset_dialog_rect();
+            let (cancel_btn, confirm_btn) = engine.reset_dialog_buttons();
+
+            // Dialog stays strictly inside Settings shell and scales proportionally on high-DPI displays
+            assert!(
+                dlg.x >= shell.x + 12.0 && dlg.right() <= shell.right() - 12.0
+                    && dlg.y >= shell.y + 12.0 && dlg.bottom() <= shell.bottom() - 12.0,
+                "{}x{}: reset dialog {:?} must stay inside shell {:?}",
+                w, h, dlg, shell
+            );
+            let h_ratio = dlg.h / shell.h;
+            assert!(
+                (0.45..=0.62).contains(&h_ratio),
+                "{}x{}: reset dialog h_ratio={} should scale proportionally with shell.h={}",
+                w, h, h_ratio, shell.h
+            );
+            let aspect = dlg.w / dlg.h;
+            assert!(
+                (1.45..=2.05).contains(&aspect),
+                "{}x{}: reset dialog aspect={} should stay balanced",
+                w, h, aspect
+            );
+
+            // Cancel & Reset buttons sit cleanly in the lower action band with generous text clearance above
+            assert!(cancel_btn.x > dlg.x && confirm_btn.right() < dlg.right());
+            assert!(cancel_btn.right() + 10.0 <= confirm_btn.x);
+            assert!(cancel_btn.y >= dlg.y + dlg.h * 0.67, "{}x{}: buttons too close to body text", w, h);
+            assert!(cancel_btn.bottom() <= dlg.bottom() - 12.0);
+            assert!((cancel_btn.y - confirm_btn.y).abs() < 0.01);
+            assert!((cancel_btn.h - confirm_btn.h).abs() < 0.01);
+        }
+
+        // Background scroll & stale modal state checks
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1280.0, 720.0, 1.5);
+        engine.open_overlay(state::Overlay::Settings);
+        engine.settings_tab = 5;
+        engine.overlay_scroll.max_scroll = 200.0;
+        engine.reset_confirm_open = true;
+
+        let c = engine.settings_content_rect();
+        engine.on_touch(0, c.cx(), c.cy(), 100);
+        engine.on_touch(1, c.cx(), c.cy() - 90.0, 140);
+        engine.on_touch(2, c.cx(), c.cy() - 90.0, 180);
+        assert_eq!(
+            engine.overlay_scroll.scroll_y, 0.0,
+            "Dragging while reset confirmation modal is open must not scroll background Settings"
+        );
+
+        // Tapping Wi-Fi status shortcut dismisses Settings and clears reset_confirm_open
+        let wifi = engine.layout.wifi_status_btn;
+        engine.on_touch(0, wifi.cx(), wifi.cy(), 200);
+        engine.on_touch(2, wifi.cx(), wifi.cy(), 220);
+        assert_eq!(engine.overlay, state::Overlay::None);
+        assert!(!engine.reset_confirm_open);
+    }
+
+    #[test]
     fn test_bluetooth_telemetry_real_battery_and_signal_state() {
         let mut engine = LauncherEngine::new(String::new());
         // Default disconnected -> "No-devices" and unknown (-1) for both battery and signal

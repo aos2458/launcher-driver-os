@@ -3191,69 +3191,82 @@ public final class LauncherView extends View {
     }
 
     private void drawResetConfirmDialog(Canvas c, RectF shell, float shellRad) {
-        // Dark translucent scrim clipped strictly inside the Settings shell
-        c.save();
-        pathTmp.reset();
-        pathTmp.addRoundRect(shell, shellRad, shellRad, Path.Direction.CW);
-        c.clipPath(pathTmp);
+        // Smooth anti-aliased dark translucent scrim covering the Settings shell
         fillPaint.setShader(null);
-        fillPaint.setColor(0xB804060C);
-        c.drawRect(shell, fillPaint);
-        c.restore();
+        fillPaint.setColor(0xBC04060C);
+        c.drawRoundRect(shell, shellRad, shellRad, fillPaint);
 
-        // Exact mirror of Rust reset_dialog_rect()
-        float dw = Math.min(shell.width() - 32f, Math.max(320f, Math.min(620f, shell.width() * 0.46f)));
-        float dh = Math.min(shell.height() - 32f, Math.max(210f, Math.min(340f, shell.height() * 0.46f)));
+        // Exact 1:1 mirror of Rust reset_dialog_rect() stored in locals (immune to helper rTmp4 reuse)
+        float maxW = Math.max(240f, shell.width() - 28f);
+        float maxH = Math.max(180f, shell.height() - 28f);
+        float dh = Math.min(maxH, Math.max(210f, shell.height() * 0.52f));
+        float dw = Math.min(maxW, Math.max(320f, Math.min(shell.width() * 0.58f, dh * 1.82f)));
         float dl = shell.centerX() - dw * 0.5f;
         float dt = shell.centerY() - dh * 0.5f;
-        rTmp4.set(dl, dt, dl + dw, dt + dh);
+        float dCx = dl + dw * 0.5f;
+        float dBot = dt + dh;
         float dRad = Math.max(16f, dh * 0.085f);
 
+        rTmp4.set(dl, dt, dl + dw, dBot);
         fillPaint.setShader(null);
-        fillPaint.setColor(0xF00B0F18);
+        fillPaint.setColor(0xF20B0F18);
         c.drawRoundRect(rTmp4, dRad, dRad, fillPaint);
         strokePaint.setShader(null);
-        strokePaint.setColor(0x70EF5350);
+        strokePaint.setColor(0x78EF5350);
         strokePaint.setStrokeWidth(Math.max(1.3f, 1.5f * sc));
         c.drawRoundRect(rTmp4, dRad, dRad, strokePaint);
+        // Subtle inner top specular rim matching DriveOS smoked glass
+        strokePaint.setColor(0x2AFFFFFF);
+        strokePaint.setStrokeWidth(Math.max(1.0f, 1.1f * sc));
+        c.drawLine(dl + dRad * 0.85f, dt + 1.2f, dl + dw - dRad * 0.85f, dt + 1.2f, strokePaint);
 
-        // Top warning/reset emblem
+        // Top warning/reset emblem (note: drawRefreshCircleIcon mutates rTmp4, so use dCx/dBot below)
         float iconR = Math.max(17f, dh * 0.095f);
-        float iconCy = dt + dh * 0.21f;
+        float iconCy = dt + dh * 0.195f;
+        fillPaint.setShader(null);
         fillPaint.setColor(0x2AEF5350);
-        c.drawCircle(rTmp4.centerX(), iconCy, iconR, fillPaint);
+        c.drawCircle(dCx, iconCy, iconR, fillPaint);
+        strokePaint.setShader(null);
         strokePaint.setColor(0x88EF5350);
         strokePaint.setStrokeWidth(Math.max(1.1f, 1.25f * sc));
-        c.drawCircle(rTmp4.centerX(), iconCy, iconR, strokePaint);
-        drawRefreshCircleIcon(c, rTmp4.centerX(), iconCy, iconR * 0.48f, 0xFFFF6E7E, Math.max(2.0f, iconR * 0.12f));
+        c.drawCircle(dCx, iconCy, iconR, strokePaint);
+        drawRefreshCircleIcon(c, dCx, iconCy, iconR * 0.48f, 0xFFFF6E7E, Math.max(2.0f, iconR * 0.12f));
 
-        // Bold title
+        // Bold title (auto-fitted cleanly inside dialog padding, 0 allocs)
+        float padX = Math.max(16f, dw * 0.065f);
+        float maxMsgW = Math.max(80f, dw - padX * 2f);
+        final String title = "Reset All Settings?";
+        float titleSz = Math.max(16f, Math.min(dh * 0.095f, 30f * sc));
         textPaint.setTypeface(tfBold);
         textPaint.setTextAlign(Paint.Align.CENTER);
         textPaint.setColor(0xFFFFFFFF);
-        textPaint.setTextSize(Math.max(16f, Math.min(dh * 0.105f, 26f * sc)));
-        canvasDrawCenteredText(c, "Reset All Settings?", rTmp4.centerX(), dt + dh * 0.415f);
+        textPaint.setTextSize(titleSz);
+        while (titleSz > 12f && textPaint.measureText(title) > maxMsgW) {
+            titleSz -= 0.5f;
+            textPaint.setTextSize(titleSz);
+        }
+        canvasDrawCenteredText(c, title, dCx, dt + dh * 0.395f);
 
-        // Clear factory-reset description (wrapped to 2 lines cleanly inside dialog padding)
-        float padX = Math.max(16f, dw * 0.065f);
-        float msgSz = Math.max(11.5f, Math.min(dh * 0.066f, 16.5f * sc));
+        // Clear 2-line factory-reset description (auto-fitted, never truncates or collides with buttons)
+        final String line1 = "Restore wallpaper, theme, dock, EQ, automation, clock,";
+        final String line2 = "temp & volume settings back to factory defaults?";
+        float msgSz = Math.max(11.5f, Math.min(dh * 0.055f, 18.5f * sc));
         textPaint.setTypeface(tfRegular);
         textPaint.setColor(0xFFC2CEDE);
         textPaint.setTextSize(msgSz);
-        float maxMsgW = dw - padX * 2f;
-        CharSequence line1 = TextUtils.ellipsize(
-                "Restore wallpaper, theme, dock, EQ, automation, clock,", textPaint, maxMsgW, TextUtils.TruncateAt.END);
-        CharSequence line2 = TextUtils.ellipsize(
-                "temp & volume settings back to factory defaults?", textPaint, maxMsgW, TextUtils.TruncateAt.END);
-        canvasDrawCenteredText(c, line1.toString(), rTmp4.centerX(), dt + dh * 0.55f);
-        canvasDrawCenteredText(c, line2.toString(), rTmp4.centerX(), dt + dh * 0.635f);
+        while (msgSz > 10f && (textPaint.measureText(line1) > maxMsgW || textPaint.measureText(line2) > maxMsgW)) {
+            msgSz -= 0.5f;
+            textPaint.setTextSize(msgSz);
+        }
+        canvasDrawCenteredText(c, line1, dCx, dt + dh * 0.515f);
+        canvasDrawCenteredText(c, line2, dCx, dt + dh * 0.595f);
 
-        // Exact mirror of Rust reset_dialog_buttons()
-        float padB = Math.max(16f, dh * 0.095f);
+        // Exact 1:1 mirror of Rust reset_dialog_buttons() anchored to dBot
+        float padB = Math.max(14f, dh * 0.088f);
         float gap = Math.max(12f, dw * 0.045f);
-        float btnH = Math.max(40f, Math.min(64f, dh * 0.215f));
+        float btnH = Math.min(dh * 0.23f, Math.max(38f, dh * 0.195f));
         float btnW = Math.max(80f, (dw - padX * 2f - gap) * 0.5f);
-        float btnY = rTmp4.bottom - padB - btnH;
+        float btnY = dBot - padB - btnH;
         float btnRad = btnH * 0.5f;
 
         // Cancel button (left)
@@ -3261,11 +3274,13 @@ public final class LauncherView extends View {
         applyUnitShader(settingsResetBtnGrad, rTmp3);
         c.drawRoundRect(rTmp3, btnRad, btnRad, fillPaint);
         fillPaint.setShader(null);
+        strokePaint.setShader(null);
         strokePaint.setColor(0x48FFFFFF);
         strokePaint.setStrokeWidth(Math.max(1.1f, 1.2f * sc));
         c.drawRoundRect(rTmp3, btnRad, btnRad, strokePaint);
         textPaint.setTypeface(tfBold);
-        textPaint.setTextSize(Math.max(13f, Math.min(btnH * 0.38f, 18.5f * sc)));
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        textPaint.setTextSize(Math.max(13f, Math.min(btnH * 0.38f, 20f * sc)));
         textPaint.setColor(0xFFEFF5FC);
         canvasDrawCenteredText(c, "Cancel", rTmp3.centerX(), rTmp3.centerY());
 
@@ -3387,8 +3402,17 @@ public final class LauncherView extends View {
 
     private void drawAboutHeroCard(Canvas c, RectF content) {
         float h = content.height();
-        rTmp4.set(content.left, content.top + h * 0.03f, content.right, content.bottom - h * 0.165f);
-        float rad = Math.max(12f * sc, rTmp4.height() * 0.045f);
+        float cardL = content.left;
+        float cardT = content.top + h * 0.025f;
+        float cardR = content.right;
+        float cardB = content.bottom - h * 0.158f;
+        float cardW = Math.max(160f, cardR - cardL);
+        float cardH = Math.max(160f, cardB - cardT);
+        float cx = cardL + cardW * 0.5f;
+        float maxTxtW = Math.max(80f, cardW - Math.max(28f, cardW * 0.08f));
+
+        rTmp4.set(cardL, cardT, cardR, cardB);
+        float rad = Math.max(12f * sc, cardH * 0.045f);
         applyUnitShader(settingsCardGrad, rTmp4);
         c.drawRoundRect(rTmp4, rad, rad, fillPaint);
         fillPaint.setShader(null);
@@ -3397,16 +3421,15 @@ public final class LauncherView extends View {
         strokePaint.setStrokeWidth(Math.max(1.1f, 1.2f * sc));
         c.drawRoundRect(rTmp4, rad, rad, strokePaint);
 
-        float cx = rTmp4.centerX();
-        float curY = rTmp4.top + rTmp4.height() * 0.10f;
+        float curY = cardT + cardH * 0.068f;
         if (brandLogoBitmap != null && !brandLogoBitmap.isRecycled()) {
-            float logoH = Math.min(rTmp4.height() * 0.28f, 96f * sc);
+            float logoH = Math.min(cardH * 0.225f, 88f * sc);
             float logoW = logoH * ((float) brandLogoBitmap.getWidth() / Math.max(1, brandLogoBitmap.getHeight()));
             rTmp3.set(cx - logoW * 0.5f, curY, cx + logoW * 0.5f, curY + logoH);
             c.drawBitmap(brandLogoBitmap, null, rTmp3, bmpPaint);
-            curY = rTmp3.bottom + rTmp4.height() * 0.06f;
+            curY = rTmp3.bottom + cardH * 0.042f;
         } else {
-            curY += rTmp4.height() * 0.16f;
+            curY += cardH * 0.14f;
         }
 
         // Edition + Installed Version pill badge
@@ -3415,9 +3438,9 @@ public final class LauncherView extends View {
         if (strSnap[32] != null && !strSnap[32].isEmpty()) {
             otaSb.append(strSnap[32]);
         } else {
-            otaSb.append("1.3.4.h4");
+            otaSb.append("1.3.4.h5");
         }
-        float bh = Math.max(28f, rTmp4.height() * 0.115f);
+        float bh = Math.max(26f, cardH * 0.105f);
         textPaint.setTypeface(tfBold);
         textPaint.setTextSize(bh * 0.52f);
         float bw = Math.max(bh * 4.8f, textPaint.measureText(otaSb, 0, otaSb.length()) + bh * 1.1f);
@@ -3434,18 +3457,85 @@ public final class LauncherView extends View {
         float vBaseY = rTmp3.centerY() - (fmTmp.ascent + fmTmp.descent) * 0.5f;
         c.drawText(otaSb, 0, otaSb.length(), rTmp3.centerX(), vBaseY, textPaint);
 
-        curY = rTmp3.bottom + rTmp4.height() * 0.11f;
+        // Feature summary line (auto-fitted, 0 allocs)
+        final String tagLine = "Rust Native Core Engine · 13-Band Graphic EQ · GitHub OTA";
+        curY = rTmp3.bottom + cardH * 0.082f;
+        float tagSz = Math.max(12.5f, Math.min(cardH * 0.052f, 20f * sc));
         textPaint.setTypeface(tfRegular);
+        textPaint.setTextAlign(Paint.Align.CENTER);
         textPaint.setColor(0xFFD8E4F2);
-        textPaint.setTextSize(Math.max(13f, Math.min(rTmp4.height() * 0.056f, 20f * sc)));
-        canvasDrawCenteredText(c, "Rust Native Core Engine · 13-Band Graphic EQ · GitHub OTA", cx, curY);
+        textPaint.setTextSize(tagSz);
+        while (tagSz > 10f && textPaint.measureText(tagLine) > maxTxtW) {
+            tagSz -= 0.5f;
+            textPaint.setTextSize(tagSz);
+        }
+        canvasDrawCenteredText(c, tagLine, cx, curY);
 
-        curY += rTmp4.height() * 0.105f;
+        // Edition + Android OS environment line (built into otaSb for 0 per-frame allocs)
+        curY += cardH * 0.084f;
+        otaSb.setLength(0);
+        otaSb.append(EditionConfig.IS_CAR_STEREO
+                ? "Android Car Stereo Head Unit Edition"
+                : "Standard Android Edition (Over-Volume Ready)");
+        otaSb.append("  ·  Android ").append(Build.VERSION.RELEASE)
+                .append(" (API ").append(Build.VERSION.SDK_INT).append(')');
+        float envSz = Math.max(11.5f, Math.min(cardH * 0.044f, 17f * sc));
         textPaint.setColor(0xFF8AA0BC);
-        textPaint.setTextSize(Math.max(12f, Math.min(rTmp4.height() * 0.048f, 17f * sc)));
-        String envLine = (EditionConfig.IS_CAR_STEREO ? "Android Car Stereo Head Unit Edition" : "Standard Android Edition (Over-Volume Ready)")
-                + "  ·  Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")";
-        canvasDrawCenteredText(c, envLine, cx, curY);
+        textPaint.setTextSize(envSz);
+        while (envSz > 9.5f && textPaint.measureText(otaSb, 0, otaSb.length()) > maxTxtW) {
+            envSz -= 0.5f;
+            textPaint.setTextSize(envSz);
+        }
+        textPaint.getFontMetrics(fmTmp);
+        float envBaseY = curY - (fmTmp.ascent + fmTmp.descent) * 0.5f;
+        c.drawText(otaSb, 0, otaSb.length(), cx, envBaseY, textPaint);
+
+        // Subtle luminous horizontal divider separating system info from Author / Source Credits
+        float divY = cardT + cardH * 0.700f;
+        float divHalfW = cardW * 0.34f;
+        rTmp4.set(cx - divHalfW, divY, cx + divHalfW, divY + Math.max(1f, 1.2f * sc));
+        applyUnitShader(settingsHeaderDivGrad, rTmp4);
+        c.drawRect(rTmp4, fillPaint);
+        fillPaint.setShader(null);
+
+        // Creator & Source Code Owner Credits (zero allocations)
+        final String creditPrefix = "Created & Maintained by  ";
+        final String creditOwner = "aos2458";
+        float creditSz = Math.max(12.5f, Math.min(cardH * 0.050f, 19f * sc));
+        textPaint.setTextSize(creditSz);
+        textPaint.setTypeface(tfRegular);
+        float preW = textPaint.measureText(creditPrefix);
+        textPaint.setTypeface(tfBold);
+        float ownW = textPaint.measureText(creditOwner);
+        while (creditSz > 10f && (preW + ownW) > maxTxtW) {
+            creditSz -= 0.5f;
+            textPaint.setTextSize(creditSz);
+            textPaint.setTypeface(tfRegular);
+            preW = textPaint.measureText(creditPrefix);
+            textPaint.setTypeface(tfBold);
+            ownW = textPaint.measureText(creditOwner);
+        }
+        float creditY = cardT + cardH * 0.785f;
+        float creditStartX = cx - (preW + ownW) * 0.5f;
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setTypeface(tfRegular);
+        textPaint.setColor(0xFF9DB2CC);
+        canvasDrawCenteredText(c, creditPrefix, creditStartX, creditY);
+        textPaint.setTypeface(tfBold);
+        textPaint.setColor(0xFF70D6FF);
+        canvasDrawCenteredText(c, creditOwner, creditStartX + preW, creditY);
+
+        final String creditRepo = "Source Code: github.com/aos2458/launcher-driver-os";
+        float repoSz = Math.max(11f, Math.min(cardH * 0.042f, 16f * sc));
+        textPaint.setTypeface(tfRegular);
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        textPaint.setColor(0xFF8AA4C4);
+        textPaint.setTextSize(repoSz);
+        while (repoSz > 9.5f && textPaint.measureText(creditRepo) > maxTxtW) {
+            repoSz -= 0.5f;
+            textPaint.setTextSize(repoSz);
+        }
+        canvasDrawCenteredText(c, creditRepo, cx, cardT + cardH * 0.882f);
     }
 
     private void drawBgThemeTile(Canvas c, RectF r, int id, int activeMode) {

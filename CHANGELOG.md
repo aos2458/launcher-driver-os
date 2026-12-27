@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.3.4.h5 — Hotfix: Fix Reset All Dialog UI & Add Author Credits in About (2026-12-27)
+- **Fixed Factory-Reset Dialog Button Misalignment (`rTmp4` Clobber Bug):** Resolved the UI bug in `LauncherView.drawResetConfirmDialog` where `drawRefreshCircleIcon` overwrote the shared `rTmp4` scratch rectangle before computing `btnY`, causing the `Cancel` and `Reset` buttons to render overlapping the top warning icon instead of aligning with the lower action band and Rust touch hitboxes.
+- **Proportional Modal Scaling & Background-Scroll Lock:** Updated `reset_dialog_rect()` / `reset_dialog_buttons()` (Rust + Java 1:1 mirror) to scale proportionally across all resolutions (`1024x600` to `2400x1080`) with auto-fitted description text, smooth anti-aliased scrim, background scroll blocking while the modal is open, and automatic state cleanup when leaving Settings.
+- **Author & Source Code Credits in `About`:** Added a clean smoked-glass credits section inside Settings → `About` displaying **`Created & Maintained by aos2458`** and **`Source Code: github.com/aos2458/launcher-driver-os`** (`1.3.4.h5-CarStereo` & `1.3.4.h5-Standard`, `versionCode 26`).
+
 ## v1.3.4.h4 — Hotfix: Settings `Close` Button & Factory-Reset Confirmation Dialog (2026-12-27)
 - **Header `Close` Pill:** Replaced the top-right `Reset All` button inside the Settings header with a **`Close`** button (`✕ Close`) that closes Settings cleanly.
 - **`Reset All` Moved to `System` Tab:** Relocated `Reset All Settings (Factory Reset)` into Settings → `System` as a full-width danger row.

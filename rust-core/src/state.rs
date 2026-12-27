@@ -119,7 +119,7 @@ impl Default for OtaState {
         Self {
             status: ota_status::IDLE,
             progress: 0,
-            current_version: "1.3.4.h4".to_string(),
+            current_version: "1.3.4.h5".to_string(),
             latest_version: String::new(),
             message: "GitHub OTA · Tap to check".to_string(),
         }
@@ -816,15 +816,17 @@ impl LauncherEngine {
                 match self.drag_mode {
                     DragMode::Pending => {
                         if self.overlay != Overlay::None {
-                            let scroll_area = if self.overlay == Overlay::Settings {
-                                self.settings_content_rect()
-                            } else {
-                                self.layout.modal_content
-                            };
-                            if total_dy.abs() > slop && scroll_area.contains(self.down_x, self.down_y) {
-                                self.drag_mode = DragMode::VerticalOverlay;
-                                self.pressed_sidebar = -1;
-                                self.overlay_scroll.drag(dy, dt);
+                            if !(self.overlay == Overlay::Settings && self.reset_confirm_open) {
+                                let scroll_area = if self.overlay == Overlay::Settings {
+                                    self.settings_content_rect()
+                                } else {
+                                    self.layout.modal_content
+                                };
+                                if total_dy.abs() > slop && scroll_area.contains(self.down_x, self.down_y) {
+                                    self.drag_mode = DragMode::VerticalOverlay;
+                                    self.pressed_sidebar = -1;
+                                    self.overlay_scroll.drag(dy, dt);
+                                }
                             }
                         } else if !self.layout.sidebar.contains(self.down_x, self.down_y) {
                             if total_dx.abs() > slop && total_dx.abs() > total_dy.abs() * 1.15 {
@@ -971,6 +973,7 @@ impl LauncherEngine {
     fn handle_tap(&mut self, x: f32, y: f32) {
         // 0. Top-left Wi-Fi indicator shortcut -> opens Android Wi-Fi settings
         if self.layout.wifi_status_btn.contains(x, y) {
+            self.reset_confirm_open = false;
             self.overlay = Overlay::None;
             self.edit_mode = false;
             self.eq_save_mode = false;
@@ -1041,12 +1044,14 @@ impl LauncherEngine {
         match index {
             0 => {
                 // Screen Off / Display Blackout button (tap anywhere to wake)
+                self.reset_confirm_open = false;
                 self.overlay = Overlay::None;
                 self.edit_mode = false;
                 self.set_screen_off(true);
             }
             1 => {
                 // Recent Apps (overlapping tilted cards icon) -> triggers Android Recent Apps
+                self.reset_confirm_open = false;
                 self.overlay = Overlay::None;
                 self.edit_mode = false;
                 self.push_action(action_kind::OPEN_RECENTS, String::new());
@@ -1370,17 +1375,19 @@ impl LauncherEngine {
 
     pub fn reset_dialog_rect(&self) -> Rect {
         let shell = self.settings_shell_rect();
-        let dw = (shell.w * 0.46).clamp(320.0, 620.0).min(shell.w - 32.0);
-        let dh = (shell.h * 0.46).clamp(210.0, 340.0).min(shell.h - 32.0);
+        let max_w = (shell.w - 28.0).max(240.0);
+        let max_h = (shell.h - 28.0).max(180.0);
+        let dh = (shell.h * 0.52).max(210.0).min(max_h);
+        let dw = (dh * 1.82).min(shell.w * 0.58).max(320.0).min(max_w);
         Rect::new(shell.cx() - dw * 0.5, shell.cy() - dh * 0.5, dw, dh)
     }
 
     pub fn reset_dialog_buttons(&self) -> (Rect, Rect) {
         let d = self.reset_dialog_rect();
         let pad_x = (d.w * 0.065).max(16.0);
-        let pad_b = (d.h * 0.095).max(16.0);
+        let pad_b = (d.h * 0.088).max(14.0);
         let gap = (d.w * 0.045).max(12.0);
-        let btn_h = (d.h * 0.215).clamp(40.0, 64.0);
+        let btn_h = (d.h * 0.195).max(38.0).min(d.h * 0.23);
         let btn_w = ((d.w - pad_x * 2.0 - gap) * 0.5).max(80.0);
         let btn_y = d.bottom() - pad_b - btn_h;
         let cancel_btn = Rect::new(d.x + pad_x, btn_y, btn_w, btn_h);

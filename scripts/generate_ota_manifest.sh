@@ -3,14 +3,14 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${OTA_REPO_SLUG:-aos2458/launcher-driver-os}"
-RELEASE_TAG="${OTA_RELEASE_TAG:-v1.3.4.h4}"
+RELEASE_TAG="${OTA_RELEASE_TAG:-v1.3.4.h5}"
 LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-v1.3-android7.1+.apk}"
 STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-v1.3-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-v1.3.4.h4 hotfix: เปลี่ยนปุ่ม Reset All มุมขวาบนเป็นปุ่ม Close ปิดหน้า Settings และย้าย Reset All ไปไว้ในหมวด System พร้อมหน้าต่างยืนยันแบบคืนค่าโรงงาน}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-v1.3.4.h4 hotfix: เปลี่ยนปุ่ม Reset All มุมขวาบนเป็นปุ่ม Close ปิดหน้า Settings และย้าย Reset All ไปไว้ในหมวด System พร้อมหน้าต่างยืนยันแบบคืนค่าโรงงาน}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-v1.3.4.h5 hotfix: แก้บั๊กหน้าต่างยืนยัน Reset All Settings (ปุ่ม Cancel/Reset เพี้ยนขึ้นด้านบน + ปรับสัดส่วนรองรับทุกขนาดจอและบล็อกการเลื่อนฉากหลัง) พร้อมเพิ่มเครดิตผู้พัฒนาและเจ้าของซอร์สโค้ด (aos2458) ในหน้า About}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-v1.3.4.h5 hotfix: แก้บั๊กหน้าต่างยืนยัน Reset All Settings (ปุ่ม Cancel/Reset เพี้ยนขึ้นด้านบน + ปรับสัดส่วนรองรับทุกขนาดจอและบล็อกการเลื่อนฉากหลัง) พร้อมเพิ่มเครดิตผู้พัฒนาและเจ้าของซอร์สโค้ด (aos2458) ในหน้า About}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-รองรับอัปเดต OTA ผ่าน GitHub ในตัวแอพ (ตรวจ SHA-256 + อัปเดตทับได้ทันที)}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"
