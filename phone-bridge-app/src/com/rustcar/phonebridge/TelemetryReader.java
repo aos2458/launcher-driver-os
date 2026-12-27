@@ -7,8 +7,15 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.database.ContentObserver;
+import android.database.Cursor;
+import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.CallLog;
+import android.provider.ContactsContract;
 import android.provider.Settings;
 import android.telephony.PhoneStateListener;
 import android.telephony.ServiceState;
@@ -16,6 +23,9 @@ import android.telephony.SignalStrength;
 import android.telephony.SubscriptionManager;
 import android.telephony.TelephonyManager;
 
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 import java.util.concurrent.Executor;
 
 /**
@@ -38,13 +48,31 @@ public final class TelemetryReader {
     private volatile int rawSignalLevel = -1;
     private volatile boolean serviceInService = true;
     private volatile String deviceName = "";
+    private volatile String latestCallDisplay = "";
+    private volatile String latestCallDate = "";
+    private volatile int latestCallType = 0;
 
     private boolean batteryReceiverRegistered = false;
+    private boolean callLogObserverRegistered = false;
     private Object api31Helper; // Api31TelephonyHelper on API 31+, kept as Object for API 25-30 safety
     private int telephonyRegMode = 0; // 0 = none, 1 = signal-only, 2 = full signal+service
     private Executor lastTelephonyExec;
     @SuppressWarnings("deprecation")
     private PhoneStateListener legacyPhoneListener;
+
+    private final ContentObserver callLogObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
+        @Override
+        public void onChange(boolean selfChange) {
+            Executor ex = lastTelephonyExec;
+            if (ex != null) {
+                ex.execute(() -> {
+                    if (refreshLatestCallNow()) {
+                        listener.onTelemetryChanged();
+                    }
+                });
+            }
+        }
+    };
 
     private final BroadcastReceiver batteryReceiver = new BroadcastReceiver() {
         @Override
@@ -68,11 +96,14 @@ public final class TelemetryReader {
         refreshBatteryNow();
         registerTelephony(telephonyExecutor);
         pollSignalNow();
+        registerCallLogObserverIfPermitted();
+        refreshLatestCallNow();
     }
 
     public void stop() {
         unregisterBatteryReceiver();
         unregisterTelephony();
+        unregisterCallLogObserver();
     }
 
     public int getBatteryPct() {
@@ -92,6 +123,18 @@ public final class TelemetryReader {
         return deviceName;
     }
 
+    public String getLatestCallDisplay() {
+        return latestCallDisplay;
+    }
+
+    public String getLatestCallDate() {
+        return latestCallDate;
+    }
+
+    public int getLatestCallType() {
+        return latestCallType;
+    }
+
     public void refreshAllNow() {
         deviceName = resolvePhoneName();
         refreshBatteryNow();
@@ -100,6 +143,116 @@ public final class TelemetryReader {
             registerTelephony(lastTelephonyExec);
         }
         pollSignalNow();
+        if (!callLogObserverRegistered) {
+            registerCallLogObserverIfPermitted();
+        }
+        refreshLatestCallNow();
+    }
+
+    private void registerCallLogObserverIfPermitted() {
+        if (callLogObserverRegistered) return;
+        if (appCtx.checkSelfPermission(Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        try {
+            appCtx.getContentResolver().registerContentObserver(CallLog.Calls.CONTENT_URI, true, callLogObserver);
+            callLogObserverRegistered = true;
+        } catch (Throwable ignored) {}
+    }
+
+    private void unregisterCallLogObserver() {
+        if (!callLogObserverRegistered) return;
+        try {
+            appCtx.getContentResolver().unregisterContentObserver(callLogObserver);
+        } catch (Throwable ignored) {}
+        callLogObserverRegistered = false;
+    }
+
+    @SuppressLint("MissingPermission")
+    public boolean refreshLatestCallNow() {
+        if (appCtx.checkSelfPermission(Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED) {
+            return false;
+        }
+        String foundDisp = "";
+        String foundDate = "";
+        int foundType = 0;
+        Cursor c = null;
+        try {
+            c = appCtx.getContentResolver().query(
+                    CallLog.Calls.CONTENT_URI,
+                    new String[]{
+                            CallLog.Calls.CACHED_NAME,
+                            CallLog.Calls.NUMBER,
+                            CallLog.Calls.DATE,
+                            CallLog.Calls.TYPE
+                    },
+                    null,
+                    null,
+                    CallLog.Calls.DATE + " DESC");
+            if (c != null && c.moveToFirst()) {
+                String cachedName = c.getString(0);
+                String num = c.getString(1);
+                long dateMs = c.getLong(2);
+                int rawType = c.getInt(3);
+
+                String name = (cachedName != null) ? BridgeProtocol.sanitizeDeviceName(cachedName) : "";
+                String cleanNum = (num != null) ? BridgeProtocol.sanitizeDeviceName(num) : "";
+                if (name.isEmpty() && !cleanNum.isEmpty()) {
+                    name = lookupSavedContactName(cleanNum);
+                }
+                foundDisp = !name.isEmpty() ? name : cleanNum;
+                if (!foundDisp.isEmpty()) {
+                    foundDate = (dateMs > 0L)
+                            ? new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(new Date(dateMs))
+                            : "";
+                    if (rawType == CallLog.Calls.INCOMING_TYPE) {
+                        foundType = 1;
+                    } else if (rawType == CallLog.Calls.OUTGOING_TYPE) {
+                        foundType = 2;
+                    } else {
+                        foundType = 3; // Missed / Rejected / Voicemail
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) c.close();
+        }
+
+        boolean changed = !foundDisp.equals(latestCallDisplay)
+                || !foundDate.equals(latestCallDate)
+                || foundType != latestCallType;
+        latestCallDisplay = foundDisp;
+        latestCallDate = foundDate;
+        latestCallType = foundType;
+        return changed;
+    }
+
+    private String lookupSavedContactName(String phoneNumber) {
+        if (phoneNumber == null || phoneNumber.isEmpty()) return "";
+        if (appCtx.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            return "";
+        }
+        Cursor c = null;
+        try {
+            Uri uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(phoneNumber));
+            c = appCtx.getContentResolver().query(
+                    uri,
+                    new String[]{ContactsContract.PhoneLookup.DISPLAY_NAME},
+                    null,
+                    null,
+                    null);
+            if (c != null && c.moveToFirst()) {
+                String n = c.getString(0);
+                if (n != null && !n.trim().isEmpty()) {
+                    return BridgeProtocol.sanitizeDeviceName(n);
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) c.close();
+        }
+        return "";
     }
 
     private void registerBatteryReceiver() {

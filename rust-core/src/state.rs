@@ -256,8 +256,8 @@ pub struct CallState {
 impl Default for CallState {
     fn default() -> Self {
         Self {
-            number: "Quick Dial".to_string(),
-            date_str: "Tap to call".to_string(),
+            number: String::new(),
+            date_str: String::new(),
             call_type: 0,
         }
     }
@@ -1695,7 +1695,19 @@ impl LauncherEngine {
             self.bluetooth.device_name = "No-devices".to_string();
             self.bluetooth.battery_pct = -1;
             self.bluetooth.signal_bars = -1;
+            self.last_call = CallState::default();
         }
+    }
+
+    pub fn update_last_call(&mut self, number: String, date_str: String, call_type: i32) {
+        let trimmed = number.trim();
+        if !self.bluetooth.connected || trimmed.is_empty() {
+            self.last_call = CallState::default();
+            return;
+        }
+        self.last_call.number = trimmed.to_string();
+        self.last_call.date_str = date_str.trim().to_string();
+        self.last_call.call_type = call_type.clamp(0, 3);
     }
 
     pub fn update_wifi(&mut self, enabled: bool, connected: bool, level: i32) {

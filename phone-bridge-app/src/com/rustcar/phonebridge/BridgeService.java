@@ -65,6 +65,8 @@ public final class BridgeService extends Service {
         public final String deviceName;
         public final String transportLabel;
         public final String peerLabel;
+        public final String latestCallDisplay;
+        public final String latestCallDate;
         public final long lastSendWallMs;
 
         Status(
@@ -75,6 +77,8 @@ public final class BridgeService extends Service {
                 String deviceName,
                 String transportLabel,
                 String peerLabel,
+                String latestCallDisplay,
+                String latestCallDate,
                 long lastSendWallMs) {
             this.running = running;
             this.batteryPct = batteryPct;
@@ -83,6 +87,8 @@ public final class BridgeService extends Service {
             this.deviceName = deviceName;
             this.transportLabel = transportLabel;
             this.peerLabel = peerLabel;
+            this.latestCallDisplay = latestCallDisplay;
+            this.latestCallDate = latestCallDate;
             this.lastSendWallMs = lastSendWallMs;
         }
     }
@@ -94,6 +100,9 @@ public final class BridgeService extends Service {
     private static volatile String sDeviceName = "";
     private static volatile String sTransportLabel = "Stopped";
     private static volatile String sPeerLabel = "";
+    private static volatile String sCallDisplay = "";
+    private static volatile String sCallDate = "";
+    private static volatile int sCallType = 0;
     private static volatile long sLastSendWallMs = 0L;
     private static volatile UiListener sUiListener;
 
@@ -114,6 +123,8 @@ public final class BridgeService extends Service {
                 sDeviceName,
                 sTransportLabel,
                 sPeerLabel,
+                sCallDisplay,
+                sCallDate,
                 sLastSendWallMs);
     }
 
@@ -452,7 +463,10 @@ public final class BridgeService extends Service {
                 sBatPct,
                 sSigBars,
                 sCharging,
-                sDeviceName);
+                sDeviceName,
+                sCallDisplay,
+                sCallDate,
+                sCallType);
         byte[] payload = line.getBytes(StandardCharsets.UTF_8);
 
         boolean sentAny = false;
@@ -518,6 +532,9 @@ public final class BridgeService extends Service {
         sSigBars = telemetry.getSignalBars();
         sCharging = telemetry.isCharging();
         sDeviceName = telemetry.getDeviceName();
+        sCallDisplay = telemetry.getLatestCallDisplay();
+        sCallDate = telemetry.getLatestCallDate();
+        sCallType = telemetry.getLatestCallType();
     }
 
     private void updateTransportLabels() {

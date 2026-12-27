@@ -265,11 +265,7 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeUpdateLast
     let num = jstring_to_string(env, number);
     let dt = jstring_to_string(env, date_str);
     with_engine(|e| {
-        if !num.is_empty() {
-            e.last_call.number = num;
-            e.last_call.date_str = dt;
-            e.last_call.call_type = call_type;
-        }
+        e.update_last_call(num, dt, call_type);
     });
 }
 
@@ -777,7 +773,8 @@ mod tests {
         let cfg = LauncherConfig::default();
         assert_eq!(cfg.bg_mode, BgMode::PureBlack);
         assert_eq!(cfg.bg_solid_color, 0xFF000000);
-        assert!(cfg.auto_launch_dsp);
+        assert!(!cfg.auto_launch_dsp);
+        assert!(!cfg.auto_launch_map);
     }
 
     #[test]
@@ -871,26 +868,40 @@ mod tests {
     fn test_page_swipe_spring_and_auto_dsp() {
         let mut engine = LauncherEngine::new(String::new());
         engine.resize(1280.0, 720.0, 1.5);
+        assert!(!engine.config.auto_launch_dsp);
+        assert!(!engine.config.auto_launch_map);
+
+        // By default (Auto-Open OFF), settling on Page 2 does NOT auto-launch DSP
         engine.pager.snap_to(1);
         for _ in 0..40 {
             engine.tick(0.016, 1000);
         }
         assert!(engine.pager.is_settled());
         assert_eq!(engine.pager.target_page, 1);
-
-        // Drain initial REBUILD_BG action
         while engine.pop_action().is_some() {}
-
-        // After 0.45s settle on Page 2, auto-launch DSP action should fire exactly once
         for _ in 0..30 {
             engine.tick(0.02, 2000);
         }
-        let act = engine.pop_action().expect("Expected auto-launch DSP action");
+        assert!(engine.pop_action().is_none());
+
+        // When user explicitly enables Auto-Open DSP in Settings, landing on Page 2 fires LAUNCH_DSP once
+        engine.config.auto_launch_dsp = true;
+        engine.pager.snap_to(0);
+        for _ in 0..50 {
+            engine.tick(0.02, 2500);
+        }
+        assert!(engine.pager.is_settled());
+        engine.pager.snap_to(1);
+        for _ in 0..50 {
+            engine.tick(0.02, 3000);
+        }
+        assert!(engine.pager.is_settled());
+        let act = engine.pop_action().expect("Expected auto-launch DSP action when enabled");
         assert_eq!(act.kind, state::action_kind::LAUNCH_DSP);
 
         // Should NOT fire a second time while staying on Page 2
         for _ in 0..30 {
-            engine.tick(0.02, 3000);
+            engine.tick(0.02, 4000);
         }
         assert!(engine.pop_action().is_none());
     }
@@ -1878,5 +1889,35 @@ mod tests {
         let act_dn = engine.pop_action().expect("Expected VOLUME_DOWN action");
         assert_eq!(act_dn.kind, state::action_kind::VOLUME_DOWN);
         assert_eq!(engine.volume_osd_timer, 0.0);
+    }
+
+    #[test]
+    fn test_recent_call_hidden_when_bt_disconnected_and_shown_when_connected() {
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1280.0, 720.0, 1.5);
+
+        // Default disconnected state: empty call card (no placeholder text)
+        assert!(!engine.bluetooth.connected);
+        assert!(engine.last_call.number.is_empty());
+        assert!(engine.last_call.date_str.is_empty());
+        assert_eq!(engine.last_call.call_type, 0);
+
+        // Updating call while BT is disconnected must keep card blank
+        engine.update_last_call("0812345678".to_string(), "27/12 14:05".to_string(), 1);
+        assert!(engine.last_call.number.is_empty());
+
+        // When BT connects, latest saved contact / phone number appears cleanly
+        engine.update_bluetooth(true, true, "HONOR 600 Lite".to_string(), 82, 4);
+        engine.update_last_call("แม่".to_string(), "27/12 14:05".to_string(), 2);
+        assert_eq!(engine.last_call.number, "แม่");
+        assert_eq!(engine.last_call.date_str, "27/12 14:05");
+        assert_eq!(engine.last_call.call_type, 2);
+
+        // Disconnecting BT immediately clears recent call back to empty
+        engine.update_bluetooth(true, false, "No-devices".to_string(), -1, -1);
+        assert!(!engine.bluetooth.connected);
+        assert!(engine.last_call.number.is_empty());
+        assert!(engine.last_call.date_str.is_empty());
+        assert_eq!(engine.last_call.call_type, 0);
     }
 }

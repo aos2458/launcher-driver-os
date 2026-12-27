@@ -58,14 +58,29 @@ public final class PhoneBridgeReceiver {
         public final boolean charging;
         public final String deviceName;
         public final String transport;
+        public final String callDisplay;
+        public final String callDate;
+        public final int callType;
 
-        Snapshot(boolean fresh, int batteryPct, int signalBars, boolean charging, String deviceName, String transport) {
+        Snapshot(
+                boolean fresh,
+                int batteryPct,
+                int signalBars,
+                boolean charging,
+                String deviceName,
+                String transport,
+                String callDisplay,
+                String callDate,
+                int callType) {
             this.fresh = fresh;
             this.batteryPct = batteryPct;
             this.signalBars = signalBars;
             this.charging = charging;
             this.deviceName = deviceName;
             this.transport = transport;
+            this.callDisplay = callDisplay;
+            this.callDate = callDate;
+            this.callType = callType;
         }
     }
 
@@ -86,6 +101,9 @@ public final class PhoneBridgeReceiver {
     private volatile boolean bridgeCharging = false;
     private volatile String bridgeDeviceName = "";
     private volatile String bridgeTransport = "";
+    private volatile String bridgeCallDisplay = "";
+    private volatile String bridgeCallDate = "";
+    private volatile int bridgeCallType = 0;
     private volatile long lastRxElapsedMs = 0L;
 
     // SPP line reassembly buffer (synchronized on sppBuf)
@@ -177,7 +195,7 @@ public final class PhoneBridgeReceiver {
 
     public Snapshot getSnapshot() {
         if (!isFresh()) {
-            return new Snapshot(false, -1, -1, false, "", "");
+            return new Snapshot(false, -1, -1, false, "", "", "", "", 0);
         }
         return new Snapshot(
                 true,
@@ -185,7 +203,10 @@ public final class PhoneBridgeReceiver {
                 bridgeSignalBars,
                 bridgeCharging,
                 bridgeDeviceName,
-                bridgeTransport);
+                bridgeTransport,
+                bridgeCallDisplay,
+                bridgeCallDate,
+                bridgeCallType);
     }
 
     public void triggerDiscoveryPingAsync() {
@@ -373,6 +394,9 @@ public final class PhoneBridgeReceiver {
             bridgeCharging = false;
             bridgeDeviceName = "";
             bridgeTransport = "";
+            bridgeCallDisplay = "";
+            bridgeCallDate = "";
+            bridgeCallType = 0;
             lastRxElapsedMs = 0L;
             mainHandler.removeCallbacks(expiryRunnable);
             if (wasFresh) {
@@ -383,7 +407,7 @@ public final class PhoneBridgeReceiver {
         if (line.length() < 9 || line.length() > MAX_LINE_BYTES || !line.startsWith(PROTO_PREFIX)) {
             return;
         }
-        String[] parts = line.split("\\|", 5);
+        String[] parts = line.split("\\|", 8);
         if (parts.length < 5) return;
 
         int bat = parseBoundedInt(parts[1], -1, 100);
@@ -393,12 +417,27 @@ public final class PhoneBridgeReceiver {
             return;
         }
         String name = sanitizeDeviceName(parts[4]);
+        String callDisp = "";
+        String callDt = "";
+        int callTp = 0;
+        if (parts.length >= 8) {
+            String rawCall = sanitizeDeviceName(parts[5]);
+            if (CarStereoBridge.isValidCallDisplay(rawCall)) {
+                callDisp = rawCall;
+                callDt = sanitizeDeviceName(parts[6]);
+                int parsedTp = parseBoundedInt(parts[7], 0, 3);
+                callTp = (parsedTp == Integer.MIN_VALUE) ? 1 : parsedTp;
+            }
+        }
 
         boolean changed = !isFresh()
                 || bat != bridgeBatteryPct
                 || sig != bridgeSignalBars
                 || (chg == 1) != bridgeCharging
-                || !name.equals(bridgeDeviceName);
+                || !name.equals(bridgeDeviceName)
+                || !callDisp.equals(bridgeCallDisplay)
+                || !callDt.equals(bridgeCallDate)
+                || callTp != bridgeCallType;
 
         bridgeBatteryPct = bat;
         bridgeSignalBars = sig;
@@ -407,6 +446,11 @@ public final class PhoneBridgeReceiver {
             bridgeDeviceName = name;
         }
         bridgeTransport = transport;
+        if (parts.length >= 8) {
+            bridgeCallDisplay = callDisp;
+            bridgeCallDate = callDt;
+            bridgeCallType = callTp;
+        }
         lastRxElapsedMs = SystemClock.elapsedRealtime();
 
         mainHandler.removeCallbacks(expiryRunnable);

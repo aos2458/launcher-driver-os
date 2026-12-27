@@ -285,7 +285,7 @@ public final class MainActivity extends Activity implements BridgeService.UiList
         permCard.addView(permTitle);
 
         grantPermsBtn = new Button(this);
-        grantPermsBtn.setText("Allow Phone Signal & Bluetooth Permissions");
+        grantPermsBtn.setText("Allow Signal, Bluetooth & Call Log Permissions");
         grantPermsBtn.setAllCaps(false);
         grantPermsBtn.setTextColor(COL_TEXT);
         grantPermsBtn.setBackground(makeRoundedBg(0xFF1F2A3A, COL_BORDER, 8));
@@ -360,11 +360,14 @@ public final class MainActivity extends Activity implements BridgeService.UiList
         }
 
         if (!st.running) {
-            linkDetailText.setText("Tap Start Bridge to begin sharing battery & cellular signal with DriveOS.");
+            linkDetailText.setText("Tap Start Bridge to begin sharing battery, cellular signal & latest call with DriveOS.");
         } else {
             String lastTime = (st.lastSendWallMs > 0L) ? timeFmt.format(new Date(st.lastSendWallMs)) : "--:--:--";
             String peer = st.peerLabel.isEmpty() ? "Scanning LAN / Hotspot / BT SPP" : st.peerLabel;
-            linkDetailText.setText("Target: " + peer + "   |   Last sync: " + lastTime);
+            String callInfo = st.latestCallDisplay.isEmpty()
+                    ? ""
+                    : ("\nLatest Call: " + st.latestCallDisplay + (st.latestCallDate.isEmpty() ? "" : (" (" + st.latestCallDate + ")")));
+            linkDetailText.setText("Target: " + peer + "   |   Last sync: " + lastTime + callInfo);
         }
 
         if (st.running) {
@@ -396,6 +399,12 @@ public final class MainActivity extends Activity implements BridgeService.UiList
         List<String> req = new ArrayList<>();
         if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
             req.add(Manifest.permission.READ_PHONE_STATE);
+        }
+        if (checkSelfPermission(Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED) {
+            req.add(Manifest.permission.READ_CALL_LOG);
+        }
+        if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            req.add(Manifest.permission.READ_CONTACTS);
         }
         if (Build.VERSION.SDK_INT >= 31
                 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {

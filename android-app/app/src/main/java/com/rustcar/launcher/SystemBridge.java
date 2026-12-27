@@ -454,6 +454,7 @@ public final class SystemBridge {
     private final ConcurrentHashMap<String, Integer> btHfpSignalByAddr = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Integer> btRssiSignalByAddr = new ConcurrentHashMap<>();
     private volatile boolean btTelemetryReceiverRegistered = false;
+    private volatile boolean lastBtConnected = false;
     private volatile BluetoothProfile btHeadsetProxy;
     private volatile BluetoothProfile btA2dpProxy;
     private volatile BluetoothGatt activeBtGatt;
@@ -719,7 +720,21 @@ public final class SystemBridge {
                     @Override
                     public void onCarOemCallUpdated(String display, String dateStr, int callType) {
                         mainHandler.post(() -> {
-                            NativeBridge.nativeUpdateLastCall(display, dateStr, callType);
+                            if (display == null || display.trim().isEmpty()) {
+                                NativeBridge.nativeUpdateLastCall("", "", 0);
+                                listener.onSystemStateUpdated();
+                                return;
+                            }
+                            if (!lastBtConnected || !CarStereoBridge.isValidCallDisplay(display)) {
+                                return;
+                            }
+                            // Prefer fresher Phone Bridge live CallLog over untimestamped OEM PBAP rows
+                            PhoneBridgeReceiver.Snapshot br = carStereoBridge.getPhoneBridgeSnapshot();
+                            if (br.fresh && CarStereoBridge.isValidCallDisplay(br.callDisplay)
+                                    && (dateStr == null || dateStr.trim().isEmpty())) {
+                                return;
+                            }
+                            NativeBridge.nativeUpdateLastCall(display, dateStr == null ? "" : dateStr, callType);
                             listener.onSystemStateUpdated();
                         });
                     }
@@ -2493,12 +2508,14 @@ public final class SystemBridge {
                 int sigBars = carBt.signalBars;
 
                 if (!hasPerm && !connected) {
+                    lastBtConnected = false;
                     NativeBridge.nativeUpdateBluetooth(true, false, "No-devices", -1, -1);
                     mainHandler.post(listener::onSystemStateUpdated);
                     return;
                 }
 
                 if (adapter == null && !connected) {
+                    lastBtConnected = false;
                     NativeBridge.nativeUpdateBluetooth(enabled, false, "No-devices", -1, -1);
                     mainHandler.post(listener::onSystemStateUpdated);
                     return;
@@ -2562,10 +2579,14 @@ public final class SystemBridge {
                 }
 
                 if (!connected) {
+                    lastBtConnected = false;
                     NativeBridge.nativeUpdateBluetooth(enabled, false, "No-devices", -1, -1);
                     mainHandler.post(listener::onSystemStateUpdated);
                     return;
                 }
+
+                boolean justConnected = !lastBtConnected;
+                lastBtConnected = true;
 
                 if (devName.isEmpty()) {
                     devName = "Phone Connected";
@@ -2606,6 +2627,11 @@ public final class SystemBridge {
                 }
 
                 NativeBridge.nativeUpdateBluetooth(enabled, true, devName, batPct, sigBars);
+                if (brSnap.fresh && CarStereoBridge.isValidCallDisplay(brSnap.callDisplay)) {
+                    NativeBridge.nativeUpdateLastCall(brSnap.callDisplay, brSnap.callDate, brSnap.callType);
+                } else if (justConnected) {
+                    refreshLastCallAsync();
+                }
                 mainHandler.post(listener::onSystemStateUpdated);
             } catch (Throwable ignored) {}
         });
@@ -2624,6 +2650,17 @@ public final class SystemBridge {
     @SuppressLint("MissingPermission")
     public void refreshLastCallAsync() {
         bgExec.execute(() -> {
+            if (!lastBtConnected) {
+                NativeBridge.nativeUpdateLastCall("", "", 0);
+                mainHandler.post(listener::onSystemStateUpdated);
+                return;
+            }
+            PhoneBridgeReceiver.Snapshot br = carStereoBridge.getPhoneBridgeSnapshot();
+            if (br.fresh && CarStereoBridge.isValidCallDisplay(br.callDisplay)) {
+                NativeBridge.nativeUpdateLastCall(br.callDisplay, br.callDate, br.callType);
+                mainHandler.post(listener::onSystemStateUpdated);
+                return;
+            }
             boolean found = false;
             if (appCtx.checkSelfPermission(Manifest.permission.READ_CALL_LOG)
                     == PackageManager.PERMISSION_GRANTED) {
@@ -2638,9 +2675,12 @@ public final class SystemBridge {
                         String name = safeStr(c.getString(1));
                         long dateMs = c.getLong(2);
                         int type = c.getInt(3);
-                        String display = !name.isEmpty() ? name : num;
-                        if (!display.isEmpty()) {
-                            String dateStr = new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(new Date(dateMs));
+                        String display = (!CarStereoBridge.isPlaceholderBtName(name) && CarStereoBridge.isValidCallDisplay(name))
+                                ? name : num;
+                        if (CarStereoBridge.isValidCallDisplay(display)) {
+                            String dateStr = (dateMs > 0L)
+                                    ? new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(new Date(dateMs))
+                                    : "";
                             NativeBridge.nativeUpdateLastCall(display, dateStr, type);
                             mainHandler.post(listener::onSystemStateUpdated);
                             found = true;

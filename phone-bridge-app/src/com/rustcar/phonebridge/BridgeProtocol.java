@@ -29,11 +29,26 @@ public final class BridgeProtocol {
     private BridgeProtocol() {}
 
     public static String formatTelemetryLine(int batteryPct, int signalBars, boolean charging, String deviceName) {
+        return formatTelemetryLine(batteryPct, signalBars, charging, deviceName, "", "", 0);
+    }
+
+    public static String formatTelemetryLine(
+            int batteryPct,
+            int signalBars,
+            boolean charging,
+            String deviceName,
+            String callDisplay,
+            String callDate,
+            int callType) {
         int bat = (batteryPct < 0) ? -1 : Math.min(100, batteryPct);
         int sig = (signalBars < 0) ? -1 : Math.min(4, signalBars);
         int chg = charging ? 1 : 0;
+        int cType = (callType < 0 || callType > 3) ? 0 : callType;
         String safeName = sanitizeDeviceName(deviceName);
-        return PROTO_PREFIX + bat + "|" + sig + "|" + chg + "|" + safeName + "\n";
+        String safeCall = sanitizeDeviceName(callDisplay);
+        String safeDate = sanitizeDeviceName(callDate);
+        return PROTO_PREFIX + bat + "|" + sig + "|" + chg + "|" + safeName
+                + "|" + safeCall + "|" + safeDate + "|" + cType + "\n";
     }
 
     public static String sanitizeDeviceName(String raw) {

@@ -133,8 +133,8 @@ impl Default for LauncherConfig {
             page3_slots: [None, None, None, None, None, None, None],
             dsp_package: String::new(),
             dsp_label: String::new(),
-            // Auto-open Android head unit DSP / EQ app when landing on Page 2
-            auto_launch_dsp: true,
+            // Auto-open disabled by default; user can enable in Settings
+            auto_launch_dsp: false,
             map_package: String::new(),
             map_label: String::new(),
             auto_launch_map: false,

@@ -36,6 +36,7 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 
 /**
@@ -133,6 +134,7 @@ public final class CarStereoBridge {
     private static final int TX_BT_GET_REMOTE_NAME = IBinder.FIRST_CALL_TRANSACTION + 15;     // #16
     private static final int TX_BT_PLAY_CONTROL = IBinder.FIRST_CALL_TRANSACTION + 22;        // #23
     private static final int TX_BT_IS_MUSIC_PLAYING = IBinder.FIRST_CALL_TRANSACTION + 23;    // #24
+    private static final int TX_BT_GET_CONTACT = IBinder.FIRST_CALL_TRANSACTION + 24;         // #25
     private static final int TX_BT_GET_CALL_LOG = IBinder.FIRST_CALL_TRANSACTION + 25;        // #26
     private static final int TX_BT_REG_PIM_CB = IBinder.FIRST_CALL_TRANSACTION + 32;          // #33
     private static final int TX_BT_UNREG_PIM_CB = IBinder.FIRST_CALL_TRANSACTION + 33;        // #34
@@ -291,6 +293,8 @@ public final class CarStereoBridge {
     private volatile boolean nwdBtA2dpConnected = false;
     private volatile boolean nwdBtHfpConnected = false;
     private volatile boolean nwdCallLogCaptured = false;
+    private volatile long nwdLatestCallEpochMs = 0L;
+    private final ConcurrentHashMap<String, String> nwdContactsByDigits = new ConcurrentHashMap<>();
     private volatile String nwdBtBroadcastName = "";
     private volatile String nwdPendingCallNum = "";
     private volatile String nwdPendingCallName = "";
@@ -374,9 +378,17 @@ public final class CarStereoBridge {
             if (code == IBinder.FIRST_CALL_TRANSACTION) {
                 // onGetContact(String name, String number)
                 data.enforceInterface(DESC_BT_PIM_CB);
-                data.readString();
-                data.readString();
+                String cName = safeStr(data.readString());
+                String cNum = safeStr(data.readString());
                 reply.writeNoException();
+                if (nwdContactsByDigits.size() < 1500
+                        && !isPlaceholderBtName(cName)
+                        && isValidCallDisplay(cName)) {
+                    String key = digitsKey(cNum);
+                    if (!key.isEmpty()) {
+                        nwdContactsByDigits.put(key, cName);
+                    }
+                }
                 return true;
             }
             if (code == IBinder.FIRST_CALL_TRANSACTION + 1) {
@@ -387,18 +399,35 @@ public final class CarStereoBridge {
                 String number = safeStr(data.readString());
                 String extra = safeStr(data.readString());
                 reply.writeNoException();
-                if (!nwdCallLogCaptured) {
-                    String display = !name.isEmpty() ? name : number;
-                    if (!display.isEmpty()) {
-                        nwdCallLogCaptured = true;
-                        // NWD call log types: 0=received -> 1, 1=dialed -> 2, 2=missed -> 3
-                        int mappedType = (type == 0) ? 1 : (type == 1 ? 2 : 3);
-                        String dt = !extra.isEmpty()
-                                ? extra
-                                : new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(new Date());
-                        callback.onCarOemCallUpdated(display, dt, mappedType);
-                    }
+
+                if (!(oemBtConnected || nwdBtHfpConnected || nwdBtA2dpConnected)) {
+                    return true;
                 }
+                String rawNum = number;
+                String rawExtra = extra;
+                if (rawNum.isEmpty() && isValidCallDisplay(rawExtra) && parsePbapEpochMs(rawExtra) <= 0L) {
+                    rawNum = rawExtra;
+                    rawExtra = "";
+                }
+                String display = resolveContactOrNumber(name, rawNum);
+                if (!isValidCallDisplay(display)) {
+                    return true;
+                }
+                long parsedTs = parsePbapEpochMs(rawExtra);
+                if (parsedTs > 0L) {
+                    if (parsedTs < nwdLatestCallEpochMs) {
+                        return true;
+                    }
+                    nwdLatestCallEpochMs = parsedTs;
+                } else if (nwdLatestCallEpochMs > 0L) {
+                    // Do not overwrite a newer timestamped call with an untimestamped row
+                    return true;
+                }
+                nwdCallLogCaptured = true;
+                // NWD call log types: 0=received -> 1, 1=dialed -> 2, 2=missed -> 3
+                int mappedType = (type == 0) ? 1 : (type == 1 ? 2 : 3);
+                String dt = formatCallDateExtra(rawExtra, parsedTs);
+                callback.onCarOemCallUpdated(display, dt, mappedType);
                 return true;
             }
             if (code == IBinder.FIRST_CALL_TRANSACTION + 2) {
@@ -753,21 +782,30 @@ public final class CarStereoBridge {
             }
             if ("com.bt.ACTION_BT_INCOMING_NUMBER".equals(act) || "com.bt.ACTION_BT_OUTGOING_NUMBER".equals(act)) {
                 String n = safeStr(intent.getStringExtra("extra_phone_number"));
-                if (!n.isEmpty()) {
+                if (isValidCallDisplay(n)) {
+                    if (!n.equals(nwdPendingCallNum)) {
+                        nwdPendingCallName = "";
+                    }
                     nwdPendingCallNum = n;
                     int cType = act.contains("INCOMING") ? 1 : 2;
-                    String display = !nwdPendingCallName.isEmpty() ? nwdPendingCallName : nwdPendingCallNum;
-                    String dt = new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(new Date());
-                    callback.onCarOemCallUpdated(display, dt, cType);
+                    String display = resolveContactOrNumber(nwdPendingCallName, nwdPendingCallNum);
+                    if (isValidCallDisplay(display)) {
+                        long nowMs = System.currentTimeMillis();
+                        nwdLatestCallEpochMs = nowMs;
+                        String dt = new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(new Date(nowMs));
+                        callback.onCarOemCallUpdated(display, dt, cType);
+                    }
                 }
                 return;
             }
             if ("com.bt.ACTION_BT_INCOMING_NAME".equals(act) || "com.bt.ACTION_BT_OUTGOING_NAME".equals(act)) {
                 String nm = safeStr(intent.getStringExtra("extra_phone_name"));
-                if (!nm.isEmpty()) {
+                if (!isPlaceholderBtName(nm) && isValidCallDisplay(nm)) {
                     nwdPendingCallName = nm;
                     int cType = act.contains("INCOMING") ? 1 : 2;
-                    String dt = new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(new Date());
+                    long nowMs = System.currentTimeMillis();
+                    nwdLatestCallEpochMs = nowMs;
+                    String dt = new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(new Date(nowMs));
                     callback.onCarOemCallUpdated(nm, dt, cType);
                 }
                 return;
@@ -826,13 +864,20 @@ public final class CarStereoBridge {
 
             boolean isMusicIntent = low.contains("music") || low.contains("avrcp") || low.contains("track");
             boolean isBtIntent = low.contains(".bt") || low.contains("bluetooth") || low.contains("gocsdk");
+            boolean isCallIntent = low.contains("call")
+                    || low.contains("incoming")
+                    || low.contains("outgoing")
+                    || low.contains("dial")
+                    || low.contains("ring");
 
             if (isMusicIntent) {
                 parseOemMusicExtras(ex);
             }
             if (isBtIntent) {
                 parseOemBtExtras(ex);
-                parseOemCallExtras(ex);
+                if (isCallIntent) {
+                    parseOemCallExtras(ex);
+                }
             }
         }
     };
@@ -1214,7 +1259,7 @@ public final class CarStereoBridge {
             String rawName = devInfo[1];
 
             boolean anyLink = a2dp || hfp || devConn;
-            if (!a2dp && !hfp && normAddr.isEmpty() && isPlaceholderBtName(rawName)) {
+            if (!a2dp && !hfp && isPlaceholderBtName(rawName)) {
                 anyLink = false;
             }
 
@@ -1249,8 +1294,6 @@ public final class CarStereoBridge {
                     resolvedName = remoteName;
                 } else if (!isPlaceholderBtName(nwdBtBroadcastName)) {
                     resolvedName = nwdBtBroadcastName;
-                } else if (!normAddr.isEmpty() && "nobody".equalsIgnoreCase(rawName) && "nobody".equalsIgnoreCase(remoteName)) {
-                    resolvedName = rawName;
                 } else {
                     resolvedName = "";
                 }
@@ -1264,6 +1307,9 @@ public final class CarStereoBridge {
                 oemMediaPlaying = false;
             }
             if (hfp && !nwdCallLogCaptured) {
+                if (nwdContactsByDigits.isEmpty()) {
+                    nwdBtCallBool(bt, TX_BT_GET_CONTACT);
+                }
                 nwdBtCallBool(bt, TX_BT_GET_CALL_LOG);
             }
             phoneBridge.onNetworkOrBtChanged();
@@ -1293,6 +1339,11 @@ public final class CarStereoBridge {
         oemBtBatteryPct = -1;
         oemBtSignalBars = -1;
         nwdCallLogCaptured = false;
+        nwdLatestCallEpochMs = 0L;
+        nwdPendingCallNum = "";
+        nwdPendingCallName = "";
+        nwdContactsByDigits.clear();
+        callback.onCarOemCallUpdated("", "", 0);
     }
 
     private void clearOemMediaState() {
@@ -1343,7 +1394,9 @@ public final class CarStereoBridge {
         if (!s.available) return s;
 
         s.playing = oemMediaPlaying;
-        s.deviceName = !oemBtDeviceName.isEmpty() ? oemBtDeviceName : sinkDevName;
+        String cleanOemName = !isPlaceholderBtName(oemBtDeviceName) ? oemBtDeviceName : "";
+        String cleanSinkName = !isPlaceholderBtName(sinkDevName) ? sinkDevName : "";
+        s.deviceName = !cleanOemName.isEmpty() ? cleanOemName : cleanSinkName;
         s.title = !oemMediaTitle.isEmpty() ? oemMediaTitle : "Bluetooth Audio";
         if (!oemMediaArtist.isEmpty()) {
             s.artist = oemMediaArtist;
@@ -1583,8 +1636,10 @@ public final class CarStereoBridge {
         }
 
         // 6. Live telemetry from DriveOS Phone Bridge companion app (Wi-Fi Hotspot UDP or BT SPP)
+        //    Only enriches an active Bluetooth connection (or live BT SPP link) so disconnected BT
+        //    strictly stays "No-devices" with a completely blank Recent Call card.
         PhoneBridgeReceiver.Snapshot br = phoneBridge.getSnapshot();
-        if (br.fresh && (br.batteryPct >= 0 || br.signalBars >= 0)) {
+        if (br.fresh && (out.connected || (!oemBtKnown && "BT SPP".equals(br.transport)))) {
             out.connected = true;
             if (br.batteryPct >= 0) {
                 out.batteryPct = br.batteryPct;
@@ -1709,11 +1764,19 @@ public final class CarStereoBridge {
     }
 
     public boolean queryOemLastCallFallback() {
-        // Trigger NWD BTFeature call-log callback if bound
+        if (!(oemBtConnected || nwdBtHfpConnected || nwdBtA2dpConnected)) {
+            return false;
+        }
+        // Trigger NWD BTFeature contacts + call-log callback if bound
         final IBinder bt = nwdBtBinder;
         if (bt != null && (nwdBtHfpConnected || nwdBtA2dpConnected)) {
             nwdCallLogCaptured = false;
-            bgExec.execute(() -> nwdBtCallBool(bt, TX_BT_GET_CALL_LOG));
+            bgExec.execute(() -> {
+                if (nwdContactsByDigits.isEmpty()) {
+                    nwdBtCallBool(bt, TX_BT_GET_CONTACT);
+                }
+                nwdBtCallBool(bt, TX_BT_GET_CALL_LOG);
+            });
         }
 
         for (String uriStr : OEM_CALLLOG_URIS) {
@@ -1723,13 +1786,14 @@ public final class CarStereoBridge {
                 if (c != null && c.moveToFirst()) {
                     String num = firstNonEmptyColumn(c, "number", "phone", "phone_number", "call_number", "tel");
                     String name = firstNonEmptyColumn(c, "name", "cached_name", "contact_name", "caller_name");
-                    String display = !name.isEmpty() ? name : num;
-                    if (!display.isEmpty()) {
+                    String display = resolveContactOrNumber(name, num);
+                    if (isValidCallDisplay(display)) {
                         String dateStr = firstNonEmptyColumn(c, "date_str", "time_str", "call_time");
                         if (dateStr.isEmpty()) {
                             long ms = readLongColumn(c, "date", "time", "timestamp");
-                            dateStr = new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault())
-                                    .format(new Date(ms > 0L ? ms : System.currentTimeMillis()));
+                            dateStr = (ms > 0L)
+                                    ? new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(new Date(ms))
+                                    : "";
                         }
                         int type = (int) readLongColumn(c, "type", "call_type", "state");
                         if (type < 1 || type > 3) type = 1;
@@ -2195,13 +2259,16 @@ public final class CarStereoBridge {
     }
 
     private void parseOemCallExtras(Bundle ex) {
-        String num = firstStringExtra(ex, "extra_phone_number", "number", "phone_number", "call_number", "tel");
+        if (!(oemBtConnected || nwdBtHfpConnected || nwdBtA2dpConnected)) return;
+        String num = firstStringExtra(ex, "extra_phone_number", "phone_number", "call_number", "tel");
         String cname = firstStringExtra(ex, "extra_phone_name", "caller_name", "call_name", "contact_name");
-        String display = !cname.isEmpty() ? cname : num;
-        if (display.isEmpty()) return;
+        String display = resolveContactOrNumber(cname, num);
+        if (!isValidCallDisplay(display)) return;
         int type = firstIntExtra(ex, 1, "call_type", "direction");
         if (type < 1 || type > 3) type = 1;
-        String dateStr = new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(new Date());
+        long nowMs = System.currentTimeMillis();
+        nwdLatestCallEpochMs = nowMs;
+        String dateStr = new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(new Date(nowMs));
         callback.onCarOemCallUpdated(display, dateStr, type);
     }
 
@@ -2362,6 +2429,90 @@ public final class CarStereoBridge {
         } catch (Throwable ignored) {
             return false;
         }
+    }
+
+    public static boolean isValidCallDisplay(String raw) {
+        if (raw == null) return false;
+        String s = raw.trim();
+        if (s.isEmpty() || isPlaceholderBtName(s)) return false;
+        int letters = 0;
+        int digits = 0;
+        boolean hasDialSymbol = false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (Character.isLetter(c)) {
+                letters++;
+            } else if (c >= '0' && c <= '9') {
+                digits++;
+            } else if (c == '*' || c == '#') {
+                hasDialSymbol = true;
+            }
+        }
+        // Valid saved contact name (any Thai/Latin/Unicode letters) OR valid >=3-digit phone number (rejects bare "5"/"0"/"1")
+        return letters >= 1 || digits >= 3 || (hasDialSymbol && digits >= 1);
+    }
+
+    private String resolveContactOrNumber(String name, String number) {
+        String cleanName = safeStr(name);
+        if (!isPlaceholderBtName(cleanName) && isValidCallDisplay(cleanName)) {
+            return cleanName;
+        }
+        String cleanNum = safeStr(number);
+        String key = digitsKey(cleanNum);
+        if (!key.isEmpty()) {
+            String mapped = nwdContactsByDigits.get(key);
+            if (mapped != null && !mapped.isEmpty()) {
+                return mapped;
+            }
+        }
+        return isValidCallDisplay(cleanNum) ? cleanNum : "";
+    }
+
+    private static String digitsKey(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder(16);
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c >= '0' && c <= '9') sb.append(c);
+        }
+        if (sb.length() < 6) return "";
+        return (sb.length() > 9) ? sb.substring(sb.length() - 9) : sb.toString();
+    }
+
+    private static long parsePbapEpochMs(String raw) {
+        if (raw == null) return 0L;
+        String s = raw.trim();
+        if (s.length() < 8) return 0L;
+        String[] patterns = {
+                "yyyyMMdd'T'HHmmss",
+                "yyyy-MM-dd HH:mm:ss",
+                "yyyy/MM/dd HH:mm:ss",
+                "yyyy-MM-dd HH:mm",
+                "yyyy/MM/dd HH:mm",
+                "yyyyMMddHHmmss"
+        };
+        for (String p : patterns) {
+            try {
+                SimpleDateFormat f = new SimpleDateFormat(p, Locale.US);
+                f.setLenient(false);
+                Date d = f.parse(s);
+                if (d != null && d.getTime() > 946684800000L) {
+                    return d.getTime();
+                }
+            } catch (Throwable ignored) {}
+        }
+        return 0L;
+    }
+
+    private static String formatCallDateExtra(String rawExtra, long parsedTs) {
+        if (parsedTs > 0L) {
+            return new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(new Date(parsedTs));
+        }
+        if (rawExtra != null && rawExtra.contains(":")) {
+            String s = rawExtra.trim();
+            if (s.length() <= 20) return s;
+        }
+        return "";
     }
 
     public static boolean isPlaceholderBtName(String raw) {

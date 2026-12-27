@@ -1087,32 +1087,45 @@ public final class LauncherView extends View {
         CharSequence ellBt = TextUtils.ellipsize(btLabel, textPaint, btTextW, TextUtils.TruncateAt.END);
         canvas.drawText(ellBt, 0, ellBt.length(), rTmp.left + c3p, rTmp.bottom - c3h * 0.17f, textPaint);
 
-        // Card 3: Recent Call + Red Handset & Left-Arrow Missed-Call Glyph + Square Phone Button
+        // Card 3: Recent Call (shown ONLY when Bluetooth is connected; completely blank when disconnected)
         setRect(rTmp, 124);
         float c4h = rTmp.height();
         drawSmokedGlass(canvas, rTmp, rad, tileGlassGrad, 0x32FFFFFF);
         setRect(rTmp2, 128);
         drawSquarePhoneButton(canvas, rTmp2);
 
-        float c4p = c3p;
-        float callTextW = Math.max(40f, rTmp2.left - rTmp.left - c4p * 1.4f);
-        textPaint.setTextAlign(Paint.Align.LEFT);
-        textPaint.setColor(0xF8FFFFFF);
-        textPaint.setTextSize(c4h * 0.32f);
-        CharSequence ellNum = TextUtils.ellipsize(strSnap[6], textPaint, callTextW, TextUtils.TruncateAt.END);
-        canvas.drawText(ellNum, 0, ellNum.length(), rTmp.left + c4p, rTmp.top + c4h * 0.43f, textPaint);
+        if (btConnected && strSnap[6] != null && !strSnap[6].isEmpty()) {
+            float c4p = c3p;
+            float callTextW = Math.max(40f, rTmp2.left - rTmp.left - c4p * 1.4f);
+            textPaint.setTextAlign(Paint.Align.LEFT);
+            textPaint.setColor(0xF8FFFFFF);
+            drawAutoFitCenteredLine(
+                    canvas,
+                    strSnap[6],
+                    rTmp.left + c4p,
+                    rTmp.top + c4h * 0.34f,
+                    callTextW,
+                    c4h * 0.31f,
+                    c4h * 0.19f);
 
-        float subY = rTmp.top + c4h * 0.80f;
-        float dateX = rTmp.left + c4p;
-        if (iState[13] == 3 || iState[13] == 0) {
-            float mr = c4h * 0.125f;
-            drawMissedCallGlyph(canvas, dateX + mr * 1.15f, subY - mr * 0.65f, mr);
-            dateX += mr * 3.1f;
+            float subY = rTmp.top + c4h * 0.80f;
+            float dateX = rTmp.left + c4p;
+            if (iState[13] == 3) {
+                float mr = c4h * 0.125f;
+                drawMissedCallGlyph(canvas, dateX + mr * 1.15f, subY - mr * 0.65f, mr);
+                dateX += mr * 3.1f;
+            }
+            if (strSnap[7] != null && !strSnap[7].isEmpty()) {
+                textPaint.setColor(0xCCD2DAE4);
+                textPaint.setTextSize(c4h * 0.25f);
+                CharSequence ellDate = TextUtils.ellipsize(
+                        strSnap[7],
+                        textPaint,
+                        Math.max(30f, rTmp2.left - dateX - c4p * 0.6f),
+                        TextUtils.TruncateAt.END);
+                canvas.drawText(ellDate, 0, ellDate.length(), dateX, subY, textPaint);
+            }
         }
-        textPaint.setColor(0xCCD2DAE4);
-        textPaint.setTextSize(c4h * 0.25f);
-        CharSequence ellDate = TextUtils.ellipsize(strSnap[7], textPaint, Math.max(30f, rTmp2.left - dateX - c4p * 0.6f), TextUtils.TruncateAt.END);
-        canvas.drawText(ellDate, 0, ellDate.length(), dateX, subY, textPaint);
     }
 
     private void drawMissedCallGlyph(Canvas c, float cx, float cy, float r) {
