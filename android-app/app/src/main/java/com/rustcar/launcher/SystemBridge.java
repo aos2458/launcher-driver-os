@@ -2590,10 +2590,6 @@ public final class SystemBridge {
                 boolean justConnected = !lastBtConnected;
                 lastBtConnected = true;
 
-                if (devName.isEmpty()) {
-                    devName = "Phone Connected";
-                }
-
                 String lookupAddr = (connectedDev != null)
                         ? CarStereoBridge.normalizeMac(connectedDev.getAddress())
                         : devAddr;
@@ -2623,6 +2619,9 @@ public final class SystemBridge {
                     }
                 } else if (connectedDev != null) {
                     carStereoBridge.tryPhoneBridgeStandardSpp(connectedDev);
+                }
+                if (devName.isEmpty()) {
+                    devName = "Phone Connected";
                 }
                 if (enabled && connectedDev != null && (batPct < 0 || sigBars < 0)) {
                     probeBleGattTelemetryIfNeeded(connectedDev);

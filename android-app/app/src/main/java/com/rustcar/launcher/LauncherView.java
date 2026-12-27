@@ -311,6 +311,9 @@ public final class LauncherView extends View {
             bridge.loadInstalledAppsAsync();
         }
         lastSyncedOverlay = curOverlay;
+        if (fState[8] > 0f && !animScheduled) {
+            kickAnimation();
+        }
     }
 
     private static void parseSlotLine(String line, String[] pkgs, String[] labels, int idx) {

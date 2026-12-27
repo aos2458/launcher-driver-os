@@ -1426,7 +1426,11 @@ public final class CarStereoBridge {
         s.playing = oemMediaPlaying;
         String cleanOemName = !isPlaceholderBtName(oemBtDeviceName) ? oemBtDeviceName : "";
         String cleanSinkName = !isPlaceholderBtName(sinkDevName) ? sinkDevName : "";
-        s.deviceName = !cleanOemName.isEmpty() ? cleanOemName : cleanSinkName;
+        PhoneBridgeReceiver.Snapshot brSnap = phoneBridge.getSnapshot();
+        String cleanBridgeName = (brSnap.fresh && !isPlaceholderBtName(brSnap.deviceName)) ? brSnap.deviceName : "";
+        s.deviceName = !cleanOemName.isEmpty()
+                ? cleanOemName
+                : (!cleanSinkName.isEmpty() ? cleanSinkName : cleanBridgeName);
         s.title = !oemMediaTitle.isEmpty() ? oemMediaTitle : "Bluetooth Audio";
         if (!oemMediaArtist.isEmpty()) {
             s.artist = oemMediaArtist;
@@ -2573,6 +2577,7 @@ public final class CarStereoBridge {
                 || "no-device".equals(low)
                 || "no devices".equals(low)
                 || "no-devices".equals(low)
+                || "phone connected".equals(low)
                 || "not connected".equals(low)
                 || "disconnected".equals(low)
                 || "00:00:00:00:00:00".equals(low)

@@ -512,6 +512,7 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetFrameSt
             e.toast_timer,
             e.volume_osd_timer,
             e.app_grid_cell_height(),
+            e.bt_connected_banner_timer,
         ];
         let (ov_code, picker_slot) = match e.overlay {
             Overlay::None => (0, -1),
@@ -660,7 +661,7 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetStrings
         push(&mut out, &e.media.artist);
         push(&mut out, &e.media.album);
         push(&mut out, &e.weather.location);
-        push(&mut out, &e.bluetooth.device_name);
+        push(&mut out, e.display_bt_name());
         push(&mut out, &e.last_call.number);
         push(&mut out, &e.last_call.date_str);
         push(&mut out, &e.config.dsp_package);
@@ -1932,5 +1933,38 @@ mod tests {
         assert!(engine.last_call.number.is_empty());
         assert!(engine.last_call.date_str.is_empty());
         assert_eq!(engine.last_call.call_type, 0);
+    }
+
+    #[test]
+    fn test_bt_connected_shows_brief_banner_then_device_name_and_no_devices_when_off() {
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1280.0, 720.0, 1.5);
+
+        // Disconnected default -> "No-devices"
+        assert_eq!(engine.display_bt_name(), "No-devices");
+
+        // Freshly connected -> shows "Phone Connected" briefly (~1.5s)
+        engine.update_bluetooth(true, true, "HONOR 600 Lite".to_string(), 38, 4);
+        assert_eq!(engine.display_bt_name(), "Phone Connected");
+        assert!(engine.bt_connected_banner_timer > 1.0);
+
+        // Still inside 1-2s window at 0.8s
+        assert!(engine.tick(0.8, 1000));
+        assert_eq!(engine.display_bt_name(), "Phone Connected");
+
+        // After ~1.6s total -> switches cleanly to real device name
+        engine.tick(0.8, 1800);
+        assert_eq!(engine.bt_connected_banner_timer, 0.0);
+        assert_eq!(engine.display_bt_name(), "HONOR 600 Lite");
+
+        // Subsequent telemetry refresh while already connected keeps real device name without re-flashing banner
+        engine.update_bluetooth(true, true, "Phone Connected".to_string(), 37, 4);
+        assert_eq!(engine.bt_connected_banner_timer, 0.0);
+        assert_eq!(engine.display_bt_name(), "HONOR 600 Lite");
+
+        // Disconnecting immediately reverts to "No-devices"
+        engine.update_bluetooth(true, false, String::new(), -1, -1);
+        assert_eq!(engine.display_bt_name(), "No-devices");
+        assert_eq!(engine.bt_connected_banner_timer, 0.0);
     }
 }
