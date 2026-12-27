@@ -135,6 +135,12 @@ public final class TelemetryReader {
         return latestCallType;
     }
 
+    /** Fast zero-SQLite refresh for active car keepalives (battery + cellular signal only). */
+    public void refreshLightweightNow() {
+        refreshBatteryNow();
+        pollSignalNow();
+    }
+
     public void refreshAllNow() {
         deviceName = resolvePhoneName();
         refreshBatteryNow();

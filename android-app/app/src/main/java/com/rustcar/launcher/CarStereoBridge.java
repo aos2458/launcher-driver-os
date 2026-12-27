@@ -2583,7 +2583,8 @@ public final class CarStereoBridge {
                 || "00:00:00:00:00:00".equals(low)
                 || "ff:ff:ff:ff:ff:ff".equals(low)
                 || "000000000000".equals(low)
-                || "ffffffffffff".equals(low);
+                || "ffffffffffff".equals(low)
+                || !normalizeMac(s).isEmpty();
     }
 
     public static String normalizeMac(String raw) {

@@ -14,6 +14,12 @@ public final class BootAndBtReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         if (context == null || intent == null || intent.getAction() == null) return;
         String act = intent.getAction();
+        if (BridgeService.ACTION_REVIVE.equals(act)) {
+            if (BridgeProtocol.isBridgeEnabled(context)) {
+                BridgeService.startCompat(context);
+            }
+            return;
+        }
         if (Intent.ACTION_BOOT_COMPLETED.equals(act)
                 || "android.intent.action.QUICKBOOT_POWERON".equals(act)
                 || BluetoothDevice.ACTION_ACL_CONNECTED.equals(act)) {

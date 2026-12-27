@@ -2,18 +2,24 @@ package com.rustcar.phonebridge;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothServerSocket;
 import android.bluetooth.BluetoothSocket;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -28,30 +34,35 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.InterfaceAddress;
 import java.net.NetworkInterface;
-import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.Enumeration;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Lightweight background foreground service on the phone that syncs live Battery %
- * and 4G/5G Cellular Signal bars to DriveOS Launcher on the Android Car Stereo via:
- *   1. Hotspot / Wi-Fi LAN UDP (responds instantly to car gateway pings on port 45918
- *      and pushes unicast + subnet broadcast telemetry to port 45917)
- *   2. Bluetooth RFCOMM SPP server (standard SPP UUID for NWD K2401 BTFeature.SppConnect
- *      and generic car head units even when Hotspot is OFF)
+ * Ultra-low-power, always-on background foreground service on the phone that syncs live
+ * Battery %, 4G/5G Cellular Signal bars, Device Name, and Latest Received/Dialed Call
+ * to DriveOS Launcher on the Android Car Stereo.
+ *
+ * Power architecture:
+ *   - Away from car (Standby): 0 timers, 0 periodic heartbeats, 0 UDP broadcasts, 0 SQLite queries.
+ *     Only passive kernel-blocking waits on UDP port 45918 (soTimeout=0) and BT RFCOMM accept().
+ *   - In car (Active, triggered instantly by DriveOS ping, BT SPP accept, BT ACL, or Hotspot up):
+ *     Event-driven push on real telemetry changes + gentle 25s lightweight unicast keepalive
+ *     (no CallLog polling, no broadcast storms).
+ *   - Survives OEM task-kill / Recents swipe via START_STICKY + onTaskRemoved AlarmManager revive.
  */
 public final class BridgeService extends Service {
 
     public static final String ACTION_START = "com.rustcar.phonebridge.START";
     public static final String ACTION_STOP = "com.rustcar.phonebridge.STOP";
     public static final String ACTION_SEND_NOW = "com.rustcar.phonebridge.SEND_NOW";
+    public static final String ACTION_REVIVE = "com.rustcar.phonebridge.REVIVE";
 
     private static final String CHANNEL_ID = "driveos_bridge_channel";
     private static final int NOTIF_ID = 45917;
-    private static final long HEARTBEAT_MS = 15_000L;
-    private static final long CAR_PEER_TTL_MS = 180_000L;
+    private static final long ACTIVE_KEEPALIVE_MS = 25_000L;
+    private static final long CAR_PEER_TTL_MS = 90_000L;
 
     public interface UiListener {
         void onBridgeStateUpdated();
@@ -159,9 +170,13 @@ public final class BridgeService extends Service {
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService ioExec = Executors.newSingleThreadExecutor();
+    private final Object btWakeLock = new Object();
     private TelemetryReader telemetry;
+    private ConnectivityManager connectivityManager;
 
     private volatile boolean active = false;
+    private volatile boolean linkReceiversRegistered = false;
+    private volatile boolean netCallbackRegistered = false;
     private volatile DatagramSocket pingSocket;
     private volatile InetAddress lastCarIp;
     private volatile long lastCarPingElapsedMs = 0L;
@@ -170,36 +185,99 @@ public final class BridgeService extends Service {
     private volatile BluetoothSocket activeSppClient;
     private volatile OutputStream activeSppOut;
     private volatile String activeSppPeerName = "";
+    private String lastNotifContent = "";
+
+    private final BroadcastReceiver linkEventsReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (!active || intent == null || intent.getAction() == null) return;
+            String act = intent.getAction();
+            if (BluetoothAdapter.ACTION_STATE_CHANGED.equals(act)) {
+                int st = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR);
+                if (st == BluetoothAdapter.STATE_ON) {
+                    wakeBtServerWaiter();
+                } else if (st == BluetoothAdapter.STATE_OFF || st == BluetoothAdapter.STATE_TURNING_OFF) {
+                    closeActiveSppClient();
+                    updateTransportLabels();
+                    notifyUiAndNotificationIfChanged();
+                }
+            } else if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(act)) {
+                wakeBtServerWaiter();
+                // Single quick handshake push when car Bluetooth connects
+                ioExec.execute(() -> {
+                    if (telemetry != null) telemetry.refreshAllNow();
+                    transmitCurrentTelemetry(true);
+                });
+            } else if ("android.net.wifi.WIFI_AP_STATE_CHANGED".equals(act)) {
+                int apState = intent.getIntExtra("wifi_state", 0);
+                // 13 = WIFI_AP_STATE_ENABLED -> Hotspot just turned on; do 1 handshake broadcast
+                if (apState == 13) {
+                    mainHandler.postDelayed(() -> {
+                        if (!active) return;
+                        ioExec.execute(() -> {
+                            if (telemetry != null) telemetry.refreshLightweightNow();
+                            transmitCurrentTelemetry(true);
+                        });
+                    }, 1200L);
+                }
+            }
+        }
+    };
+
+    private final ConnectivityManager.NetworkCallback networkCallback = new ConnectivityManager.NetworkCallback() {
+        @Override
+        public void onAvailable(Network network) {
+            if (!active) return;
+            // One lightweight handshake when joining car Wi-Fi / Hotspot
+            ioExec.execute(() -> {
+                if (telemetry != null) telemetry.refreshLightweightNow();
+                transmitCurrentTelemetry(true);
+            });
+        }
+    };
 
     private final Runnable debouncedPushRunnable = new Runnable() {
         @Override
         public void run() {
             if (!active) return;
-            ioExec.execute(() -> transmitCurrentTelemetry(false));
+            syncStaticTelemetryFields();
+            if (isCarActive()) {
+                ioExec.execute(() -> transmitCurrentTelemetry(false));
+            } else {
+                // Standby mode: update UI only without waking network radios
+                notifyUiOnly();
+            }
         }
     };
 
-    private final Runnable heartbeatRunnable = new Runnable() {
+    private final Runnable activeKeepaliveRunnable = new Runnable() {
         @Override
         public void run() {
             if (!active) return;
+            if (!isCarActive()) {
+                // Car disconnected / left range -> enter 0% idle standby automatically!
+                updateTransportLabels();
+                notifyUiAndNotificationIfChanged();
+                return;
+            }
             ioExec.execute(() -> {
                 if (telemetry != null) {
-                    telemetry.refreshAllNow();
+                    telemetry.refreshLightweightNow();
                 }
                 transmitCurrentTelemetry(false);
             });
-            mainHandler.postDelayed(this, HEARTBEAT_MS);
+            scheduleActiveKeepalive();
         }
     };
 
     @Override
     public void onCreate() {
         super.onCreate();
+        connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
         ensureNotificationChannel();
         telemetry = new TelemetryReader(this, () -> {
             mainHandler.removeCallbacks(debouncedPushRunnable);
-            mainHandler.postDelayed(debouncedPushRunnable, 450L);
+            mainHandler.postDelayed(debouncedPushRunnable, 500L);
         });
     }
 
@@ -218,12 +296,35 @@ public final class BridgeService extends Service {
             startForegroundSafe();
             startBridgeInternal();
         } else if (ACTION_SEND_NOW.equals(act)) {
+            wakeBtServerWaiter();
             ioExec.execute(() -> {
                 if (telemetry != null) telemetry.refreshAllNow();
                 transmitCurrentTelemetry(true);
             });
         }
         return START_STICKY;
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        // On HONOR MagicOS / Xiaomi / Oppo, swiping app from Recents can kill the service;
+        // schedule a lightweight 1.5s AlarmManager revive when Bridge is still enabled.
+        if (BridgeProtocol.isBridgeEnabled(this)) {
+            try {
+                Intent revive = new Intent(getApplicationContext(), BootAndBtReceiver.class);
+                revive.setAction(ACTION_REVIVE);
+                int piFlags = PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_UPDATE_CURRENT;
+                if (Build.VERSION.SDK_INT >= 23) {
+                    piFlags |= PendingIntent.FLAG_IMMUTABLE;
+                }
+                PendingIntent pi = PendingIntent.getBroadcast(getApplicationContext(), 45918, revive, piFlags);
+                AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+                if (am != null) {
+                    am.set(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + 1500L, pi);
+                }
+            } catch (Throwable ignored) {}
+        }
+        super.onTaskRemoved(rootIntent);
     }
 
     @Override
@@ -238,11 +339,31 @@ public final class BridgeService extends Service {
         super.onDestroy();
     }
 
+    private boolean isCarActive() {
+        long now = SystemClock.elapsedRealtime();
+        boolean hasWifiPeer = (lastCarIp != null && (now - lastCarPingElapsedMs) <= CAR_PEER_TTL_MS);
+        return hasWifiPeer || activeSppOut != null;
+    }
+
+    private void scheduleActiveKeepalive() {
+        mainHandler.removeCallbacks(activeKeepaliveRunnable);
+        if (active && isCarActive()) {
+            mainHandler.postDelayed(activeKeepaliveRunnable, ACTIVE_KEEPALIVE_MS);
+        }
+    }
+
+    private void wakeBtServerWaiter() {
+        synchronized (btWakeLock) {
+            btWakeLock.notifyAll();
+        }
+    }
+
     private void startBridgeInternal() {
         active = true;
         sRunning = true;
         telemetry.start(ioExec);
         syncStaticTelemetryFields();
+        registerLinkWatchers();
 
         Thread udpResponder = new Thread(this::runUdpPingResponderLoop, "DriveOS-PhoneUDP");
         udpResponder.setDaemon(true);
@@ -252,10 +373,10 @@ public final class BridgeService extends Service {
         sppServer.setDaemon(true);
         sppServer.start();
 
+        // Single initial handshake on start; then drops to 0% idle standby until car pings or connects!
         ioExec.execute(() -> transmitCurrentTelemetry(true));
-        mainHandler.removeCallbacks(heartbeatRunnable);
-        mainHandler.postDelayed(heartbeatRunnable, HEARTBEAT_MS);
-        notifyUiAndNotification();
+        updateTransportLabels();
+        notifyUiAndNotificationIfChanged();
     }
 
     private void stopBridgeInternal() {
@@ -263,8 +384,11 @@ public final class BridgeService extends Service {
         sRunning = false;
         sTransportLabel = "Stopped";
         sPeerLabel = "";
+        lastNotifContent = "";
         mainHandler.removeCallbacks(debouncedPushRunnable);
-        mainHandler.removeCallbacks(heartbeatRunnable);
+        mainHandler.removeCallbacks(activeKeepaliveRunnable);
+        unregisterLinkWatchers();
+        wakeBtServerWaiter();
         if (telemetry != null) {
             telemetry.stop();
         }
@@ -276,6 +400,8 @@ public final class BridgeService extends Service {
         final InetAddress peerToNotify = lastCarIp;
         final BluetoothSocket sppClientToClose = activeSppClient;
         final OutputStream sppOutToNotify = activeSppOut;
+        lastCarIp = null;
+        lastCarPingElapsedMs = 0L;
         activeSppOut = null;
         activeSppPeerName = "";
         activeSppClient = null;
@@ -297,6 +423,40 @@ public final class BridgeService extends Service {
         notifyUiOnly();
     }
 
+    private void registerLinkWatchers() {
+        if (!linkReceiversRegistered) {
+            try {
+                IntentFilter f = new IntentFilter();
+                f.addAction(BluetoothAdapter.ACTION_STATE_CHANGED);
+                f.addAction(BluetoothDevice.ACTION_ACL_CONNECTED);
+                f.addAction("android.net.wifi.WIFI_AP_STATE_CHANGED");
+                if (Build.VERSION.SDK_INT >= 33) {
+                    registerReceiver(linkEventsReceiver, f, Context.RECEIVER_EXPORTED);
+                } else {
+                    registerReceiver(linkEventsReceiver, f);
+                }
+                linkReceiversRegistered = true;
+            } catch (Throwable ignored) {}
+        }
+        if (!netCallbackRegistered && connectivityManager != null && Build.VERSION.SDK_INT >= 24) {
+            try {
+                connectivityManager.registerDefaultNetworkCallback(networkCallback);
+                netCallbackRegistered = true;
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private void unregisterLinkWatchers() {
+        if (linkReceiversRegistered) {
+            try { unregisterReceiver(linkEventsReceiver); } catch (Throwable ignored) {}
+            linkReceiversRegistered = false;
+        }
+        if (netCallbackRegistered && connectivityManager != null) {
+            try { connectivityManager.unregisterNetworkCallback(networkCallback); } catch (Throwable ignored) {}
+            netCallbackRegistered = false;
+        }
+    }
+
     private void runUdpPingResponderLoop() {
         byte[] buf = new byte[128];
         while (active) {
@@ -305,31 +465,33 @@ public final class BridgeService extends Service {
                 sock = new DatagramSocket(null);
                 sock.setReuseAddress(true);
                 sock.setBroadcast(true);
-                sock.setSoTimeout(3000);
+                // Blocking wait (soTimeout = 0): 0.0% idle CPU while away from car!
+                sock.setSoTimeout(0);
                 sock.bind(new InetSocketAddress(BridgeProtocol.UDP_PHONE_PING_PORT));
                 pingSocket = sock;
 
                 DatagramPacket pkt = new DatagramPacket(buf, buf.length);
                 while (active) {
-                    try {
-                        pkt.setLength(buf.length);
-                        sock.receive(pkt);
-                        if (pkt.getLength() <= 0) continue;
-                        String msg = new String(pkt.getData(), pkt.getOffset(), pkt.getLength(), StandardCharsets.UTF_8).trim();
-                        if (msg.startsWith(BridgeProtocol.PING_PREFIX)) {
-                            lastCarIp = pkt.getAddress();
-                            lastCarPingElapsedMs = SystemClock.elapsedRealtime();
-                            ioExec.execute(() -> {
-                                if (telemetry != null) telemetry.refreshAllNow();
-                                transmitCurrentTelemetry(true);
-                            });
-                        }
-                    } catch (SocketTimeoutException ignored) {
-                        // Normal wake cycle
+                    pkt.setLength(buf.length);
+                    sock.receive(pkt);
+                    if (pkt.getLength() <= 0) continue;
+                    String msg = new String(pkt.getData(), pkt.getOffset(), pkt.getLength(), StandardCharsets.UTF_8).trim();
+                    if (msg.startsWith(BridgeProtocol.PING_PREFIX)) {
+                        boolean newlyConnected = !isCarActive();
+                        lastCarIp = pkt.getAddress();
+                        lastCarPingElapsedMs = SystemClock.elapsedRealtime();
+                        ioExec.execute(() -> {
+                            if (telemetry != null) {
+                                if (newlyConnected) telemetry.refreshAllNow();
+                                else telemetry.refreshLightweightNow();
+                            }
+                            transmitCurrentTelemetry(false);
+                        });
+                        mainHandler.post(this::scheduleActiveKeepalive);
                     }
                 }
             } catch (Throwable ignored) {
-                if (active) SystemClock.sleep(3000L);
+                if (active) SystemClock.sleep(5000L);
             } finally {
                 if (pingSocket == sock) pingSocket = null;
                 if (sock != null) {
@@ -344,13 +506,12 @@ public final class BridgeService extends Service {
         while (active) {
             BluetoothServerSocket server = null;
             try {
-                if (!hasBluetoothConnectPermission()) {
-                    SystemClock.sleep(5000L);
-                    continue;
-                }
                 BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
-                if (adapter == null || !adapter.isEnabled()) {
-                    SystemClock.sleep(5000L);
+                if (!hasBluetoothConnectPermission() || adapter == null || !adapter.isEnabled()) {
+                    // Event-driven sleep: 0% CPU until BT turns ON or permission is granted!
+                    synchronized (btWakeLock) {
+                        try { btWakeLock.wait(60_000L); } catch (InterruptedException ignored) {}
+                    }
                     continue;
                 }
                 server = adapter.listenUsingInsecureRfcommWithServiceRecord(
@@ -359,6 +520,7 @@ public final class BridgeService extends Service {
                 btServerSocket = server;
 
                 while (active) {
+                    // Kernel-level blocking accept(): 0% CPU until car head unit connects SPP!
                     BluetoothSocket client = server.accept();
                     if (client == null) continue;
                     closeActiveSppClient();
@@ -373,13 +535,14 @@ public final class BridgeService extends Service {
                         activeSppPeerName = "Car Stereo";
                     }
 
-                    // Immediately push fresh telemetry over newly accepted BT SPP link
+                    // Immediately push fresh telemetry + activate keepalive over BT SPP
                     ioExec.execute(() -> {
                         if (telemetry != null) telemetry.refreshAllNow();
-                        transmitCurrentTelemetry(true);
+                        transmitCurrentTelemetry(false);
                     });
+                    mainHandler.post(this::scheduleActiveKeepalive);
 
-                    // Hold read loop until remote side closes SPP link
+                    // Blocking read loop until car stereo closes SPP link (0% idle CPU)
                     try {
                         InputStream in = client.getInputStream();
                         byte[] drain = new byte[64];
@@ -390,11 +553,15 @@ public final class BridgeService extends Service {
                     } finally {
                         closeActiveSppClient();
                         updateTransportLabels();
-                        notifyUiAndNotification();
+                        notifyUiAndNotificationIfChanged();
                     }
                 }
             } catch (Throwable ignored) {
-                if (active) SystemClock.sleep(5000L);
+                if (active) {
+                    synchronized (btWakeLock) {
+                        try { btWakeLock.wait(15_000L); } catch (InterruptedException ignored2) {}
+                    }
+                }
             } finally {
                 if (btServerSocket == server) btServerSocket = null;
                 if (server != null) {
@@ -414,19 +581,8 @@ public final class BridgeService extends Service {
                 try {
                     udp.send(new DatagramPacket(payload, payload.length, peer, BridgeProtocol.UDP_CAR_RX_PORT));
                 } catch (Throwable ignored) {}
-            }
-            Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
-            while (ifaces != null && ifaces.hasMoreElements()) {
-                NetworkInterface nif = ifaces.nextElement();
-                if (nif == null || !nif.isUp() || nif.isLoopback()) continue;
-                for (InterfaceAddress ia : nif.getInterfaceAddresses()) {
-                    InetAddress bcast = ia.getBroadcast();
-                    if (bcast != null) {
-                        try {
-                            udp.send(new DatagramPacket(payload, payload.length, bcast, BridgeProtocol.UDP_CAR_RX_PORT));
-                        } catch (Throwable ignored) {}
-                    }
-                }
+            } else {
+                sendSubnetBroadcasts(udp, payload);
             }
         } catch (Throwable ignored) {
         } finally {
@@ -455,9 +611,21 @@ public final class BridgeService extends Service {
         }
     }
 
-    private void transmitCurrentTelemetry(boolean manualOrPing) {
+    private void transmitCurrentTelemetry(boolean allowBroadcastHandshake) {
         if (!active || telemetry == null) return;
         syncStaticTelemetryFields();
+
+        long now = SystemClock.elapsedRealtime();
+        InetAddress peer = lastCarIp;
+        boolean hasFreshPeer = (peer != null && (now - lastCarPingElapsedMs) <= CAR_PEER_TTL_MS);
+        OutputStream spp = activeSppOut;
+
+        // Zero network wakeups in standby unless this is an explicit handshake / manual Sync Now
+        if (!hasFreshPeer && spp == null && !allowBroadcastHandshake) {
+            updateTransportLabels();
+            notifyUiAndNotificationIfChanged();
+            return;
+        }
 
         String line = BridgeProtocol.formatTelemetryLine(
                 sBatPct,
@@ -470,45 +638,33 @@ public final class BridgeService extends Service {
         byte[] payload = line.getBytes(StandardCharsets.UTF_8);
 
         boolean sentAny = false;
-        long now = SystemClock.elapsedRealtime();
 
-        // 1. Direct unicast to discovered DriveOS head unit IP + subnet broadcasts (Hotspot / Wi-Fi / USB tether)
-        DatagramSocket udp = null;
-        try {
-            udp = new DatagramSocket();
-            udp.setBroadcast(true);
-
-            InetAddress peer = lastCarIp;
-            if (peer != null && (now - lastCarPingElapsedMs) <= CAR_PEER_TTL_MS) {
-                try {
-                    udp.send(new DatagramPacket(payload, payload.length, peer, BridgeProtocol.UDP_CAR_RX_PORT));
-                    sentAny = true;
-                } catch (Throwable ignored) {}
-            }
-
-            Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
-            while (ifaces != null && ifaces.hasMoreElements()) {
-                NetworkInterface nif = ifaces.nextElement();
-                if (nif == null || !nif.isUp() || nif.isLoopback()) continue;
-                for (InterfaceAddress ia : nif.getInterfaceAddresses()) {
-                    InetAddress bcast = ia.getBroadcast();
-                    if (bcast != null) {
-                        try {
-                            udp.send(new DatagramPacket(payload, payload.length, bcast, BridgeProtocol.UDP_CAR_RX_PORT));
-                            sentAny = true;
-                        } catch (Throwable ignored) {}
+        // 1. Direct unicast to known car IP (or one-shot subnet broadcast ONLY when discovering car)
+        if (hasFreshPeer || allowBroadcastHandshake) {
+            DatagramSocket udp = null;
+            try {
+                udp = new DatagramSocket();
+                if (hasFreshPeer) {
+                    try {
+                        udp.send(new DatagramPacket(payload, payload.length, peer, BridgeProtocol.UDP_CAR_RX_PORT));
+                        sentAny = true;
+                    } catch (Throwable ignored) {}
+                }
+                if (allowBroadcastHandshake && !hasFreshPeer) {
+                    udp.setBroadcast(true);
+                    if (sendSubnetBroadcasts(udp, payload)) {
+                        sentAny = true;
                     }
                 }
-            }
-        } catch (Throwable ignored) {
-        } finally {
-            if (udp != null) {
-                try { udp.close(); } catch (Throwable ignored) {}
+            } catch (Throwable ignored) {
+            } finally {
+                if (udp != null) {
+                    try { udp.close(); } catch (Throwable ignored) {}
+                }
             }
         }
 
-        // 2. Active Bluetooth SPP client link (works even when Hotspot is OFF!)
-        OutputStream spp = activeSppOut;
+        // 2. Active Bluetooth SPP link (works even when Hotspot is OFF)
         if (spp != null) {
             try {
                 spp.write(payload);
@@ -519,11 +675,32 @@ public final class BridgeService extends Service {
             }
         }
 
-        if (sentAny || manualOrPing) {
+        if (sentAny) {
             sLastSendWallMs = System.currentTimeMillis();
         }
         updateTransportLabels();
-        notifyUiAndNotification();
+        notifyUiAndNotificationIfChanged();
+    }
+
+    private boolean sendSubnetBroadcasts(DatagramSocket udp, byte[] payload) {
+        boolean sent = false;
+        try {
+            Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
+            while (ifaces != null && ifaces.hasMoreElements()) {
+                NetworkInterface nif = ifaces.nextElement();
+                if (nif == null || !nif.isUp() || nif.isLoopback()) continue;
+                for (InterfaceAddress ia : nif.getInterfaceAddresses()) {
+                    InetAddress bcast = ia.getBroadcast();
+                    if (bcast != null) {
+                        try {
+                            udp.send(new DatagramPacket(payload, payload.length, bcast, BridgeProtocol.UDP_CAR_RX_PORT));
+                            sent = true;
+                        } catch (Throwable ignored) {}
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return sent;
     }
 
     private void syncStaticTelemetryFields() {
@@ -551,8 +728,8 @@ public final class BridgeService extends Service {
             sTransportLabel = "Connected (BT SPP)";
             sPeerLabel = activeSppPeerName;
         } else {
-            sTransportLabel = "Waiting for DriveOS";
-            sPeerLabel = "Hotspot / Wi-Fi / BT SPP ready";
+            sTransportLabel = "Standby (Low Power)";
+            sPeerLabel = "0% idle wait · auto-syncs with car";
         }
     }
 
@@ -579,8 +756,17 @@ public final class BridgeService extends Service {
         }
     }
 
+    private String formatNotificationContent() {
+        if (!isCarActive()) {
+            return "Standby (Low Power)  |  Auto-syncs when car connects";
+        }
+        String batText = (sBatPct >= 0) ? (sBatPct + "%" + (sCharging ? " (Charging)" : "")) : "--%";
+        String sigText = (sSigBars >= 0) ? (sSigBars + "/4 bars") : "--";
+        return batText + "  |  Signal " + sigText + "  |  " + sTransportLabel;
+    }
+
     @SuppressWarnings("deprecation")
-    private Notification buildNotification() {
+    private Notification buildNotification(String content) {
         Intent openIntent = new Intent(this, MainActivity.class);
         openIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
@@ -588,10 +774,6 @@ public final class BridgeService extends Service {
             piFlags |= PendingIntent.FLAG_IMMUTABLE;
         }
         PendingIntent pi = PendingIntent.getActivity(this, 0, openIntent, piFlags);
-
-        String batText = (sBatPct >= 0) ? (sBatPct + "%" + (sCharging ? " (Charging)" : "")) : "--%";
-        String sigText = (sSigBars >= 0) ? (sSigBars + "/4 bars") : "--";
-        String content = batText + "  |  Signal " + sigText + "  |  " + sTransportLabel;
 
         Notification.Builder b = (Build.VERSION.SDK_INT >= 26)
                 ? new Notification.Builder(this, CHANNEL_ID)
@@ -606,7 +788,9 @@ public final class BridgeService extends Service {
     }
 
     private void startForegroundSafe() {
-        Notification n = buildNotification();
+        String content = formatNotificationContent();
+        lastNotifContent = content;
+        Notification n = buildNotification(content);
         if (Build.VERSION.SDK_INT >= 34) {
             try {
                 startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
@@ -623,15 +807,19 @@ public final class BridgeService extends Service {
         } catch (Throwable ignored) {}
     }
 
-    private void notifyUiAndNotification() {
+    private void notifyUiAndNotificationIfChanged() {
         mainHandler.post(() -> {
             if (active) {
-                try {
-                    NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-                    if (nm != null) {
-                        nm.notify(NOTIF_ID, buildNotification());
-                    }
-                } catch (Throwable ignored) {}
+                String content = formatNotificationContent();
+                if (!content.equals(lastNotifContent)) {
+                    lastNotifContent = content;
+                    try {
+                        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                        if (nm != null) {
+                            nm.notify(NOTIF_ID, buildNotification(content));
+                        }
+                    } catch (Throwable ignored) {}
+                }
             }
             UiListener l = sUiListener;
             if (l != null) l.onBridgeStateUpdated();

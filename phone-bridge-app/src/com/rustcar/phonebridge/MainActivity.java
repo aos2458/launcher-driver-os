@@ -124,7 +124,7 @@ public final class MainActivity extends Activity implements BridgeService.UiList
         titleBox.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("Phone Telemetry Companion  v1.2");
+        sub.setText("Phone Telemetry Companion  v1.2.2");
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(13f);
         titleBox.addView(sub);
@@ -308,7 +308,7 @@ public final class MainActivity extends Activity implements BridgeService.UiList
 
         // 6. Concise Setup Note (Thai + English)
         TextView note = new TextView(this);
-        note.setText("วิธีใช้งาน: กด Start Bridge แล้วเชื่อมต่อ Bluetooth กับจอ DriveOS (และเปิด Hotspot หรือ Wi-Fi วงเดียวกัน) ตัวเลขแบตเตอรี่และขีดสัญญาณมือถือจะขึ้นบนหน้าหลักของจออัตโนมัติ");
+        note.setText("โหมดประหยัดพลังงาน: เปิด Start Bridge ทิ้งไว้ได้ตลอด แอพจะหลับใช้ไฟเกือบ 0% เมื่ออยู่นอกรถ และจะตื่นซิงค์แบต สัญญาณ และสายล่าสุดเข้าจอ DriveOS อัตโนมัติทันทีเมื่อขึ้นรถ (แนะนำเปิด Battery Unrestricted เพื่อไม่ให้ระบบปิดแอพ)");
         note.setTextColor(COL_MUTED);
         note.setTextSize(13f);
         note.setLineSpacing(dp(3), 1f);
