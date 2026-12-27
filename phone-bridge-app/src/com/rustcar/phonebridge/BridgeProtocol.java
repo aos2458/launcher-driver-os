@@ -1,0 +1,70 @@
+package com.rustcar.phonebridge;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import java.util.UUID;
+
+/**
+ * Shared wire protocol & persistence constants for DriveOS Phone Bridge v1.2.
+ * Must stay byte-for-byte compatible with com.rustcar.launcher.PhoneBridgeReceiver.
+ *
+ * Line format:
+ *   DRV1|<battery_pct:-1..100>|<signal_bars:-1..4>|<charging:0|1>|<device_name>\n
+ */
+public final class BridgeProtocol {
+
+    public static final int UDP_CAR_RX_PORT = 45917;
+    public static final int UDP_PHONE_PING_PORT = 45918;
+    public static final String PROTO_PREFIX = "DRV1|";
+    public static final String PING_PREFIX = "DRV1|PING";
+    public static final String BYE_PAYLOAD = "DRV1|BYE\n";
+    public static final UUID SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
+    public static final String SPP_SERVICE_NAME = "DriveOSBridge";
+
+    private static final String PREFS_NAME = "driveos_bridge_prefs";
+    private static final String KEY_ENABLED = "bridge_enabled";
+    private static final String KEY_AUTO_START = "auto_start";
+
+    private BridgeProtocol() {}
+
+    public static String formatTelemetryLine(int batteryPct, int signalBars, boolean charging, String deviceName) {
+        int bat = (batteryPct < 0) ? -1 : Math.min(100, batteryPct);
+        int sig = (signalBars < 0) ? -1 : Math.min(4, signalBars);
+        int chg = charging ? 1 : 0;
+        String safeName = sanitizeDeviceName(deviceName);
+        return PROTO_PREFIX + bat + "|" + sig + "|" + chg + "|" + safeName + "\n";
+    }
+
+    public static String sanitizeDeviceName(String raw) {
+        if (raw == null) return "";
+        StringBuilder sb = new StringBuilder(Math.min(raw.length(), 48));
+        for (int i = 0; i < raw.length() && sb.length() < 48; i++) {
+            char c = raw.charAt(i);
+            if (c >= 0x20 && c != '|' && c != 0x7F) {
+                sb.append(c);
+            }
+        }
+        return sb.toString().trim();
+    }
+
+    public static boolean isBridgeEnabled(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_ENABLED, false);
+    }
+
+    public static void setBridgeEnabled(Context ctx, boolean enabled) {
+        prefs(ctx).edit().putBoolean(KEY_ENABLED, enabled).apply();
+    }
+
+    public static boolean isAutoStartEnabled(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_AUTO_START, true);
+    }
+
+    public static void setAutoStartEnabled(Context ctx, boolean enabled) {
+        prefs(ctx).edit().putBoolean(KEY_AUTO_START, enabled).apply();
+    }
+
+    private static SharedPreferences prefs(Context ctx) {
+        return ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+}

@@ -993,14 +993,12 @@ impl LauncherEngine {
                 }
             }
             3 => {
-                // Volume +
+                // Volume + (no DriveOS top-center VOL pill on Car Stereo Edition)
                 self.push_action(action_kind::VOLUME_UP, String::new());
-                self.volume_osd_timer = 1.8;
             }
             4 => {
-                // Volume -
+                // Volume - (no DriveOS top-center VOL pill on Car Stereo Edition)
                 self.push_action(action_kind::VOLUME_DOWN, String::new());
-                self.volume_osd_timer = 1.8;
             }
             _ => {}
         }

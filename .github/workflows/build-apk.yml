@@ -65,15 +65,23 @@ jobs:
       - name: Run Rust unit tests
         run: cargo test --manifest-path rust-core/Cargo.toml
 
-      - name: Build and verify signed Android APK
+      - name: Build and verify signed Android APKs
         run: |
-          sed -i 's/\r$//' build_apk.sh
-          chmod +x build_apk.sh
+          sed -i 's/\r$//' build_apk.sh build_phone_bridge_apk.sh
+          chmod +x build_apk.sh build_phone_bridge_apk.sh
           ./build_apk.sh
+          ./build_phone_bridge_apk.sh
 
-      - name: Upload signed APK artifact
+      - name: Upload signed Launcher APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: DriveOS-Launcher-CarStereo-APK
           path: DriveOS-Launcher-CarStereo-v1.2-android7.1+.apk
+          if-no-files-found: error
+
+      - name: Upload signed Phone Bridge APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DriveOS-Phone-Bridge-APK
+          path: DriveOS-Phone-Bridge-v1.2-android7.1+.apk
           if-no-files-found: error

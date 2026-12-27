@@ -565,6 +565,7 @@ public final class SystemBridge {
                 @Override
                 public void onAvailable(Network network) {
                     wifiCallbackConnected = true;
+                    carStereoBridge.onWifiConnected();
                     refreshWifiAsync();
                 }
 
@@ -709,6 +710,7 @@ public final class SystemBridge {
         isResumed = true;
         displayBlackout = false;
         loadInstalledAppsAsync();
+        carStereoBridge.onLauncherResume();
         carStereoBridge.initCarSinkProfiles();
         carStereoBridge.refreshNwdStateAsync();
         ensureSessionsListenerRegistered();
@@ -734,6 +736,7 @@ public final class SystemBridge {
         closeActiveBtGatt();
         if (!isDeviceScreenInteractive()) {
             wasAccOrScreenOff = true;
+            carStereoBridge.onLauncherPause();
             onPowerOrScreenOff();
         } else if (SystemClock.elapsedRealtime() < accWakeGuardUntilMs && accWakeReturnAttempts < 4) {
             // An OEM app (such as com.nwd.bt.music) stole focus right after ACC ON -> return cleanly to Home!
@@ -778,9 +781,11 @@ public final class SystemBridge {
         if (blackout) {
             mainHandler.removeCallbacks(mediaProgressTicker);
             closeActiveBtGatt();
+            carStereoBridge.onLauncherPause();
             stopWeatherSync();
             pauseLocationUpdates();
         } else if (isDeviceScreenInteractive()) {
+            carStereoBridge.onLauncherResume();
             weatherSyncAllowed = true;
             startLocationUpdates();
             scheduleNextWeatherSync();
@@ -2508,6 +2513,17 @@ public final class SystemBridge {
                     int hiddenBat = CarStereoBridge.readHiddenDeviceBatteryLevel(connectedDev);
                     if (hiddenBat >= 0) batPct = hiddenBat;
                 }
+                PhoneBridgeReceiver.Snapshot brSnap = carStereoBridge.getPhoneBridgeSnapshot();
+                if (brSnap.fresh) {
+                    if (brSnap.batteryPct >= 0) batPct = brSnap.batteryPct;
+                    if (brSnap.signalBars >= 0) sigBars = brSnap.signalBars;
+                    if (CarStereoBridge.isPlaceholderBtName(devName)
+                            && !CarStereoBridge.isPlaceholderBtName(brSnap.deviceName)) {
+                        devName = brSnap.deviceName;
+                    }
+                } else if (connectedDev != null) {
+                    carStereoBridge.tryPhoneBridgeStandardSpp(connectedDev);
+                }
                 if (enabled && connectedDev != null && (batPct < 0 || sigBars < 0)) {
                     probeBleGattTelemetryIfNeeded(connectedDev);
                 }
@@ -2789,6 +2805,7 @@ public final class SystemBridge {
 
     private void onPowerOrScreenOff() {
         mainHandler.removeCallbacks(mediaProgressTicker);
+        carStereoBridge.onLauncherPause();
         stopWeatherSync();
         pauseLocationUpdates();
     }
@@ -2796,6 +2813,7 @@ public final class SystemBridge {
     private void onPowerOrScreenOn() {
         displayBlackout = false;
         weatherSyncAllowed = true;
+        carStereoBridge.onLauncherResume();
         startLocationUpdates();
         // Sync weather on ignition/screen wake (with 60s anti-bounce guard) + schedule every 50 min
         long elapsed = System.currentTimeMillis() - lastWeatherFetchMs;

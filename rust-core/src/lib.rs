@@ -301,7 +301,7 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeUpdateVolu
 ) {
     with_engine(|e| {
         e.volume_pct = volume_pct.clamp(0, 100);
-        e.volume_osd_timer = 1.8;
+        e.volume_osd_timer = 0.0;
     });
 }
 
@@ -1857,5 +1857,26 @@ mod tests {
         let a1 = engine.pop_action().expect("Expected Android Auto -> PhoneLink launch");
         assert_eq!(a1.kind, state::action_kind::LAUNCH_PACKAGE);
         assert_eq!(a1.arg, "com.carbit.link");
+    }
+
+    #[test]
+    fn test_car_stereo_volume_buttons_suppress_duplicate_top_osd() {
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1280.0, 720.0, 1.5);
+        while engine.pop_action().is_some() {}
+
+        let vol_up = engine.layout.sidebar_items[3];
+        engine.on_touch(0, vol_up.cx(), vol_up.cy(), 100);
+        engine.on_touch(2, vol_up.cx(), vol_up.cy(), 140);
+        let act_up = engine.pop_action().expect("Expected VOLUME_UP action");
+        assert_eq!(act_up.kind, state::action_kind::VOLUME_UP);
+        assert_eq!(engine.volume_osd_timer, 0.0);
+
+        let vol_dn = engine.layout.sidebar_items[4];
+        engine.on_touch(0, vol_dn.cx(), vol_dn.cy(), 200);
+        engine.on_touch(2, vol_dn.cx(), vol_dn.cy(), 240);
+        let act_dn = engine.pop_action().expect("Expected VOLUME_DOWN action");
+        assert_eq!(act_dn.kind, state::action_kind::VOLUME_DOWN);
+        assert_eq!(engine.volume_osd_timer, 0.0);
     }
 }

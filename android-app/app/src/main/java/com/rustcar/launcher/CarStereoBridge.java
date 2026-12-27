@@ -128,6 +128,7 @@ public final class CarStereoBridge {
     private static final String ACTION_NWD_BT_SERVICE = "com.bt.ACTION_START_SERVICE";
     private static final String DESC_BT_FEATURE = "com.bt.BTFeature";
     private static final String DESC_BT_PIM_CB = "com.bt.BTPIMCallback";
+    private static final String DESC_BT_SPP_CB = "com.bt.SppDataCallBack";
     private static final int TX_BT_IS_CONNECT_DEVICE = IBinder.FIRST_CALL_TRANSACTION + 5;    // #6
     private static final int TX_BT_GET_REMOTE_NAME = IBinder.FIRST_CALL_TRANSACTION + 15;     // #16
     private static final int TX_BT_PLAY_CONTROL = IBinder.FIRST_CALL_TRANSACTION + 22;        // #23
@@ -139,6 +140,10 @@ public final class CarStereoBridge {
     private static final int TX_BT_IS_CONNECT_A2DP = IBinder.FIRST_CALL_TRANSACTION + 35;     // #36
     private static final int TX_BT_GET_CONNECT_DEV = IBinder.FIRST_CALL_TRANSACTION + 37;     // #38
     private static final int TX_BT_SET_MUSIC_MUTE = IBinder.FIRST_CALL_TRANSACTION + 38;      // #39
+    private static final int TX_BT_REG_SPP_CB = IBinder.FIRST_CALL_TRANSACTION + 39;          // #40
+    private static final int TX_BT_UNREG_SPP_CB = IBinder.FIRST_CALL_TRANSACTION + 40;        // #41
+    private static final int TX_BT_SPP_CONNECT = IBinder.FIRST_CALL_TRANSACTION + 46;         // #47
+    private static final int TX_BT_IS_SPP_CONNECT = IBinder.FIRST_CALL_TRANSACTION + 49;      // #50
     private static final int TX_BT_QUERY_A2DP_ID3 = IBinder.FIRST_CALL_TRANSACTION + 59;      // #60
     private static final int NWD_BT_CMD_PLAY = 0;
     private static final int NWD_BT_CMD_PAUSE = 1;
@@ -266,6 +271,8 @@ public final class CarStereoBridge {
     private final Handler mainHandler;
     private final Callback callback;
     private final Platform platform;
+    private final PhoneBridgeReceiver phoneBridge;
+    private volatile long lastNwdSppAttemptMs = 0L;
 
     // Live Car Sink profile proxies (HEADSET_CLIENT=16, A2DP_SINK=11)
     private volatile BluetoothProfile hfpClientProxy;
@@ -416,6 +423,33 @@ public final class CarStereoBridge {
                     oemMediaPositionMs = Math.min(posMs, durMs);
                     oemMediaUpdateElapsedMs = SystemClock.elapsedRealtime();
                     pushOemBtMediaUpdate();
+                }
+                return true;
+            }
+            return super.onTransact(code, data, reply, flags);
+        }
+    };
+
+    private final Binder nwdBtSppCallbackBinder = new Binder() {
+        @Override
+        protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws android.os.RemoteException {
+            if (code == INTERFACE_TRANSACTION) {
+                reply.writeString(DESC_BT_SPP_CB);
+                return true;
+            }
+            if (code == IBinder.FIRST_CALL_TRANSACTION) {
+                data.enforceInterface(DESC_BT_SPP_CB);
+                byte[] arr = data.createByteArray();
+                int len = (arr != null) ? arr.length : 0;
+                if (data.dataAvail() >= 4) {
+                    int explicitLen = data.readInt();
+                    if (explicitLen >= 0 && explicitLen <= len) {
+                        len = explicitLen;
+                    }
+                }
+                reply.writeNoException();
+                if (arr != null && len > 0) {
+                    phoneBridge.feedSppBytes(arr, len);
                 }
                 return true;
             }
@@ -815,6 +849,11 @@ public final class CarStereoBridge {
         this.mainHandler = mainHandler;
         this.callback = callback;
         this.platform = detectPlatform(this.appCtx);
+        this.phoneBridge = new PhoneBridgeReceiver(
+                this.appCtx,
+                this.bgExec,
+                this.mainHandler,
+                this.callback::onCarBtTelemetryUpdated);
     }
 
     public Platform getPlatform() {
@@ -857,15 +896,39 @@ public final class CarStereoBridge {
         }
         registerReceivers();
         initCarSinkProfiles();
+        phoneBridge.start();
         if (shouldTryNwdServices()) {
             bindNwdSettingService();
         }
         bindNwdBtService();
     }
 
+    public void onLauncherResume() {
+        phoneBridge.resume();
+    }
+
+    public void onLauncherPause() {
+        phoneBridge.pause();
+    }
+
+    public void onWifiConnected() {
+        phoneBridge.onNetworkOrBtChanged();
+    }
+
+    public PhoneBridgeReceiver.Snapshot getPhoneBridgeSnapshot() {
+        return phoneBridge.getSnapshot();
+    }
+
+    public void tryPhoneBridgeStandardSpp(BluetoothDevice dev) {
+        if (nwdBtBinder == null && dev != null) {
+            phoneBridge.tryStandardBtSppIfNeeded(dev);
+        }
+    }
+
     public void destroy() {
         destroyed = true;
         mainHandler.removeCallbacks(reconnectNwdServicesRunnable);
+        phoneBridge.destroy();
         unregisterReceivers();
         closeCarSinkProfiles();
         unbindNwdSettingService();
@@ -1123,6 +1186,7 @@ public final class CarStereoBridge {
         }
         bgExec.execute(() -> {
             nwdBtRegisterPimCallback(bt, true);
+            nwdBtRegisterSppCallback(bt, true);
             boolean devConn = nwdBtCallBool(bt, TX_BT_IS_CONNECT_DEVICE);
             boolean a2dp = nwdBtCallBool(bt, TX_BT_IS_CONNECT_A2DP);
             boolean hfp = nwdBtCallBool(bt, TX_BT_IS_CONNECT_HFP);
@@ -1185,9 +1249,23 @@ public final class CarStereoBridge {
             if (hfp && !nwdCallLogCaptured) {
                 nwdBtCallBool(bt, TX_BT_GET_CALL_LOG);
             }
+            phoneBridge.onNetworkOrBtChanged();
+            maybeConnectNwdSppIfNeeded(bt, rawAddr, normAddr);
             callback.onCarBtTelemetryUpdated();
             pushOemBtMediaUpdate();
         });
+    }
+
+    private void maybeConnectNwdSppIfNeeded(IBinder bt, String rawAddr, String normAddr) {
+        if (bt == null || phoneBridge.isFresh()) return;
+        String targetAddr = !rawAddr.isEmpty() ? rawAddr : normAddr;
+        if (targetAddr.isEmpty()) return;
+        long now = SystemClock.elapsedRealtime();
+        if ((now - lastNwdSppAttemptMs) < 45_000L) return;
+        lastNwdSppAttemptMs = now;
+        if (!nwdBtCallBool(bt, TX_BT_IS_SPP_CONNECT)) {
+            nwdBtSppConnect(bt, targetAddr);
+        }
     }
 
     private void clearOemBtDisconnectedState() {
@@ -1487,6 +1565,24 @@ public final class CarStereoBridge {
             }
         }
 
+        // 6. Live telemetry from DriveOS Phone Bridge companion app (Wi-Fi Hotspot UDP or BT SPP)
+        PhoneBridgeReceiver.Snapshot br = phoneBridge.getSnapshot();
+        if (br.fresh && (br.batteryPct >= 0 || br.signalBars >= 0)) {
+            out.connected = true;
+            if (br.batteryPct >= 0) {
+                out.batteryPct = br.batteryPct;
+            }
+            if (br.signalBars >= 0) {
+                out.signalBars = br.signalBars;
+            }
+            if ((out.deviceName.isEmpty() || isPlaceholderBtName(out.deviceName))
+                    && !isPlaceholderBtName(br.deviceName)) {
+                out.deviceName = br.deviceName;
+            }
+        } else if (out.connected && out.device != null && nwdBtBinder == null) {
+            phoneBridge.tryStandardBtSppIfNeeded(out.device);
+        }
+
         if (!out.connected) {
             out.deviceName = "";
             out.deviceAddress = "";
@@ -1740,6 +1836,7 @@ public final class CarStereoBridge {
         nwdBtBinder = null;
         if (b != null) {
             nwdBtRegisterPimCallback(b, false);
+            nwdBtRegisterSppCallback(b, false);
         }
         if (nwdBtBound) {
             try { appCtx.unbindService(nwdBtConn); } catch (Throwable ignored) {}
@@ -1807,6 +1904,38 @@ public final class CarStereoBridge {
             data.writeStrongBinder(nwdBtPimCallbackBinder);
             binder.transact(register ? TX_BT_REG_PIM_CB : TX_BT_UNREG_PIM_CB, data, reply, 0);
             reply.readException();
+        } catch (Throwable ignored) {
+        } finally {
+            data.recycle();
+            reply.recycle();
+        }
+    }
+
+    private void nwdBtRegisterSppCallback(IBinder binder, boolean register) {
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(DESC_BT_FEATURE);
+            data.writeStrongBinder(nwdBtSppCallbackBinder);
+            binder.transact(register ? TX_BT_REG_SPP_CB : TX_BT_UNREG_SPP_CB, data, reply, 0);
+            reply.readException();
+        } catch (Throwable ignored) {
+        } finally {
+            data.recycle();
+            reply.recycle();
+        }
+    }
+
+    private void nwdBtSppConnect(IBinder binder, String address) {
+        if (binder == null || address == null || address.isEmpty()) return;
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(DESC_BT_FEATURE);
+            data.writeString(address);
+            if (binder.transact(TX_BT_SPP_CONNECT, data, reply, 0)) {
+                reply.readException();
+            }
         } catch (Throwable ignored) {
         } finally {
             data.recycle();

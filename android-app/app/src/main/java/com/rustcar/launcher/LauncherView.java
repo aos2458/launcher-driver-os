@@ -492,10 +492,7 @@ public final class LauncherView extends View {
             drawOverlay(canvas, overlay);
         }
 
-        // 7. Volume OSD & Toast
-        if (fState[6] > 0f) {
-            drawVolumeOsd(canvas);
-        }
+        // 7. Toast
         if (fState[5] > 0f && strSnap[13] != null && !strSnap[13].isEmpty()) {
             drawToast(canvas, strSnap[13], Math.min(1f, fState[5] * 2.5f));
         }
@@ -3091,34 +3088,8 @@ public final class LauncherView extends View {
     }
 
     // -------------------------------------------------------------------------
-    // Minimalist Volume OSD, Toast, and Neutral Smoked-Glass Buttons
+    // Minimalist Toast and Neutral Smoked-Glass Buttons
     // -------------------------------------------------------------------------
-
-    private void drawVolumeOsd(Canvas c) {
-        float w = 260f * sc;
-        float h = 48f * sc;
-        float x = rects[2] + (getWidth() - rects[2] - w) * 0.5f;
-        float y = 20f * sc;
-        rTmp.set(x, y, x + w, y + h);
-        fillPaint.setColor(0xDC0A0D12);
-        c.drawRoundRect(rTmp, 12f * sc, 12f * sc, fillPaint);
-        strokePaint.setColor(0x48FFFFFF);
-        strokePaint.setStrokeWidth(Math.max(1f, 1.2f * sc));
-        c.drawRoundRect(rTmp, 12f * sc, 12f * sc, strokePaint);
-
-        textPaint.setTextAlign(Paint.Align.LEFT);
-        textPaint.setColor(0xFFFFFFFF);
-        textPaint.setTextSize(16f * sc);
-        canvasDrawCenteredText(c, "VOL " + iState[19], x + 18f * sc, rTmp.centerY());
-
-        float bx = x + 92f * sc;
-        float bw = w - 112f * sc;
-        float barH = 2.0f * sc;
-        fillPaint.setColor(0x36FFFFFF);
-        c.drawRect(bx, rTmp.centerY() - barH, bx + bw, rTmp.centerY() + barH, fillPaint);
-        fillPaint.setColor(0xFF38B6FF);
-        c.drawRect(bx, rTmp.centerY() - barH, bx + bw * (iState[19] / 100f), rTmp.centerY() + barH, fillPaint);
-    }
 
     private void drawToast(Canvas c, String msg, float alpha) {
         textPaint.setTextSize(17f * sc);
