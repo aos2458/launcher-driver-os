@@ -141,16 +141,8 @@ public final class LauncherView extends View {
     private LinearGradient boltGlossGrad;
     private LinearGradient frostGlossGrad;
 
-    // Pre-baked Sapphire Glass Settings UI shaders & 6 procedural wallpaper preview bitmaps (0 allocs per frame)
+    // Pre-baked Smoked-Glass Settings UI shaders & 6 procedural wallpaper preview bitmaps (0 allocs per frame)
     private final Bitmap[] wpPreviewBmps = new Bitmap[6];
-    private LinearGradient settingsShellGrad;
-    private RadialGradient settingsTopBloomGrad;
-    private RadialGradient settingsShellTopGlowGrad;
-    private RadialGradient settingsShellLeftGlowGrad;
-    private RadialGradient settingsShellBotRightGlowGrad;
-    private LinearGradient settingsTopFlareLineGrad;
-    private LinearGradient settingsLeftRimTopGrad;
-    private LinearGradient settingsLeftRimBotGrad;
     private LinearGradient settingsActiveTabGrad;
     private LinearGradient settingsResetBtnGrad;
     private LinearGradient settingsResetConfirmGrad;
@@ -385,43 +377,6 @@ public final class LauncherView extends View {
     }
 
     private void buildSettingsShellShadersAndPreviews() {
-        float sx = rects[52], sy = rects[53], sw = Math.max(200f, rects[54]), sh = Math.max(200f, rects[55]);
-        // Match Home widget smoked-glass transparency so active wallpaper shines right through Settings
-        settingsShellGrad = new LinearGradient(
-                sx, sy, sx, sy + sh,
-                new int[]{0x22FFFFFF, 0x12070B12, 0x1A070B12},
-                new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP);
-
-        float flareCx = sx + sw * 0.46f;
-        settingsTopBloomGrad = new RadialGradient(
-                0f, 0f, 1f,
-                new int[]{0xB8E1FEFF, 0x5A38CCFF, 0x1C107EF0, 0x06083C8C, 0x00000000},
-                new float[]{0f, 0.22f, 0.52f, 0.76f, 1f}, Shader.TileMode.CLAMP);
-        settingsTopFlareLineGrad = new LinearGradient(
-                flareCx - sw * 0.14f, sy, flareCx + sw * 0.14f, sy,
-                new int[]{0x002294FF, 0x302294FF, 0xC858DEFF, 0xE8F2FFFF, 0xC858DEFF, 0x302294FF, 0x002294FF},
-                new float[]{0f, 0.16f, 0.42f, 0.50f, 0.58f, 0.84f, 1f}, Shader.TileMode.CLAMP);
-        settingsShellTopGlowGrad = new RadialGradient(
-                flareCx, sy, Math.max(60f, sw * 0.34f),
-                new int[]{0x221C86E8, 0x0C08285A, 0x00000000},
-                new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP);
-        settingsShellLeftGlowGrad = new RadialGradient(
-                sx + sw * 0.03f, sy + sh * 0.14f, Math.max(60f, sh * 0.32f),
-                new int[]{0x201076EE, 0x08083C8C, 0x00000000},
-                new float[]{0f, 0.54f, 1f}, Shader.TileMode.CLAMP);
-        settingsShellBotRightGlowGrad = new RadialGradient(
-                sx + sw * 0.90f, sy + sh * 0.92f, Math.max(60f, sh * 0.30f),
-                new int[]{0x181056B2, 0x00000000},
-                new float[]{0f, 1f}, Shader.TileMode.CLAMP);
-        settingsLeftRimTopGrad = new LinearGradient(
-                sx, sy + sh * 0.02f, sx, sy + sh * 0.34f,
-                new int[]{0x907ADAFF, 0x562CA2FF, 0x002CA2FF},
-                new float[]{0f, 0.42f, 1f}, Shader.TileMode.CLAMP);
-        settingsLeftRimBotGrad = new LinearGradient(
-                sx, sy + sh * 0.98f, sx, sy + sh * 0.72f,
-                new int[]{0x704EB6FF, 0x342084E8, 0x002084E8},
-                new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP);
-
         // Build 6 procedural wallpaper preview bitmaps once (reused at 60 FPS with 0 per-frame allocs)
         if (wpPreviewBmps[0] == null || wpPreviewBmps[0].isRecycled()) {
             wpPreviewBmps[0] = makeSilkPreviewBitmap(0xFF01040B, 0xFF020E24, 0xFF01040B, 0xFF0B78F0, 0xFF24B8FF, 0xFF9EF2FF);
@@ -2945,88 +2900,19 @@ public final class LauncherView extends View {
         if (rTmp.width() < 120f || rTmp.height() < 120f) return;
 
         float sx = rTmp.left, sy = rTmp.top, sw = rTmp.width(), sh = rTmp.height();
-        float shellRad = Math.max(15f * sc, sh * 0.034f);
+        float shellRad = sh * 0.036f;
         float railW = Math.max(sh * 0.24f, Math.min(sw * 0.22f, sw * 0.1723f));
         int activeTab = Math.max(0, Math.min(SETTINGS_TAB_LABELS.length - 1, iState[62]));
         boolean resetConfirm = (iState[63] == 1);
 
-        // 1. Subtle outer frosted aura around shell rim
+        // Exact Home widget smoked-glass panel & hairline border (identical to Page 3 full-height widget)
+        drawSmokedGlass(canvas, rTmp, shellRad, heroFullGlassGrad, 0x34FFFFFF);
+
+        // Vertical etched frosted-glass divider matching 7-slot dock dividers
         strokePaint.setShader(null);
-        strokePaint.setColor(0x14FFFFFF);
-        strokePaint.setStrokeWidth(Math.max(2.5f, 4.0f * sc));
-        canvas.drawRoundRect(rTmp, shellRad, shellRad, strokePaint);
-
-        // 2. Clipped Transparent Smoked-Glass Container body matching Home widgets
-        canvas.save();
-        pathTmp.reset();
-        pathTmp.addRoundRect(rTmp, shellRad, shellRad, Path.Direction.CW);
-        canvas.clipPath(pathTmp);
-
-        if (settingsShellGrad != null) {
-            fillPaint.setShader(settingsShellGrad);
-            canvas.drawRect(rTmp, fillPaint);
-        } else {
-            fillPaint.setShader(null);
-            fillPaint.setColor(0x1A070B12);
-            canvas.drawRect(rTmp, fillPaint);
-        }
-
-        if (settingsShellTopGlowGrad != null) {
-            fillPaint.setShader(settingsShellTopGlowGrad);
-            canvas.drawRect(rTmp, fillPaint);
-        }
-        if (settingsShellLeftGlowGrad != null) {
-            fillPaint.setShader(settingsShellLeftGlowGrad);
-            canvas.drawRect(rTmp, fillPaint);
-        }
-        if (settingsShellBotRightGlowGrad != null) {
-            fillPaint.setShader(settingsShellBotRightGlowGrad);
-            canvas.drawRect(rTmp, fillPaint);
-        }
-        fillPaint.setShader(null);
-
-        // Vertical etched frosted-glass divider matching dock dividers
-        strokePaint.setShader(null);
-        strokePaint.setColor(0x28FFFFFF);
+        strokePaint.setColor(0x26FFFFFF);
         strokePaint.setStrokeWidth(Math.max(1f, 1.05f * sc));
-        canvas.drawLine(sx + railW, sy, sx + railW, sy + sh, strokePaint);
-
-        // Subtle glowing left-edge vertical rim accents (top-left & bottom-left)
-        if (settingsLeftRimTopGrad != null) {
-            fillPaint.setShader(settingsLeftRimTopGrad);
-            canvas.drawRect(sx, sy + shellRad * 0.45f, sx + Math.max(1.5f, 2.0f * sc), sy + sh * 0.34f, fillPaint);
-        }
-        if (settingsLeftRimBotGrad != null) {
-            fillPaint.setShader(settingsLeftRimBotGrad);
-            canvas.drawRect(sx, sy + sh * 0.72f, sx + Math.max(1.5f, 2.0f * sc), sy + sh - shellRad * 0.45f, fillPaint);
-        }
-        fillPaint.setShader(null);
-        canvas.restore();
-
-        // 3. Crisp translucent smoked-glass outer border matching Home widgets
-        strokePaint.setShader(null);
-        strokePaint.setColor(0x38FFFFFF);
-        strokePaint.setStrokeWidth(Math.max(1.1f, 1.3f * sc));
-        canvas.drawRoundRect(rTmp, shellRad, shellRad, strokePaint);
-
-        // 4. Unclipped Top-Center Optical Cyan-White Lens Flare directly on top border edge
-        float flareCx = sx + sw * 0.46f;
-        if (settingsTopBloomGrad != null) {
-            float bloomRx = sw * 0.145f;
-            float bloomRy = Math.max(18f, sh * 0.056f);
-            shaderMtx.setScale(bloomRx, bloomRy);
-            shaderMtx.postTranslate(flareCx, sy);
-            settingsTopBloomGrad.setLocalMatrix(shaderMtx);
-            fillPaint.setShader(settingsTopBloomGrad);
-            canvas.drawOval(flareCx - bloomRx, sy - bloomRy, flareCx + bloomRx, sy + bloomRy, fillPaint);
-            fillPaint.setShader(null);
-        }
-        if (settingsTopFlareLineGrad != null) {
-            fillPaint.setShader(settingsTopFlareLineGrad);
-            float lineHalfH = Math.max(1.2f, 1.7f * sc);
-            canvas.drawRect(flareCx - sw * 0.14f, sy - lineHalfH * 0.6f, flareCx + sw * 0.14f, sy + lineHalfH, fillPaint);
-            fillPaint.setShader(null);
-        }
+        canvas.drawLine(sx + railW, sy + Math.max(1f, 1.3f * sc), sx + railW, sy + sh - Math.max(1f, 1.3f * sc), strokePaint);
 
         // 5. Right Pane Inner Header (// Settings + Italic Subtitle + Header Divider)
         setRect(rTmp3, 456); // Rust exact settings_content_rect
@@ -3406,7 +3292,7 @@ public final class LauncherView extends View {
         if (strSnap[32] != null && !strSnap[32].isEmpty()) {
             otaSb.append(strSnap[32]);
         } else {
-            otaSb.append("1.3.4.h");
+            otaSb.append("1.3.4.h2");
         }
         float bh = Math.max(28f, rTmp4.height() * 0.115f);
         textPaint.setTypeface(tfBold);
