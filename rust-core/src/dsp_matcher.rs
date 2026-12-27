@@ -218,25 +218,15 @@ pub fn build_default_home_slots(apps: &[InstalledApp]) -> [Option<AppSlot>; MAX_
         })
     };
 
-    // Slot 0: Apple CarPlay (binds installed CarPlay/ZLink/CarLink bridge or falls back to internal slot)
-    slots[0] = pick(
-        apps,
-        &mut used,
-        &["zlink", "carlink", "tlink", "autokit", "carplay", "speedplay", "phonelink", "easyconnection", "headunit"],
-        &["carplay", "zlink", "carlink", "tlink", "autokit"],
-    )
-    .map(|s| AppSlot::new(s.package_name, "Apple CarPlay"))
-    .or_else(|| Some(AppSlot::new(INTERNAL_CARPLAY_PKG, "Apple CarPlay")));
+    // Slot 0: Apple CarPlay (binds ZLink / TLink / CarLink / PhoneLink / AutoKit bridge or internal slot)
+    slots[0] = detect_best_carplay_bridge_app(apps)
+        .map(|a| AppSlot::new(a.package_name.clone(), "Apple CarPlay"))
+        .or_else(|| Some(AppSlot::new(INTERNAL_CARPLAY_PKG, "Apple CarPlay")));
 
-    // Slot 1: Android Auto (binds installed Android Auto projection app or falls back to internal slot)
-    slots[1] = pick(
-        apps,
-        &mut used,
-        &["projection.gearhead", "androidauto", "headunit"],
-        &["android auto"],
-    )
-    .map(|s| AppSlot::new(s.package_name, "Android Auto"))
-    .or_else(|| Some(AppSlot::new(INTERNAL_ANDROID_AUTO_PKG, "Android Auto")));
+    // Slot 1: Android Auto (binds Headunit Reloaded / Android Auto or shares ZLink / PhoneLink bridge!)
+    slots[1] = detect_best_android_auto_bridge_app(apps)
+        .map(|a| AppSlot::new(a.package_name.clone(), "Android Auto"))
+        .or_else(|| Some(AppSlot::new(INTERNAL_ANDROID_AUTO_PKG, "Android Auto")));
 
     // Slot 2: Digital Radio / DAB+
     slots[2] = pick(
@@ -430,4 +420,112 @@ pub fn detect_best_voice_app(apps: &[InstalledApp]) -> Option<&InstalledApp> {
         &["googlequicksearchbox", "assistant", "voicecommand", "speech"],
         &["assistant", "voice", "google"],
     )
+}
+
+/// Score an installed app for being a CarPlay / Android Auto / PhoneLink bridge on Android car stereos
+/// (ZLink / ZLink5, TLink / TLink5, CarLink / CarLink 2.0, PhoneLink, CarbitLink, AutoKit / Carlinkit,
+/// SpeedPlay, CarLetter, EasyConnection, Headunit Reloaded, etc.).
+fn score_phone_link_bridge(app: &InstalledApp, prefer_android_auto: bool) -> i32 {
+    let pkg = app.package_name.to_ascii_lowercase();
+    let lbl = app.label.to_ascii_lowercase();
+    if pkg.contains("rustcar.launcher") || pkg == "com.android.settings" {
+        return 0;
+    }
+
+    let mut score = 0;
+
+    // Dedicated Android Auto receiver apps (prioritized when tapping Android Auto if installed alongside ZLink)
+    let is_dedicated_aa = pkg == "gb.xxy.hr"
+        || pkg == "gb.xxy.trial"
+        || pkg.contains("headunit")
+        || pkg.contains("projection.gearhead")
+        || pkg.contains("androidauto")
+        || lbl == "android auto"
+        || lbl.contains("headunit reloaded");
+    if is_dedicated_aa {
+        score += if prefer_android_auto { 220 } else { 85 };
+    }
+
+    // Universal CarPlay + Android Auto bridge apps preinstalled on Chinese Android Car Stereos
+    const BRIDGE_PKG_PATTERNS: &[(&str, i32)] = &[
+        ("com.zjinnova.zlink", 200),
+        ("zjinnova", 185),
+        ("zlink", 180),
+        ("tlink", 175),
+        ("carlink", 175),
+        ("phonelink", 170),
+        ("phone.link", 170),
+        ("carbit", 165),
+        ("easyconn", 160),
+        ("easyconnection", 160),
+        ("phonemirror", 160),
+        ("manstep", 160),
+        ("autokit", 160),
+        ("carlinkit", 160),
+        ("speedplay", 160),
+        ("suding.speedplay", 165),
+        ("carletter", 160),
+        ("carplay", 155),
+        ("autolink", 150),
+        ("mobilelink", 145),
+        ("smartlink", 145),
+        ("screenlink", 140),
+        ("slink", 135),
+        ("klink", 135),
+        ("clink", 135),
+        ("qlink", 135),
+        ("cp_aa", 145),
+        ("hicar", 130),
+    ];
+    for &(pat, pts) in BRIDGE_PKG_PATTERNS {
+        if pkg.contains(pat) {
+            score = score.max(pts);
+        }
+    }
+
+    const BRIDGE_LABEL_PATTERNS: &[(&str, i32)] = &[
+        ("zlink", 180),
+        ("tlink", 175),
+        ("carlink", 175),
+        ("phonelink", 170),
+        ("phone link", 170),
+        ("carbitlink", 165),
+        ("carbit", 160),
+        ("autokit", 160),
+        ("speedplay", 160),
+        ("carletter", 160),
+        ("easyconnection", 155),
+        ("autolink", 150),
+        ("carplay", 150),
+        ("เชื่อมมือถือ", 145),
+        ("เชื่อมต่อมือถือ", 145),
+    ];
+    for &(pat, pts) in BRIDGE_LABEL_PATTERNS {
+        if lbl == pat {
+            score = score.max(pts + 15);
+        } else if lbl.contains(pat) {
+            score = score.max(pts);
+        }
+    }
+
+    if score > 0 && app.is_system {
+        score += 10;
+    }
+    score
+}
+
+pub fn detect_best_carplay_bridge_app(apps: &[InstalledApp]) -> Option<&InstalledApp> {
+    apps.iter()
+        .map(|a| (score_phone_link_bridge(a, false), a))
+        .filter(|(s, _)| *s >= 100)
+        .max_by_key(|(s, _)| *s)
+        .map(|(_, a)| a)
+}
+
+pub fn detect_best_android_auto_bridge_app(apps: &[InstalledApp]) -> Option<&InstalledApp> {
+    apps.iter()
+        .map(|a| (score_phone_link_bridge(a, true), a))
+        .filter(|(s, _)| *s >= 100)
+        .max_by_key(|(s, _)| *s)
+        .map(|(_, a)| a)
 }

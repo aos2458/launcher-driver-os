@@ -1797,4 +1797,64 @@ mod tests {
             Some("com.nwd.android.phone")
         );
     }
+
+    #[test]
+    fn test_carplay_and_android_auto_route_to_zlink_and_phonelink() {
+        // 1. Single ZLink app on car stereo -> BOTH Apple CarPlay and Android Auto launch ZLink
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1280.0, 720.0, 1.5);
+        engine.set_installed_apps(vec![
+            dsp_matcher::InstalledApp {
+                package_name: "com.zjinnova.zlink".to_string(),
+                label: "ZLINK5".to_string(),
+                is_system: true,
+            },
+            dsp_matcher::InstalledApp {
+                package_name: "com.google.android.apps.maps".to_string(),
+                label: "Maps".to_string(),
+                is_system: false,
+            },
+        ]);
+        while engine.pop_action().is_some() {}
+
+        assert_eq!(
+            engine.config.home_slots[0].as_ref().map(|s| s.package_name.as_str()),
+            Some("com.zjinnova.zlink")
+        );
+        assert_eq!(
+            engine.config.home_slots[1].as_ref().map(|s| s.package_name.as_str()),
+            Some("com.zjinnova.zlink")
+        );
+
+        // 2. Existing saved config with internal://carplay & internal://android_auto still resolves PhoneLink dynamically!
+        engine.config.home_slots[0] = Some(config::AppSlot::new(config::INTERNAL_CARPLAY_PKG, "Apple CarPlay"));
+        engine.config.home_slots[1] = Some(config::AppSlot::new(config::INTERNAL_ANDROID_AUTO_PKG, "Android Auto"));
+        engine.set_installed_apps(vec![
+            dsp_matcher::InstalledApp {
+                package_name: "com.carbit.link".to_string(),
+                label: "PhoneLink".to_string(),
+                is_system: true,
+            },
+            dsp_matcher::InstalledApp {
+                package_name: "com.google.android.apps.maps".to_string(),
+                label: "Maps".to_string(),
+                is_system: false,
+            },
+        ]);
+        while engine.pop_action().is_some() {}
+
+        let cp = engine.layout.home_slots[0];
+        engine.on_touch(0, cp.cx(), cp.cy(), 100);
+        engine.on_touch(2, cp.cx(), cp.cy(), 140);
+        let a0 = engine.pop_action().expect("Expected CarPlay -> PhoneLink launch");
+        assert_eq!(a0.kind, state::action_kind::LAUNCH_PACKAGE);
+        assert_eq!(a0.arg, "com.carbit.link");
+
+        let aa = engine.layout.home_slots[1];
+        engine.on_touch(0, aa.cx(), aa.cy(), 200);
+        engine.on_touch(2, aa.cx(), aa.cy(), 240);
+        let a1 = engine.pop_action().expect("Expected Android Auto -> PhoneLink launch");
+        assert_eq!(a1.kind, state::action_kind::LAUNCH_PACKAGE);
+        assert_eq!(a1.arg, "com.carbit.link");
+    }
 }

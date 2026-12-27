@@ -9,9 +9,10 @@ use crate::config::{
     INTERNAL_RADIO_PKG, INTERNAL_SETTINGS_PKG, MAX_HOME_SLOTS,
 };
 use crate::dsp_matcher::{
-    build_default_home_slots, build_default_page3_slots, detect_best_bt_music_app,
-    detect_best_bt_phone_app, detect_best_dsp_app, detect_best_map_app, detect_best_phone_app,
-    detect_best_voice_app, InstalledApp,
+    build_default_home_slots, build_default_page3_slots, detect_best_android_auto_bridge_app,
+    detect_best_bt_music_app, detect_best_bt_phone_app, detect_best_carplay_bridge_app,
+    detect_best_dsp_app, detect_best_map_app, detect_best_phone_app, detect_best_voice_app,
+    InstalledApp,
 };
 use crate::layout::{Layout, Rect};
 use crate::physics::{ListScroller, PagerPhysics};
@@ -1027,15 +1028,23 @@ impl LauncherEngine {
                     self.push_action(action_kind::OPEN_BLUETOOTH, self.config.bt_phone_package.clone());
                 }
             }
-            INTERNAL_ANDROID_AUTO_PKG => {
-                if !self.config.map_package.is_empty() {
-                    self.push_action(action_kind::LAUNCH_MAP, self.config.map_package.clone());
+            INTERNAL_CARPLAY_PKG => {
+                if let Some(app) = detect_best_carplay_bridge_app(&self.installed_apps) {
+                    self.push_action(action_kind::LAUNCH_PACKAGE, app.package_name.clone());
                 } else {
-                    self.show_toast("Select Android Auto or Map app");
+                    self.show_toast("Select ZLink / CarPlay / PhoneLink app");
                     self.open_overlay(Overlay::AppPicker(target));
                 }
             }
-            INTERNAL_CARPLAY_PKG | INTERNAL_DAB_PKG | INTERNAL_RADIO_PKG => {
+            INTERNAL_ANDROID_AUTO_PKG => {
+                if let Some(app) = detect_best_android_auto_bridge_app(&self.installed_apps) {
+                    self.push_action(action_kind::LAUNCH_PACKAGE, app.package_name.clone());
+                } else {
+                    self.show_toast("Select ZLink / Android Auto / PhoneLink app");
+                    self.open_overlay(Overlay::AppPicker(target));
+                }
+            }
+            INTERNAL_DAB_PKG | INTERNAL_RADIO_PKG => {
                 self.show_toast(format!("Assign app to {} slot", label));
                 self.open_overlay(Overlay::AppPicker(target));
             }
