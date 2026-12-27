@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.3.4.h3 — Hotfix: Gallery Wallpaper Auto-Fit & Quick `+ Gallery` Button (2026-12-27)
+- **Quick `+ Gallery` Pill on General Tab:** Added a compact smoked-glass **`+ Gallery`** button right on the `Appearance & Wallpaper` header in Settings → `General` (glows cyan as `Gallery ✓` when active), alongside the full `Custom Gallery Wallpaper` card in `Display`.
+- **Auto EXIF Rotation + Distortion-Free `CENTER_CROP`:** Enhanced `SystemBridge.importWallpaperUri` to preserve exact screen aspect ratio (no longer squishing `2400x1080` or `2000x1200` down to `16:9`), apply `ExifInterface` orientation rotation/flip, crop with bilinear `FILTER_BITMAP_FLAG`, save atomically (`custom_bg.jpg.tmp` -> `custom_bg.jpg`), and render `bgBitmap` via zero-allocation `CENTER_CROP` inside `LauncherView.onDraw` so custom wallpapers always fit any screen cleanly.
+- **OEM Head Unit Picker Fallbacks:** Added `FLAG_GRANT_READ_URI_PERMISSION` + `ACTION_PICK` fallback for head units without DocumentsUI (`1.3.4.h3-CarStereo` & `1.3.4.h3-Standard`, `versionCode 24`).
+
 ## v1.3.4.h2 — Hotfix: Home Widget-Matched Settings Border (2026-12-27)
 - **Exact Home Widget Outer Frame:** Replaced Settings shell outer aura, top cyan lens flare, blue left-rim accents, and corner blue glows with the exact `drawSmokedGlass(canvas, rTmp, sh * 0.036f, heroFullGlassGrad, 0x34FFFFFF)` border and corner radius used by the Home launcher widgets (`1.3.4.h2-CarStereo` & `1.3.4.h2-Standard`, `versionCode 23`).
 

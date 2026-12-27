@@ -104,6 +104,7 @@ public final class LauncherView extends View {
     private final RectF rTmp2 = new RectF();
     private final RectF rTmp3 = new RectF();
     private final RectF rTmp4 = new RectF();
+    private final android.graphics.Rect bgSrcRect = new android.graphics.Rect();
     private final Matrix shaderMtx = new Matrix();
     private final Path pathTmp = new Path();
     private final Path eqCurvePath = new Path();
@@ -681,8 +682,27 @@ public final class LauncherView extends View {
         } else if (bgMode == 5) {
             canvas.drawColor(iState[6] | 0xFF000000);
         } else if (bgBitmap != null && !bgBitmap.isRecycled()) {
-            rTmp.set(0, 0, w, h);
-            canvas.drawBitmap(bgBitmap, null, rTmp, bmpPaint);
+            // True aspect-fill (CENTER_CROP) so custom Gallery wallpapers ALWAYS fit any screen ratio with zero stretch
+            int bw = bgBitmap.getWidth();
+            int bh = bgBitmap.getHeight();
+            if (bw > 0 && bh > 0) {
+                float viewAspect = (float) w / h;
+                float bmpAspect = (float) bw / bh;
+                if (bmpAspect > viewAspect) {
+                    int cropW = Math.max(1, Math.round(bh * viewAspect));
+                    int left = (bw - cropW) / 2;
+                    bgSrcRect.set(left, 0, left + cropW, bh);
+                } else {
+                    int cropH = Math.max(1, Math.round(bw / viewAspect));
+                    int top = (bh - cropH) / 2;
+                    bgSrcRect.set(0, top, bw, top + cropH);
+                }
+                rTmp.set(0, 0, w, h);
+                canvas.drawBitmap(bgBitmap, bgSrcRect, rTmp, bmpPaint);
+            } else {
+                rTmp.set(0, 0, w, h);
+                canvas.drawBitmap(bgBitmap, null, rTmp, bmpPaint);
+            }
         } else {
             canvas.drawColor(Color.BLACK);
         }
@@ -3292,7 +3312,7 @@ public final class LauncherView extends View {
         if (strSnap[32] != null && !strSnap[32].isEmpty()) {
             otaSb.append(strSnap[32]);
         } else {
-            otaSb.append("1.3.4.h2");
+            otaSb.append("1.3.4.h3");
         }
         float bh = Math.max(28f, rTmp4.height() * 0.115f);
         textPaint.setTypeface(tfBold);
@@ -3526,7 +3546,34 @@ public final class LauncherView extends View {
             return;
         }
 
-        // 2. Automation Row 2 Action Cards: DSP/EQ (201), Wavelet (206), Map App (203), Phone App (204), Gallery (106)
+        // 2. Compact Gallery Pill on General tab header OR full action card on Display tab
+        if (id == 106 && activeTab == 0) {
+            boolean galleryActive = (iState[5] == 6);
+            float pillRad = r.height() * 0.5f;
+            applyUnitShader(galleryActive ? settingsSwatchSelGrad : settingsResetBtnGrad, r);
+            c.drawRoundRect(r, pillRad, pillRad, fillPaint);
+            fillPaint.setShader(null);
+            strokePaint.setShader(null);
+            strokePaint.setColor(galleryActive ? 0xCC5CE0FF : 0x42FFFFFF);
+            strokePaint.setStrokeWidth(Math.max(1.0f, (galleryActive ? 1.35f : 1.05f) * sc));
+            c.drawRoundRect(r, pillRad, pillRad, strokePaint);
+
+            String lbl = galleryActive ? "Gallery ✓" : "+ Gallery";
+            float gIconSz = Math.max(12f, r.height() * 0.52f);
+            float gGap = Math.max(5f, r.height() * 0.16f);
+            textPaint.setTypeface(tfBold);
+            textPaint.setTextSize(Math.max(10.5f, Math.min(r.height() * 0.44f, 15.5f * sc)));
+            float lblW = textPaint.measureText(lbl);
+            float startX = r.centerX() - (gIconSz + gGap + lblW) * 0.5f;
+            drawGalleryPhotoIcon(c, startX + gIconSz * 0.5f, r.centerY(), gIconSz);
+            textPaint.setTextAlign(Paint.Align.LEFT);
+            textPaint.setColor(galleryActive ? 0xFFFFFFFF : 0xFFE8F0FA);
+            canvasDrawCenteredText(c, lbl, startX + gIconSz + gGap, r.centerY());
+            textPaint.setTypeface(tfRegular);
+            return;
+        }
+
+        // 2b. Automation Row 2 Action Cards: DSP/EQ (201), Wavelet (206), Map App (203), Phone App (204), Gallery (106)
         if (id == 201 || id == 206 || id == 203 || id == 204 || id == 106) {
             applyUnitShader(settingsCardGrad, r);
             c.drawRoundRect(r, rad, rad, fillPaint);

@@ -119,7 +119,7 @@ impl Default for OtaState {
         Self {
             status: ota_status::IDLE,
             progress: 0,
-            current_version: "1.3.4.h2".to_string(),
+            current_version: "1.3.4.h3".to_string(),
             latest_version: String::new(),
             message: "GitHub OTA · Tap to check".to_string(),
         }
@@ -1423,7 +1423,19 @@ impl LauncherEngine {
 
         match self.settings_tab {
             0 => {
-                // === TAB 0: GENERAL (Exact 1:1 Approved Redesign Overview) ===
+                // === TAB 0: GENERAL (Exact 1:1 Approved Redesign Overview + Quick Gallery Pill) ===
+                let gal_h = (sec1_hdr * 0.84).clamp(15.0, 40.0).min((sec1_hdr - 2.0).max(12.0));
+                let gal_w = (c.w * 0.145).clamp(gal_h * 3.2, c.w * 0.22);
+                let gal_y = y + ((sec1_hdr - gal_h - 2.0).max(0.0) * 0.40);
+                items.push(SettingsHitItem {
+                    id: settings_id::BG_GALLERY,
+                    rect: Rect::new(
+                        c.right() - gal_w,
+                        gal_y,
+                        gal_w,
+                        gal_h,
+                    ),
+                });
                 y += sec1_hdr;
 
                 // Section 1: 6 Wallpaper Preview Cards (Pure Black, Pioneer Glass, Carbon, Crimson, Emerald, Galaxy)

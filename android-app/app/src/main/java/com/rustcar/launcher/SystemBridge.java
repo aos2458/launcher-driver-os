@@ -3812,9 +3812,42 @@ public final class SystemBridge {
     // -------------------------------------------------------------------------
 
     public String importWallpaperUri(Uri uri, int targetW, int targetH) {
-        int tw = Math.max(640, Math.min(targetW, 1920));
-        int th = Math.max(360, Math.min(targetH, 1080));
+        // Preserve exact screen aspect ratio (never squish ultrawide 2400x1080 or 2000x1200 to 16:9!)
+        int rawW = Math.max(640, targetW);
+        int rawH = Math.max(360, targetH);
+        int maxDim = 2048;
+        int tw = rawW;
+        int th = rawH;
+        if (tw > maxDim || th > maxDim) {
+            float down = Math.min((float) maxDim / tw, (float) maxDim / th);
+            tw = Math.max(640, Math.round(tw * down));
+            th = Math.max(360, Math.round(th * down));
+        }
+
         try {
+            // 1. Read EXIF orientation so portrait/rotated phone photos auto-rotate upright
+            int rotationDeg = 0;
+            boolean flipH = false;
+            try (InputStream exIn = appCtx.getContentResolver().openInputStream(uri)) {
+                if (exIn != null) {
+                    android.media.ExifInterface exif = new android.media.ExifInterface(exIn);
+                    int orient = exif.getAttributeInt(
+                            android.media.ExifInterface.TAG_ORIENTATION,
+                            android.media.ExifInterface.ORIENTATION_NORMAL);
+                    switch (orient) {
+                        case android.media.ExifInterface.ORIENTATION_ROTATE_90: rotationDeg = 90; break;
+                        case android.media.ExifInterface.ORIENTATION_ROTATE_180: rotationDeg = 180; break;
+                        case android.media.ExifInterface.ORIENTATION_ROTATE_270: rotationDeg = 270; break;
+                        case android.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL: flipH = true; break;
+                        case android.media.ExifInterface.ORIENTATION_FLIP_VERTICAL: rotationDeg = 180; flipH = true; break;
+                        case android.media.ExifInterface.ORIENTATION_TRANSPOSE: rotationDeg = 90; flipH = true; break;
+                        case android.media.ExifInterface.ORIENTATION_TRANSVERSE: rotationDeg = 270; flipH = true; break;
+                        default: break;
+                    }
+                }
+            } catch (Throwable ignored) {}
+
+            // 2. Decode image bounds first (zero wasted RAM on 12MP/50MP photos!)
             BitmapFactory.Options bounds = new BitmapFactory.Options();
             bounds.inJustDecodeBounds = true;
             try (InputStream is = appCtx.getContentResolver().openInputStream(uri)) {
@@ -3823,8 +3856,12 @@ public final class SystemBridge {
             }
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
 
+            boolean swapAxes = (rotationDeg == 90 || rotationDeg == 270);
+            int srcW = swapAxes ? bounds.outHeight : bounds.outWidth;
+            int srcH = swapAxes ? bounds.outWidth : bounds.outHeight;
+
             int sample = 1;
-            while ((bounds.outWidth / (sample * 2)) >= tw && (bounds.outHeight / (sample * 2)) >= th) {
+            while ((srcW / (sample * 2)) >= tw && (srcH / (sample * 2)) >= th) {
                 sample *= 2;
             }
             BitmapFactory.Options opts = new BitmapFactory.Options();
@@ -3837,24 +3874,43 @@ public final class SystemBridge {
             }
             if (decoded == null) return null;
 
-            // Center-crop to exact target screen aspect ratio
+            // 3. Apply EXIF rotation/flip + smooth bilinear CENTER_CROP to exact screen resolution
+            if (rotationDeg != 0 || flipH) {
+                android.graphics.Matrix m = new android.graphics.Matrix();
+                if (flipH) m.postScale(-1f, 1f);
+                if (rotationDeg != 0) m.postRotate(rotationDeg);
+                Bitmap rotated = Bitmap.createBitmap(decoded, 0, 0, decoded.getWidth(), decoded.getHeight(), m, true);
+                if (rotated != decoded) decoded.recycle();
+                decoded = rotated;
+            }
+
             Bitmap out = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888);
             Canvas c = new Canvas(out);
             float scale = Math.max((float) tw / decoded.getWidth(), (float) th / decoded.getHeight());
             float sw = decoded.getWidth() * scale;
             float sh = decoded.getHeight() * scale;
-            android.graphics.RectF dst = new android.graphics.RectF((tw - sw) * 0.5f, (th - sh) * 0.5f, (tw + sw) * 0.5f, (th + sh) * 0.5f);
-            c.drawBitmap(decoded, null, dst, null);
+            android.graphics.RectF dst = new android.graphics.RectF(
+                    (tw - sw) * 0.5f, (th - sh) * 0.5f,
+                    (tw + sw) * 0.5f, (th + sh) * 0.5f);
+            android.graphics.Paint filterPaint = new android.graphics.Paint(
+                    android.graphics.Paint.ANTI_ALIAS_FLAG | android.graphics.Paint.FILTER_BITMAP_FLAG);
+            c.drawBitmap(decoded, null, dst, filterPaint);
             decoded.recycle();
 
-            // Apply Rust vignette scrim so dashboard text remains crisp!
+            // 4. Apply subtle Rust vignette scrim so white dashboard text stays crisp
             NativeBridge.nativeRenderBackground(out, 6);
 
+            // 5. Atomic save (prevents corrupt wallpaper if car ignition turns off mid-write)
+            File tmpFile = new File(appCtx.getFilesDir(), "custom_bg.jpg.tmp");
             File outFile = new File(appCtx.getFilesDir(), "custom_bg.jpg");
-            try (FileOutputStream fos = new FileOutputStream(outFile)) {
-                out.compress(Bitmap.CompressFormat.JPEG, 88, fos);
+            try (FileOutputStream fos = new FileOutputStream(tmpFile)) {
+                out.compress(Bitmap.CompressFormat.JPEG, 92, fos);
             }
             out.recycle();
+            if (!tmpFile.renameTo(outFile)) {
+                if (outFile.exists()) outFile.delete();
+                if (!tmpFile.renameTo(outFile)) return null;
+            }
             return outFile.getAbsolutePath();
         } catch (Throwable ignored) {
             return null;

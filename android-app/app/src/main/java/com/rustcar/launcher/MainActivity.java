@@ -291,6 +291,13 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
                             launcherView.syncFromRust();
                             launcherView.invalidate();
                         });
+                    } else {
+                        handler.post(() -> {
+                            try {
+                                android.widget.Toast.makeText(MainActivity.this,
+                                        "Failed to load image", android.widget.Toast.LENGTH_SHORT).show();
+                            } catch (Throwable ignored) {}
+                        });
                     }
                 }).start();
             }
@@ -303,13 +310,22 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.setType("image/*");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivityForResult(intent, REQ_PICK_WALLPAPER);
-        } catch (Throwable e) {
+        } catch (Throwable e1) {
             try {
-                Intent fallback = new Intent(Intent.ACTION_GET_CONTENT);
-                fallback.setType("image/*");
-                startActivityForResult(fallback, REQ_PICK_WALLPAPER);
-            } catch (Throwable ignored) {}
+                Intent pick = new Intent(Intent.ACTION_PICK, android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
+                pick.setType("image/*");
+                pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivityForResult(pick, REQ_PICK_WALLPAPER);
+            } catch (Throwable e2) {
+                try {
+                    Intent fallback = new Intent(Intent.ACTION_GET_CONTENT);
+                    fallback.setType("image/*");
+                    fallback.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivityForResult(fallback, REQ_PICK_WALLPAPER);
+                } catch (Throwable ignored) {}
+            }
         }
     }
 

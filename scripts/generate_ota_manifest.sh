@@ -3,14 +3,14 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${OTA_REPO_SLUG:-aos2458/launcher-driver-os}"
-RELEASE_TAG="${OTA_RELEASE_TAG:-v1.3.4.h2}"
+RELEASE_TAG="${OTA_RELEASE_TAG:-v1.3.4.h3}"
 LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-v1.3-android7.1+.apk}"
 STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-v1.3-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-v1.3.4.h2 hotfix: ปรับขอบกรอบเมนู Settings ให้เหมือน widget หน้าหลักเป๊ะ (ตัดแสงแฟลร์/ขอบฟ้า/ออร่าออก ใช้ drawSmokedGlass แบบเดียวกัน)}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-v1.3.4.h2 hotfix: ปรับขอบกรอบเมนู Settings ให้เหมือน widget หน้าหลักเป๊ะ (ตัดแสงแฟลร์/ขอบฟ้า/ออร่าออก ใช้ drawSmokedGlass แบบเดียวกัน)}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-v1.3.4.h3 hotfix: เพิ่มปุ่ม + Gallery บนหน้า Settings แรก + รองรับหมุนรูป EXIF อัตโนมัติ + ปรับขนาดรูปเต็มจอพอดีอัตโนมัติ (CENTER_CROP ไม่ยืด ไม่บิดเบี้ยว)}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-v1.3.4.h3 hotfix: เพิ่มปุ่ม + Gallery บนหน้า Settings แรก + รองรับหมุนรูป EXIF อัตโนมัติ + ปรับขนาดรูปเต็มจอพอดีอัตโนมัติ (CENTER_CROP ไม่ยืด ไม่บิดเบี้ยว)}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-รองรับอัปเดต OTA ผ่าน GitHub ในตัวแอพ (ตรวจ SHA-256 + อัปเดตทับได้ทันที)}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"

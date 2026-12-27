@@ -1538,9 +1538,9 @@ mod tests {
                 let shell = engine.settings_shell_rect();
                 let c = engine.settings_content_rect();
 
-                // Verify Tab 0 (General): 7 rail tabs + 1 Reset All + 28 General controls = 36 items
+                // Verify Tab 0 (General): 7 rail tabs + 1 Reset All + 1 Gallery pill + 28 General controls = 37 items
                 let (items, total_h) = engine.compute_settings_layout();
-                assert_eq!(items.len(), 36, "{}x{} (std={}): expected 36 settings controls", w, h, local_telem);
+                assert_eq!(items.len(), 37, "{}x{} (std={}): expected 37 settings controls", w, h, local_telem);
 
                 // Must fit cleanly inside content area (~90%-101%) with ZERO scroll needed!
                 let fill_ratio = total_h / c.h;
@@ -1554,8 +1554,9 @@ mod tests {
                     c.h
                 );
 
-                // Check all 6 wallpaper cards including Galaxy (105) + 6 swatches + Wavelet (206) + Reset All (312)
+                // Check all 6 wallpaper cards including Galaxy (105) + Gallery pill (106) + 6 swatches + Wavelet (206) + Reset All (312)
                 assert!(items.iter().any(|i| i.id == state::settings_id::BG_GALAXY));
+                assert!(items.iter().any(|i| i.id == state::settings_id::BG_GALLERY));
                 assert!(items.iter().any(|i| i.id == state::settings_id::LAUNCH_WAVELET_EQ));
                 assert!(items.iter().any(|i| i.id == state::settings_id::RESET_ALL));
                 if local_telem {
@@ -1650,11 +1651,18 @@ mod tests {
         let (disp_items, _) = engine.compute_settings_layout();
         assert!(disp_items.iter().any(|i| i.id == state::settings_id::BG_GALLERY));
 
-        // 4. Switch back to General (400), tap Wavelet (206) -> launches Wavelet directly
+        // 4. Switch back to General (400), tap Gallery pill (106) -> emits PICK_GALLERY_IMAGE
         let gen_tab = items.iter().find(|i| i.id == state::settings_id::TAB_BASE).unwrap().rect;
         engine.on_touch(0, gen_tab.cx(), gen_tab.cy(), 300);
         engine.on_touch(2, gen_tab.cx(), gen_tab.cy(), 340);
         assert_eq!(engine.settings_tab, 0);
+        let gal_pill = items.iter().find(|i| i.id == state::settings_id::BG_GALLERY).unwrap().rect;
+        engine.on_touch(0, gal_pill.cx(), gal_pill.cy(), 360);
+        engine.on_touch(2, gal_pill.cx(), gal_pill.cy(), 380);
+        let g_act = engine.pop_action().expect("Expected PICK_GALLERY_IMAGE");
+        assert_eq!(g_act.kind, state::action_kind::PICK_GALLERY_IMAGE);
+
+        // 5. Tap Wavelet (206) -> launches Wavelet directly
         let wav = items.iter().find(|i| i.id == state::settings_id::LAUNCH_WAVELET_EQ).unwrap().rect;
         engine.on_touch(0, wav.cx(), wav.cy(), 400);
         engine.on_touch(2, wav.cx(), wav.cy(), 440);
@@ -2246,10 +2254,10 @@ mod tests {
         assert_eq!(a_init.kind, state::action_kind::SET_OVER_VOLUME_MAX);
         assert_eq!(a_init.arg, "300");
 
-        // Standard Settings includes CYCLE_OVER_VOLUME tile (36 items total incl. 7 rail tabs & Reset All)
+        // Standard Settings includes CYCLE_OVER_VOLUME tile + Gallery pill (37 items total)
         engine.open_overlay(state::Overlay::Settings);
         let (items, _) = engine.compute_settings_layout();
-        assert_eq!(items.len(), 36);
+        assert_eq!(items.len(), 37);
         let ov = items
             .iter()
             .find(|i| i.id == state::settings_id::CYCLE_OVER_VOLUME)
