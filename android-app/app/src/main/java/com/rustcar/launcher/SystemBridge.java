@@ -262,7 +262,7 @@ public final class SystemBridge {
     // and STOPS immediately on ACC OFF / Screen OFF / Shutdown / Display Blackout.
     private static final long WEATHER_SYNC_INTERVAL_MS = 50L * 60L * 1000L;
     private static final long WEATHER_WAKE_DEBOUNCE_MS = 60L * 1000L;
-    private static final long WEATHER_RETRY_COOLDOWN_MS = 12L * 1000L;
+    private static final long WEATHER_RETRY_COOLDOWN_MS = 60L * 1000L;
     private LocationManager locationManager;
     private double lastLat = 13.7563; // Default Bangkok fallback if GPS + IP-Geo both unavailable
     private double lastLon = 100.5018;
@@ -270,6 +270,7 @@ public final class SystemBridge {
     private volatile boolean hasIpGeoCoords = false;
     private volatile String ipGeoCity = "";
     private volatile boolean weatherSyncedOnce = false;
+    private volatile boolean weatherOfflineToastShown = false;
     private volatile boolean weatherFetchedWithRealGps = false;
     private volatile boolean weatherSyncAllowed = true;
     private volatile boolean displayBlackout = false;
@@ -325,7 +326,8 @@ public final class SystemBridge {
             if (weatherSyncAllowed && !displayBlackout && isDeviceScreenInteractive()) {
                 long elapsed = System.currentTimeMillis() - lastWeatherFetchMs;
                 if (!weatherFetchedWithRealGps || elapsed >= WEATHER_SYNC_INTERVAL_MS) {
-                    refreshWeatherAsync(!weatherFetchedWithRealGps);
+                    boolean upgradeGpsOnce = weatherSyncedOnce && !weatherFetchedWithRealGps;
+                    refreshWeatherAsync(upgradeGpsOnce, false);
                     scheduleNextWeatherSync();
                 }
             }
@@ -2611,7 +2613,7 @@ public final class SystemBridge {
         // Sync weather on ignition/screen wake (with 60s anti-bounce guard) + schedule every 50 min
         long elapsed = System.currentTimeMillis() - lastWeatherFetchMs;
         if (lastWeatherFetchMs == 0L || elapsed >= WEATHER_WAKE_DEBOUNCE_MS) {
-            refreshWeatherAsync(true);
+            refreshWeatherAsync(true, false);
         }
         scheduleNextWeatherSync();
         if (isResumed) {
@@ -2699,6 +2701,10 @@ public final class SystemBridge {
     }
 
     public void refreshWeatherAsync(final boolean force) {
+        refreshWeatherAsync(force, force);
+    }
+
+    private void refreshWeatherAsync(final boolean force, final boolean allowOfflineToast) {
         if (!force && (!weatherSyncAllowed || displayBlackout || !isDeviceScreenInteractive())) {
             return;
         }
@@ -2779,12 +2785,13 @@ public final class SystemBridge {
                 if (conn != null) conn.disconnect();
             }
 
-            if (!syncedOk && force) {
+            if (!syncedOk && !weatherOfflineToastShown && (allowOfflineToast || !weatherSyncedOnce)) {
+                weatherOfflineToastShown = true;
                 mainHandler.post(() -> {
                     try {
                         Toast.makeText(
                                 appCtx,
-                                "Weather sync failed - check Wi-Fi / 4G",
+                                "Connect Wi-Fi / 4G to sync weather",
                                 Toast.LENGTH_SHORT).show();
                     } catch (Throwable ignored) {}
                 });
