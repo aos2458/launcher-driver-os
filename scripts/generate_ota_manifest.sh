@@ -3,14 +3,14 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${OTA_REPO_SLUG:-aos2458/launcher-driver-os}"
-RELEASE_TAG="${OTA_RELEASE_TAG:-v1.3.4}"
+RELEASE_TAG="${OTA_RELEASE_TAG:-v1.3.4.h}"
 LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-v1.3-android7.1+.apk}"
 STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-v1.3-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-v1.3.4: ยกเครื่องหน้า Settings ดีไซน์ Sapphire Glass ใหม่เต็มรูปแบบ (7 หมวดด้านซ้าย, พื้นหลัง Galaxy ใหม่, ปุ่มลัด Wavelet/13-Band EQ, Reset All ยืนยัน 2 จังหวะ และปุ่ม OTA ใหม่)}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-v1.3.4: ยกเครื่องหน้า Settings ดีไซน์ Sapphire Glass ใหม่เต็มรูปแบบ (7 หมวดด้านซ้าย, พื้นหลัง Galaxy ใหม่, การ์ด Over Vol สีทอง, ปุ่มลัด Wavelet, Reset All ยืนยัน 2 จังหวะ และปุ่ม OTA ใหม่)}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-v1.3.4.h hotfix: ปรับหน้า Settings ให้เป็นกระจกใสโปร่งแสง (Smoked Glass) แบบเดียวกับ widget หน้าหลัก มองทะลุวอลเปเปอร์ได้คมชัด}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-v1.3.4.h hotfix: ปรับหน้า Settings ให้เป็นกระจกใสโปร่งแสง (Smoked Glass) แบบเดียวกับ widget หน้าหลัก มองทะลุวอลเปเปอร์ได้คมชัด}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-รองรับอัปเดต OTA ผ่าน GitHub ในตัวแอพ (ตรวจ SHA-256 + อัปเดตทับได้ทันที)}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"

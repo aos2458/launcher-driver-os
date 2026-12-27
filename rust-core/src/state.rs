@@ -119,7 +119,7 @@ impl Default for OtaState {
         Self {
             status: ota_status::IDLE,
             progress: 0,
-            current_version: "1.3.4".to_string(),
+            current_version: "1.3.4.h".to_string(),
             latest_version: String::new(),
             message: "GitHub OTA · Tap to check".to_string(),
         }

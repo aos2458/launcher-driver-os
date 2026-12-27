@@ -332,93 +332,94 @@ public final class LauncherView extends View {
     }
 
     private void initUnitSettingsShaders() {
-        // Unit [0..1] shaders positioned dynamically via shaderMtx (0 heap allocations per frame!)
+        // Transparent Pioneer smoked-glass unit [0..1] shaders matching Home widgets (0 allocs per frame)
         settingsActiveTabGrad = new LinearGradient(
                 0f, 0f, 1f, 1f,
-                new int[]{0xC81C74E4, 0xD80A388C, 0xE2052058},
+                new int[]{0x7A1C74E4, 0x5C0A388C, 0x4A052058},
                 new float[]{0f, 0.56f, 1f}, Shader.TileMode.CLAMP);
         settingsResetBtnGrad = new LinearGradient(
                 0f, 0f, 0f, 1f,
-                0xE6183056, 0xF20C1830, Shader.TileMode.CLAMP);
+                0x36FFFFFF, 0x20070B12, Shader.TileMode.CLAMP);
         settingsResetConfirmGrad = new LinearGradient(
                 0f, 0f, 0f, 1f,
-                0xEE7A1E2E, 0xF54C101B, Shader.TileMode.CLAMP);
+                0x80902032, 0x6A4C101B, Shader.TileMode.CLAMP);
         settingsCardGrad = new LinearGradient(
                 0f, 0f, 0f, 1f,
-                0xE2181D29, 0xF00F131D, Shader.TileMode.CLAMP);
+                0x1EFFFFFF, 0x16070B12, Shader.TileMode.CLAMP);
         settingsSwatchSelGrad = new LinearGradient(
                 0f, 0f, 0f, 1f,
-                0xEB142034, 0xF50D1626, Shader.TileMode.CLAMP);
+                0x3438B6FF, 0x220A2040, Shader.TileMode.CLAMP);
         settingsOverVolGrad = new LinearGradient(
                 0f, 0f, 1f, 0f,
-                0xE82E2112, 0xF022190F, Shader.TileMode.CLAMP);
+                0x3CFFA726, 0x243A260C, Shader.TileMode.CLAMP);
         settingsAmberPillGrad = new LinearGradient(
                 0f, 0f, 0f, 1f,
-                0xFFB68A2C, 0xFF86621A, Shader.TileMode.CLAMP);
+                0xC8B68A2C, 0xB886621A, Shader.TileMode.CLAMP);
         settingsDangerGrad = new LinearGradient(
                 0f, 0f, 1f, 0f,
-                0xE6301017, 0xF0220C12, Shader.TileMode.CLAMP);
+                0x3AE53945, 0x242A0C14, Shader.TileMode.CLAMP);
         settingsOtaBarGrad = new LinearGradient(
                 0f, 0f, 1f, 0f,
-                new int[]{0xEB101A2C, 0xE60C1626, 0xF20E2442},
+                new int[]{0x24FFFFFF, 0x18070B12, 0x321456A8},
                 new float[]{0f, 0.64f, 1f}, Shader.TileMode.CLAMP);
         settingsCheckBtnGrad = new LinearGradient(
                 0f, 0f, 0f, 1f,
-                new int[]{0xFF2A92F5, 0xFF166CD2, 0xFF0F53AE},
+                new int[]{0xDF2A92F5, 0xD8166CD2, 0xD80F53AE},
                 new float[]{0f, 0.56f, 1f}, Shader.TileMode.CLAMP);
         settingsBlueBadgeGrad = new LinearGradient(
                 0f, 0f, 0f, 1f,
-                0xFF1B6DC4, 0xFF114B8E, Shader.TileMode.CLAMP);
+                0xA81B6DC4, 0x98114B8E, Shader.TileMode.CLAMP);
         settingsBlueBadgeBrightGrad = new LinearGradient(
                 0f, 0f, 0f, 1f,
-                0xFF2182E2, 0xFF145CB4, Shader.TileMode.CLAMP);
+                0xC02182E2, 0xB0145CB4, Shader.TileMode.CLAMP);
         settingsSwitchOnGrad = new LinearGradient(
                 0f, 0f, 1f, 0f,
-                0xFF007EF5, 0xFF14A8FF, Shader.TileMode.CLAMP);
+                0xE8007EF5, 0xEE14A8FF, Shader.TileMode.CLAMP);
         settingsSlashGrad = new LinearGradient(
                 0f, 0f, 0f, 1f,
                 0xFF5CE0FF, 0xFF0D92FF, Shader.TileMode.CLAMP);
         settingsHeaderDivGrad = new LinearGradient(
                 0f, 0f, 1f, 0f,
-                new int[]{0x44486C9E, 0x704EB2FF, 0x44486C9E},
+                new int[]{0x10FFFFFF, 0x44FFFFFF, 0x10FFFFFF},
                 new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP);
     }
 
     private void buildSettingsShellShadersAndPreviews() {
         float sx = rects[52], sy = rects[53], sw = Math.max(200f, rects[54]), sh = Math.max(200f, rects[55]);
+        // Match Home widget smoked-glass transparency so active wallpaper shines right through Settings
         settingsShellGrad = new LinearGradient(
                 sx, sy, sx, sy + sh,
-                new int[]{0xF7050B18, 0xFA030712, 0xFC02050D},
+                new int[]{0x22FFFFFF, 0x12070B12, 0x1A070B12},
                 new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP);
 
         float flareCx = sx + sw * 0.46f;
         settingsTopBloomGrad = new RadialGradient(
                 0f, 0f, 1f,
-                new int[]{0xEAE1FEFF, 0x8538CCFF, 0x2A107EF0, 0x0A083C8C, 0x00000000},
+                new int[]{0xB8E1FEFF, 0x5A38CCFF, 0x1C107EF0, 0x06083C8C, 0x00000000},
                 new float[]{0f, 0.22f, 0.52f, 0.76f, 1f}, Shader.TileMode.CLAMP);
         settingsTopFlareLineGrad = new LinearGradient(
                 flareCx - sw * 0.14f, sy, flareCx + sw * 0.14f, sy,
-                new int[]{0x002294FF, 0x402294FF, 0xEB58DEFF, 0xFFF2FFFF, 0xEB58DEFF, 0x402294FF, 0x002294FF},
+                new int[]{0x002294FF, 0x302294FF, 0xC858DEFF, 0xE8F2FFFF, 0xC858DEFF, 0x302294FF, 0x002294FF},
                 new float[]{0f, 0.16f, 0.42f, 0.50f, 0.58f, 0.84f, 1f}, Shader.TileMode.CLAMP);
         settingsShellTopGlowGrad = new RadialGradient(
                 flareCx, sy, Math.max(60f, sw * 0.34f),
-                new int[]{0x3C1C86E8, 0x1A08285A, 0x00000000},
+                new int[]{0x221C86E8, 0x0C08285A, 0x00000000},
                 new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP);
         settingsShellLeftGlowGrad = new RadialGradient(
                 sx + sw * 0.03f, sy + sh * 0.14f, Math.max(60f, sh * 0.32f),
-                new int[]{0x421076EE, 0x16083C8C, 0x00000000},
+                new int[]{0x201076EE, 0x08083C8C, 0x00000000},
                 new float[]{0f, 0.54f, 1f}, Shader.TileMode.CLAMP);
         settingsShellBotRightGlowGrad = new RadialGradient(
                 sx + sw * 0.90f, sy + sh * 0.92f, Math.max(60f, sh * 0.30f),
-                new int[]{0x341056B2, 0x00000000},
+                new int[]{0x181056B2, 0x00000000},
                 new float[]{0f, 1f}, Shader.TileMode.CLAMP);
         settingsLeftRimTopGrad = new LinearGradient(
                 sx, sy + sh * 0.02f, sx, sy + sh * 0.34f,
-                new int[]{0xD87ADAFF, 0x9C2CA2FF, 0x002CA2FF},
+                new int[]{0x907ADAFF, 0x562CA2FF, 0x002CA2FF},
                 new float[]{0f, 0.42f, 1f}, Shader.TileMode.CLAMP);
         settingsLeftRimBotGrad = new LinearGradient(
                 sx, sy + sh * 0.98f, sx, sy + sh * 0.72f,
-                new int[]{0xAE4EB6FF, 0x522084E8, 0x002084E8},
+                new int[]{0x704EB6FF, 0x342084E8, 0x002084E8},
                 new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP);
 
         // Build 6 procedural wallpaper preview bitmaps once (reused at 60 FPS with 0 per-frame allocs)
@@ -2949,13 +2950,13 @@ public final class LauncherView extends View {
         int activeTab = Math.max(0, Math.min(SETTINGS_TAB_LABELS.length - 1, iState[62]));
         boolean resetConfirm = (iState[63] == 1);
 
-        // 1. Subtle outer blue aura around shell rim
+        // 1. Subtle outer frosted aura around shell rim
         strokePaint.setShader(null);
-        strokePaint.setColor(0x1C0078FF);
-        strokePaint.setStrokeWidth(Math.max(4f, 6.5f * sc));
+        strokePaint.setColor(0x14FFFFFF);
+        strokePaint.setStrokeWidth(Math.max(2.5f, 4.0f * sc));
         canvas.drawRoundRect(rTmp, shellRad, shellRad, strokePaint);
 
-        // 2. Clipped Sapphire Smoked-Glass Container body + ambient corner glows
+        // 2. Clipped Transparent Smoked-Glass Container body matching Home widgets
         canvas.save();
         pathTmp.reset();
         pathTmp.addRoundRect(rTmp, shellRad, shellRad, Path.Direction.CW);
@@ -2966,7 +2967,7 @@ public final class LauncherView extends View {
             canvas.drawRect(rTmp, fillPaint);
         } else {
             fillPaint.setShader(null);
-            fillPaint.setColor(0xFA030712);
+            fillPaint.setColor(0x1A070B12);
             canvas.drawRect(rTmp, fillPaint);
         }
 
@@ -2984,28 +2985,28 @@ public final class LauncherView extends View {
         }
         fillPaint.setShader(null);
 
-        // Vertical hairline divider separating Left Category Rail and Right Content Pane
+        // Vertical etched frosted-glass divider matching dock dividers
         strokePaint.setShader(null);
-        strokePaint.setColor(0x424C6692);
-        strokePaint.setStrokeWidth(Math.max(1f, 1.1f * sc));
+        strokePaint.setColor(0x28FFFFFF);
+        strokePaint.setStrokeWidth(Math.max(1f, 1.05f * sc));
         canvas.drawLine(sx + railW, sy, sx + railW, sy + sh, strokePaint);
 
-        // Glowing left-edge vertical rim accents (top-left & bottom-left)
+        // Subtle glowing left-edge vertical rim accents (top-left & bottom-left)
         if (settingsLeftRimTopGrad != null) {
             fillPaint.setShader(settingsLeftRimTopGrad);
-            canvas.drawRect(sx, sy + shellRad * 0.45f, sx + Math.max(1.8f, 2.2f * sc), sy + sh * 0.34f, fillPaint);
+            canvas.drawRect(sx, sy + shellRad * 0.45f, sx + Math.max(1.5f, 2.0f * sc), sy + sh * 0.34f, fillPaint);
         }
         if (settingsLeftRimBotGrad != null) {
             fillPaint.setShader(settingsLeftRimBotGrad);
-            canvas.drawRect(sx, sy + sh * 0.72f, sx + Math.max(1.8f, 2.2f * sc), sy + sh - shellRad * 0.45f, fillPaint);
+            canvas.drawRect(sx, sy + sh * 0.72f, sx + Math.max(1.5f, 2.0f * sc), sy + sh - shellRad * 0.45f, fillPaint);
         }
         fillPaint.setShader(null);
         canvas.restore();
 
-        // 3. Crisp outer sapphire-cyan glass border
+        // 3. Crisp translucent smoked-glass outer border matching Home widgets
         strokePaint.setShader(null);
-        strokePaint.setColor(0x8E4C7EC0);
-        strokePaint.setStrokeWidth(Math.max(1.3f, 1.55f * sc));
+        strokePaint.setColor(0x38FFFFFF);
+        strokePaint.setStrokeWidth(Math.max(1.1f, 1.3f * sc));
         canvas.drawRoundRect(rTmp, shellRad, shellRad, strokePaint);
 
         // 4. Unclipped Top-Center Optical Cyan-White Lens Flare directly on top border edge
@@ -3209,7 +3210,7 @@ public final class LauncherView extends View {
                 c.drawPath(pathTmp, strokePaint);
                 rTmp4.set(cx - r * 0.92f, cy - r * 0.10f, cx + r * 0.92f, cy + r * 0.56f);
                 c.drawRoundRect(rTmp4, r * 0.22f, r * 0.22f, fillPaint);
-                fillPaint.setColor(0xFF050B18);
+                fillPaint.setColor(0x9E050B18);
                 c.drawCircle(cx - r * 0.52f, cy + r * 0.22f, r * 0.16f, fillPaint);
                 c.drawCircle(cx + r * 0.52f, cy + r * 0.22f, r * 0.16f, fillPaint);
                 fillPaint.setColor(color);
@@ -3249,7 +3250,7 @@ public final class LauncherView extends View {
         fillPaint.setShader(null);
 
         strokePaint.setShader(null);
-        strokePaint.setColor(confirmMode ? 0xCCFF5A6E : 0x946098E8);
+        strokePaint.setColor(confirmMode ? 0xCCFF5A6E : 0x4AFFFFFF);
         strokePaint.setStrokeWidth(Math.max(1.1f, 1.25f * sc));
         c.drawRoundRect(r, rad, rad, strokePaint);
 
@@ -3383,8 +3384,8 @@ public final class LauncherView extends View {
         c.drawRoundRect(rTmp4, rad, rad, fillPaint);
         fillPaint.setShader(null);
         strokePaint.setShader(null);
-        strokePaint.setColor(0x5C4E7AB2);
-        strokePaint.setStrokeWidth(Math.max(1.1f, 1.25f * sc));
+        strokePaint.setColor(0x36FFFFFF);
+        strokePaint.setStrokeWidth(Math.max(1.1f, 1.2f * sc));
         c.drawRoundRect(rTmp4, rad, rad, strokePaint);
 
         float cx = rTmp4.centerX();
@@ -3405,7 +3406,7 @@ public final class LauncherView extends View {
         if (strSnap[32] != null && !strSnap[32].isEmpty()) {
             otaSb.append(strSnap[32]);
         } else {
-            otaSb.append("1.3.4");
+            otaSb.append("1.3.4.h");
         }
         float bh = Math.max(28f, rTmp4.height() * 0.115f);
         textPaint.setTypeface(tfBold);
@@ -3452,12 +3453,12 @@ public final class LauncherView extends View {
         boolean selected = (activeMode == mode);
         float rad = Math.max(9f * sc, r.height() * 0.11f);
 
-        // Subtle dark smoked outer card frame
+        // Transparent smoked-glass outer tile frame matching Home widgets
         fillPaint.setShader(null);
-        fillPaint.setColor(selected ? 0xA80C203A : 0x900E1420);
+        fillPaint.setColor(selected ? 0x2A38B6FF : 0x16FFFFFF);
         c.drawRoundRect(r, rad, rad, fillPaint);
         strokePaint.setShader(null);
-        strokePaint.setColor(selected ? 0x4D34B2F5 : 0x2E485C80);
+        strokePaint.setColor(selected ? 0x6A38C4FF : 0x2EFFFFFF);
         strokePaint.setStrokeWidth(Math.max(1f, 1.0f * sc));
         c.drawRoundRect(r, rad, rad, strokePaint);
 
@@ -3527,7 +3528,7 @@ public final class LauncherView extends View {
         fillPaint.setShader(null);
 
         strokePaint.setShader(null);
-        strokePaint.setColor(sel ? 0x943498F0 : 0x57526282);
+        strokePaint.setColor(sel ? 0x9438B6FF : 0x30FFFFFF);
         strokePaint.setStrokeWidth(Math.max(1.05f, (sel ? 1.35f : 1.05f) * sc));
         c.drawRoundRect(r, rad, rad, strokePaint);
 
@@ -3588,7 +3589,7 @@ public final class LauncherView extends View {
             c.drawRoundRect(r, rad, rad, fillPaint);
             fillPaint.setShader(null);
             strokePaint.setShader(null);
-            strokePaint.setColor(on ? 0x7A4498E8 : 0x5C546688);
+            strokePaint.setColor(on ? 0x7A4498E8 : 0x32FFFFFF);
             strokePaint.setStrokeWidth(Math.max(1.05f, 1.15f * sc));
             c.drawRoundRect(r, rad, rad, strokePaint);
 
@@ -3646,7 +3647,7 @@ public final class LauncherView extends View {
             fillPaint.setShader(null);
             strokePaint.setShader(null);
             boolean galleryActive = (id == 106 && iState[5] == 6);
-            strokePaint.setColor(galleryActive ? 0xB838B6FF : 0x5C546688);
+            strokePaint.setColor(galleryActive ? 0xB838B6FF : 0x32FFFFFF);
             strokePaint.setStrokeWidth(Math.max(1.05f, (galleryActive ? 1.5f : 1.1f) * sc));
             c.drawRoundRect(r, rad, rad, strokePaint);
 
@@ -3722,8 +3723,8 @@ public final class LauncherView extends View {
             c.drawRoundRect(r, rad, rad, fillPaint);
             fillPaint.setShader(null);
             strokePaint.setShader(null);
-            strokePaint.setColor(amberActive ? 0xC8A8803C : 0x5C546688);
-            strokePaint.setStrokeWidth(Math.max(1.2f, 1.35f * sc));
+            strokePaint.setColor(amberActive ? 0xAAFFA726 : 0x32FFFFFF);
+            strokePaint.setStrokeWidth(Math.max(1.2f, 1.3f * sc));
             c.drawRoundRect(r, rad, rad, strokePaint);
 
             float icx = r.left + padX + iconSz * 0.45f;
@@ -3845,7 +3846,7 @@ public final class LauncherView extends View {
         c.drawRoundRect(r, rad, rad, fillPaint);
         fillPaint.setShader(null);
         strokePaint.setShader(null);
-        strokePaint.setColor(danger ? 0xBD9E3244 : 0x5C546688);
+        strokePaint.setColor(danger ? 0xA8EF5350 : 0x32FFFFFF);
         strokePaint.setStrokeWidth(Math.max(1.05f, (danger ? 1.25f : 1.1f) * sc));
         c.drawRoundRect(r, rad, rad, strokePaint);
 
@@ -4279,7 +4280,7 @@ public final class LauncherView extends View {
         }
 
         strokePaint.setShader(null);
-        strokePaint.setColor(isErr ? 0x99EF5350 : (highlight ? 0xC838C8FF : 0x704E7AB2));
+        strokePaint.setColor(isErr ? 0x99EF5350 : (highlight ? 0xC838C8FF : 0x38FFFFFF));
         strokePaint.setStrokeWidth(Math.max(1.1f, (highlight ? 1.5f : 1.15f) * sc));
         c.drawRoundRect(r, rad, rad, strokePaint);
 

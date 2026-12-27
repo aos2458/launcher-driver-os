@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.3.4.h — Hotfix: Transparent Smoked-Glass Settings UI (2026-12-27)
+- **Widget-Matched Transparency:** Converted the redesigned v1.3.4 Settings shell, category rail, cards, theme frames, amber highlight card, danger card, dividers, and OTA bar from opaque dark navy fills to true translucent Pioneer smoked glass (`0x22FFFFFF` -> `0x12070B12` shell, `0x1EFFFFFF` -> `0x16070B12` tiles, `0x32FFFFFF` / `0x38FFFFFF` glass rims) so the active wallpaper shines clearly right through Settings just like the Home widgets.
+- **Unified Hotfix OTA (`versionCode 22`):** Updated both `1.3.4.h-CarStereo` and `1.3.4.h-Standard` together.
+
 ## v1.3.4 — Redesigned Sapphire Glass Settings UI (All Editions: Car Stereo + Standard Android) (2026-12-27)
 
 ### Redesigned Settings Cockpit (`LauncherView` + `rust-core`)
