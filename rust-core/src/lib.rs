@@ -306,7 +306,11 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeUpdateVolu
 ) {
     with_engine(|e| {
         e.volume_pct = volume_pct.clamp(0, 100);
-        e.volume_osd_timer = 0.0;
+        if e.local_device_telemetry {
+            e.volume_osd_timer = 1.8;
+        } else {
+            e.volume_osd_timer = 0.0;
+        }
     });
 }
 
@@ -2081,5 +2085,14 @@ mod tests {
         assert_eq!(engine.bluetooth.battery_pct, 82);
         assert_eq!(engine.bluetooth.signal_bars, 4);
         assert_eq!(engine.last_call.number, "0812345678");
+
+        // Standard Edition restores DriveOS top-center Volume OSD timer on +/- and auto-hides after 1.8s
+        while engine.pop_action().is_some() {}
+        let vol_up = engine.layout.sidebar_items[3];
+        engine.on_touch(0, vol_up.cx(), vol_up.cy(), 100);
+        engine.on_touch(2, vol_up.cx(), vol_up.cy(), 140);
+        assert!(engine.volume_osd_timer > 1.5);
+        engine.tick(2.0, 2140);
+        assert_eq!(engine.volume_osd_timer, 0.0);
     }
 }

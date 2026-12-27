@@ -312,6 +312,9 @@ public final class LauncherView extends View {
             bridge.loadInstalledAppsAsync();
         }
         lastSyncedOverlay = curOverlay;
+        if (!EditionConfig.IS_CAR_STEREO && fState[6] > 0f && !animScheduled) {
+            kickAnimation();
+        }
     }
 
     private static void parseSlotLine(String line, String[] pkgs, String[] labels, int idx) {
@@ -493,7 +496,10 @@ public final class LauncherView extends View {
             drawOverlay(canvas, overlay);
         }
 
-        // 7. Toast
+        // 7. Standard Edition Top-Center Volume OSD (suppressed on Car Stereo) & Toast
+        if (!EditionConfig.IS_CAR_STEREO && fState[6] > 0f) {
+            drawVolumeOsd(canvas);
+        }
         if (fState[5] > 0f && strSnap[13] != null && !strSnap[13].isEmpty()) {
             drawToast(canvas, strSnap[13], Math.min(1f, fState[5] * 2.5f));
         }
@@ -3206,8 +3212,48 @@ public final class LauncherView extends View {
     }
 
     // -------------------------------------------------------------------------
-    // Minimalist Toast and Neutral Smoked-Glass Buttons
+    // Minimalist Volume OSD (Standard Edition), Toast, and Smoked-Glass Buttons
     // -------------------------------------------------------------------------
+
+    private void drawVolumeOsd(Canvas c) {
+        float w = 260f * sc;
+        float h = 48f * sc;
+        float x = rects[2] + (getWidth() - rects[2] - w) * 0.5f;
+        float y = 20f * sc;
+        float alpha = Math.max(0f, Math.min(1f, fState[6] / 0.35f));
+        int bgA = Math.round(220f * alpha);
+        int brA = Math.round(72f * alpha);
+        int fgA = Math.round(255f * alpha);
+        int trA = Math.round(54f * alpha);
+
+        rTmp.set(x, y, x + w, y + h);
+        fillPaint.setShader(null);
+        fillPaint.setColor((bgA << 24) | 0x0A0D12);
+        c.drawRoundRect(rTmp, 12f * sc, 12f * sc, fillPaint);
+        strokePaint.setShader(null);
+        strokePaint.setColor((brA << 24) | 0xFFFFFF);
+        strokePaint.setStrokeWidth(Math.max(1f, 1.2f * sc));
+        c.drawRoundRect(rTmp, 12f * sc, 12f * sc, strokePaint);
+
+        int volPct = Math.max(0, Math.min(100, iState[19]));
+        timeSb.setLength(0);
+        timeSb.append("VOL ").append(volPct);
+        textPaint.setTypeface(tfRegular);
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setColor((fgA << 24) | 0xFFFFFF);
+        textPaint.setTextSize(16f * sc);
+        textPaint.getFontMetrics(fmTmp);
+        float baseY = rTmp.centerY() - (fmTmp.ascent + fmTmp.descent) * 0.5f;
+        c.drawText(timeSb, 0, timeSb.length(), x + 18f * sc, baseY, textPaint);
+
+        float bx = x + 92f * sc;
+        float bw = w - 112f * sc;
+        float barH = 2.0f * sc;
+        fillPaint.setColor((trA << 24) | 0xFFFFFF);
+        c.drawRect(bx, rTmp.centerY() - barH, bx + bw, rTmp.centerY() + barH, fillPaint);
+        fillPaint.setColor((fgA << 24) | 0x38B6FF);
+        c.drawRect(bx, rTmp.centerY() - barH, bx + bw * (volPct / 100f), rTmp.centerY() + barH, fillPaint);
+    }
 
     private void drawToast(Canvas c, String msg, float alpha) {
         textPaint.setTextSize(17f * sc);

@@ -17,8 +17,8 @@ case "$EDITION" in
         OTA_SECTION_KEY="standard"
         EDITION_BADGE_PREFIX="Standard v"
         OTA_USER_AGENT="DriveOS-OTA/1.3 (Android; Standard)"
-        VERSION_CODE=18
-        VERSION_NAME="1.3.1-Standard"
+        VERSION_CODE=19
+        VERSION_NAME="1.3.2-Standard"
         APK_FILENAME="DriveOS-Launcher-Standard-v1.3-android7.1+.apk"
         ;;
     *)

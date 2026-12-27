@@ -1461,7 +1461,8 @@ public final class SystemBridge {
         try {
             if (!EditionConfig.IS_CAR_STEREO && audioManager != null) {
                 int dir = up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER;
-                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI);
+                // Flag 0 hides Android's System UI volume popup; DriveOS renders its own clean top-center VOL OSD
+                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, 0);
                 int cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
                 int max = Math.max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
                 NativeBridge.nativeUpdateVolume(Math.round((cur * 100f) / max));

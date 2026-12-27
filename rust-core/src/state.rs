@@ -1030,12 +1030,18 @@ impl LauncherEngine {
                 }
             }
             3 => {
-                // Volume + (no DriveOS top-center VOL pill on Car Stereo Edition)
+                // Volume + (DriveOS top-center OSD on Standard Edition; suppressed on Car Stereo)
                 self.push_action(action_kind::VOLUME_UP, String::new());
+                if self.local_device_telemetry {
+                    self.volume_osd_timer = 1.8;
+                }
             }
             4 => {
-                // Volume - (no DriveOS top-center VOL pill on Car Stereo Edition)
+                // Volume - (DriveOS top-center OSD on Standard Edition; suppressed on Car Stereo)
                 self.push_action(action_kind::VOLUME_DOWN, String::new());
+                if self.local_device_telemetry {
+                    self.volume_osd_timer = 1.8;
+                }
             }
             _ => {}
         }
