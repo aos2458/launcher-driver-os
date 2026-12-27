@@ -275,9 +275,23 @@ public final class SystemBridge {
     private volatile boolean weatherSyncAllowed = true;
     private volatile boolean displayBlackout = false;
     private volatile boolean powerReceiverRegistered = false;
+    private volatile boolean wasAccOrScreenOff = false;
+    private volatile long accWakeGuardUntilMs = 0L;
+    private volatile int accWakeReturnAttempts = 0;
     private volatile HttpURLConnection activeWeatherConn;
     private volatile long lastWeatherFetchMs = 0L;
     private volatile long lastWeatherAttemptMs = 0L;
+
+    private final Runnable returnToHomeIfGuardedRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (isResumed || displayBlackout) return;
+            long now = SystemClock.elapsedRealtime();
+            if (now >= accWakeGuardUntilMs || accWakeReturnAttempts >= 4) return;
+            accWakeReturnAttempts++;
+            bringLauncherHome();
+        }
+    };
 
     private final Runnable weatherSyncRunnable = new Runnable() {
         @Override
@@ -296,16 +310,47 @@ public final class SystemBridge {
         public void onReceive(Context context, Intent intent) {
             if (intent == null || intent.getAction() == null) return;
             String act = intent.getAction();
+            if ("com.nwd.action.ACTION_MCU_STATE_CHANGE".equals(act)) {
+                int st = -1;
+                Bundle ex = intent.getExtras();
+                if (ex != null && ex.containsKey("extra_mcu_state")) {
+                    Object o = ex.get("extra_mcu_state");
+                    if (o instanceof Number) st = ((Number) o).intValue();
+                }
+                if (st == 0) {
+                    wasAccOrScreenOff = true;
+                    onPowerOrScreenOff();
+                } else if (st == 1) {
+                    boolean fromOff = wasAccOrScreenOff;
+                    wasAccOrScreenOff = false;
+                    onPowerOrScreenOn();
+                    if (fromOff) {
+                        armAccWakeHomeGuard();
+                    }
+                }
+                return;
+            }
+            if ("com.nwd.ACTION_BACKGROUND_MEDIA_PLAY".equals(act)) {
+                // NWD waking BT Music / Radio after ACC ON -> keep DriveOS Home in foreground!
+                armAccWakeHomeGuard();
+                return;
+            }
             if (Intent.ACTION_SCREEN_OFF.equals(act)
                     || Intent.ACTION_SHUTDOWN.equals(act)
                     || act.endsWith("QUICKBOOT_POWEROFF")
                     || act.toLowerCase(Locale.US).contains("acc_off")
                     || act.toLowerCase(Locale.US).contains("acc.off")) {
+                wasAccOrScreenOff = true;
                 onPowerOrScreenOff();
             } else if (Intent.ACTION_SCREEN_ON.equals(act)
                     || act.toLowerCase(Locale.US).contains("acc_on")
                     || act.toLowerCase(Locale.US).contains("acc.on")) {
+                boolean fromOff = wasAccOrScreenOff;
+                wasAccOrScreenOff = false;
                 onPowerOrScreenOn();
+                if (fromOff) {
+                    armAccWakeHomeGuard();
+                }
             }
         }
     };
@@ -666,7 +711,43 @@ public final class SystemBridge {
         mainHandler.removeCallbacks(mediaProgressTicker);
         closeActiveBtGatt();
         if (!isDeviceScreenInteractive()) {
+            wasAccOrScreenOff = true;
             onPowerOrScreenOff();
+        } else if (SystemClock.elapsedRealtime() < accWakeGuardUntilMs && accWakeReturnAttempts < 4) {
+            // An OEM app (such as com.nwd.bt.music) stole focus right after ACC ON -> return cleanly to Home!
+            mainHandler.removeCallbacks(returnToHomeIfGuardedRunnable);
+            mainHandler.postDelayed(returnToHomeIfGuardedRunnable, 260L);
+        }
+    }
+
+    public void armAccWakeHomeGuard() {
+        long now = SystemClock.elapsedRealtime();
+        accWakeGuardUntilMs = now + 6500L;
+        accWakeReturnAttempts = 0;
+        mainHandler.removeCallbacks(returnToHomeIfGuardedRunnable);
+        if (!isResumed) {
+            mainHandler.postDelayed(returnToHomeIfGuardedRunnable, 300L);
+        }
+        mainHandler.postDelayed(returnToHomeIfGuardedRunnable, 1300L);
+        mainHandler.postDelayed(returnToHomeIfGuardedRunnable, 2800L);
+        mainHandler.postDelayed(returnToHomeIfGuardedRunnable, 4500L);
+    }
+
+    public void clearAccWakeGuard() {
+        accWakeGuardUntilMs = 0L;
+        mainHandler.removeCallbacks(returnToHomeIfGuardedRunnable);
+    }
+
+    private void bringLauncherHome() {
+        try {
+            Intent home = new Intent(appCtx, MainActivity.class);
+            home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            appCtx.startActivity(home);
+        } catch (Throwable ignored) {
+            CarAccessibilityService.openHome();
         }
     }
 
@@ -694,8 +775,10 @@ public final class SystemBridge {
 
     public void destroy() {
         isResumed = false;
+        accWakeGuardUntilMs = 0L;
         mainHandler.removeCallbacks(mediaProgressTicker);
         mainHandler.removeCallbacks(delayedAppsRefreshRunnable);
+        mainHandler.removeCallbacks(returnToHomeIfGuardedRunnable);
         closeActiveBtGatt();
         stopWeatherSync();
         pauseLocationUpdates();
@@ -918,6 +1001,7 @@ public final class SystemBridge {
 
     public boolean launchPackage(String pkg) {
         if (pkg == null || pkg.isEmpty()) return false;
+        clearAccWakeGuard();
         try {
             PackageManager pm = appCtx.getPackageManager();
             Intent i = pm.getLaunchIntentForPackage(pkg);
@@ -954,6 +1038,7 @@ public final class SystemBridge {
      *        (4) Android Sound Settings fallback.
      */
     public boolean launchDspApp(String dspPkg) {
+        clearAccWakeGuard();
         if (dspPkg != null && !dspPkg.isEmpty()) {
             if (launchPackage(dspPkg)) {
                 return true;
@@ -985,6 +1070,7 @@ public final class SystemBridge {
     }
 
     public boolean launchMapApp(String mapPkg) {
+        clearAccWakeGuard();
         if (mapPkg != null && !mapPkg.isEmpty() && launchPackage(mapPkg)) {
             return true;
         }
@@ -998,6 +1084,7 @@ public final class SystemBridge {
     }
 
     public void launchVoice(String voicePkg) {
+        clearAccWakeGuard();
         try {
             Intent i = new Intent(Intent.ACTION_VOICE_COMMAND);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -1016,6 +1103,7 @@ public final class SystemBridge {
     }
 
     public void launchPhone(String phonePkg) {
+        clearAccWakeGuard();
         if (phonePkg != null && !phonePkg.isEmpty() && launchPackage(phonePkg)) {
             return;
         }
@@ -1031,6 +1119,7 @@ public final class SystemBridge {
     }
 
     public void openBluetoothAppOrSettings(String btPhonePkg) {
+        clearAccWakeGuard();
         if (btPhonePkg != null && !btPhonePkg.isEmpty() && launchPackage(btPhonePkg)) {
             return;
         }
@@ -1042,6 +1131,7 @@ public final class SystemBridge {
     }
 
     public void openBluetoothSettings() {
+        clearAccWakeGuard();
         try {
             Intent i = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -1050,6 +1140,7 @@ public final class SystemBridge {
     }
 
     public void openWifiSettings() {
+        clearAccWakeGuard();
         try {
             Intent i = new Intent(Settings.ACTION_WIFI_SETTINGS);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -1060,6 +1151,7 @@ public final class SystemBridge {
     }
 
     public void openHomeSettings() {
+        clearAccWakeGuard();
         try {
             Intent i = new Intent(Settings.ACTION_HOME_SETTINGS);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -1070,6 +1162,7 @@ public final class SystemBridge {
     }
 
     public void openNotificationAccessSettings() {
+        clearAccWakeGuard();
         try {
             Intent i = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -1080,6 +1173,7 @@ public final class SystemBridge {
     }
 
     public void openSystemSettings() {
+        clearAccWakeGuard();
         try {
             Intent i = new Intent(Settings.ACTION_SETTINGS);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -1088,6 +1182,7 @@ public final class SystemBridge {
     }
 
     public void openAccessibilitySettings() {
+        clearAccWakeGuard();
         try {
             Intent i = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -1098,6 +1193,7 @@ public final class SystemBridge {
     }
 
     public void openRecentApps() {
+        clearAccWakeGuard();
         if (CarAccessibilityService.openRecents()) {
             return;
         }
@@ -1969,6 +2065,7 @@ public final class SystemBridge {
     }
 
     public void openMediaApp(String pkg) {
+        clearAccWakeGuard();
         if (pkg != null && !pkg.isEmpty() && launchPackage(pkg)) return;
         if (activeMediaController != null) {
             String activePkg = safeStr(activeMediaController.getPackageName());
@@ -2559,7 +2656,9 @@ public final class SystemBridge {
             f.addAction(Intent.ACTION_SCREEN_ON);
             f.addAction(Intent.ACTION_SHUTDOWN);
             f.addAction("android.intent.action.QUICKBOOT_POWEROFF");
-            // Common OEM Android Car Head Unit ACC ON / ACC OFF broadcasts
+            // Common OEM Android Car Head Unit ACC ON / ACC OFF broadcasts (including NWD K2401/K4811)
+            f.addAction("com.nwd.action.ACTION_MCU_STATE_CHANGE");
+            f.addAction("com.nwd.ACTION_BACKGROUND_MEDIA_PLAY");
             f.addAction("android.intent.action.ACC_OFF");
             f.addAction("android.intent.action.ACC_ON");
             f.addAction("com.syu.ms.acc_off");

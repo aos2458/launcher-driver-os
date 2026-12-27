@@ -14,6 +14,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.WindowManager;
 
@@ -85,13 +86,22 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
 
         registerSystemReceivers();
         systemBridge.start();
+        if (SystemClock.elapsedRealtime() < 90000L
+                || (getIntent() != null && getIntent().getBooleanExtra(CarBootWakeReceiver.EXTRA_ACC_WAKE, false))) {
+            systemBridge.armAccWakeHomeGuard();
+        }
         requestOptionalPermissionsIfNeeded();
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        // Pressing hardware Home button returns smoothly to Page 1!
+        setIntent(intent);
+        if (systemBridge != null && intent != null
+                && intent.getBooleanExtra(CarBootWakeReceiver.EXTRA_ACC_WAKE, false)) {
+            systemBridge.armAccWakeHomeGuard();
+        }
+        // Pressing hardware Home button or waking from ACC returns smoothly to Page 1!
         NativeBridge.nativeOnHomePressed();
         if (launcherView != null) {
             launcherView.syncFromRust();
@@ -256,6 +266,7 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
     }
 
     private void openWallpaperPicker() {
+        if (systemBridge != null) systemBridge.clearAccWakeGuard();
         try {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);

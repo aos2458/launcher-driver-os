@@ -27,6 +27,16 @@ public class CarAccessibilityService extends AccessibilityService {
         }
     }
 
+    public static boolean openHome() {
+        CarAccessibilityService inst = sInstance;
+        if (inst == null) return false;
+        try {
+            return inst.performGlobalAction(GLOBAL_ACTION_HOME);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();

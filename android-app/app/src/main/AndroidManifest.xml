@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.rustcar.launcher">
 
+    <!-- Auto-return to DriveOS Home after cold boot or car stereo ACC OFF -> ACC ON -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <!-- Network & live Wi-Fi status indicator -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -107,5 +110,25 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/car_accessibility_service" />
         </service>
+
+        <!-- Returns cleanly to DriveOS Home Page 1 on boot and ACC OFF -> ACC ON wake -->
+        <receiver
+            android:name=".CarBootWakeReceiver"
+            android:directBootAware="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.nwd.action.ACTION_MCU_STATE_CHANGE" />
+                <action android:name="com.nwd.ACTION_BACKGROUND_MEDIA_PLAY" />
+                <action android:name="android.intent.action.ACC_ON" />
+                <action android:name="com.syu.ms.acc_on" />
+                <action android:name="com.car.acc.on" />
+                <action android:name="com.tw.acc.on" />
+                <action android:name="com.hct.acc.on" />
+                <action android:name="com.xyauto.acc.on" />
+                <action android:name="com.android.ecar.recv.action.ACC_ON" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>
