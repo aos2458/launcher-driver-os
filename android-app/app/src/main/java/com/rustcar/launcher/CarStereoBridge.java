@@ -117,7 +117,6 @@ public final class CarStereoBridge {
     private static final String NWD_SETTING_MCU_VOL = "mcu_system_volume";
     private static final String NWD_SETTING_MCU_MAX_VOL = "mcu_max_volume";
     private static final String ACTION_NWD_EMU_MCU = "com.nwd.action.EMU_RECEIVER_MCU_PROTOCAL";
-    private static final String ACTION_NWD_VOL_DISPLAY = "com.nwd.ACTION_REQUEST_VLOUME_DISPLAY";
     private static final String ACTION_NWD_VOL_CHANGED = "com.nwd.action.VOLUME_CHANGED";
     private static final String ACTION_NWD_APP_IN_OUT = "com.nwd.action.ACTION_APP_IN_OUT";
     private static final byte NWD_MCU_KEY_VOL_UP = 14;
@@ -781,9 +780,6 @@ public final class CarStereoBridge {
                     if (!ok) {
                         sendNwdMcuVolumeKey(up);
                     }
-                    try {
-                        appCtx.sendBroadcast(new Intent(ACTION_NWD_VOL_DISPLAY));
-                    } catch (Throwable ignored) {}
                 });
                 // Verify MCU volume actually moved; if SettingService ignored our UID, auto-fallback to MCU frame!
                 if (mcuBefore >= 0 && targetVol != mcuBefore) {
@@ -821,7 +817,7 @@ public final class CarStereoBridge {
                                 audioManager.adjustStreamVolume(
                                         AudioManager.STREAM_MUSIC,
                                         up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER,
-                                        AudioManager.FLAG_SHOW_UI);
+                                        0);
                             } catch (Throwable ignored) {}
                         }
                         mainHandler.postDelayed(() -> {
@@ -855,16 +851,16 @@ public final class CarStereoBridge {
                     audioManager.adjustSuggestedStreamVolume(
                             dir,
                             AudioManager.USE_DEFAULT_STREAM_TYPE,
-                            AudioManager.FLAG_SHOW_UI);
+                            0);
                     afterMusic = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
 
                     int desired = Math.max(0, Math.min(maxMusic, beforeMusic + delta));
                     if (afterMusic == beforeMusic) {
-                        audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI);
+                        audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, 0);
                         afterMusic = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
                     }
                     if (afterMusic == beforeMusic && desired != beforeMusic) {
-                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, desired, AudioManager.FLAG_SHOW_UI);
+                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, desired, 0);
                         afterMusic = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
                     }
                 } else {
@@ -982,6 +978,9 @@ public final class CarStereoBridge {
     // -------------------------------------------------------------------------
 
     public void refreshNwdStateAsync() {
+        if (nwdSettingBinder == null && shouldTryNwdServices()) {
+            bindNwdSettingService();
+        }
         final IBinder bt = nwdBtBinder;
         if (bt == null) {
             bindNwdBtService();
