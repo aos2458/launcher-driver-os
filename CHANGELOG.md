@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.3.4.h4 — Hotfix: Settings `Close` Button & Factory-Reset Confirmation Dialog (2026-12-27)
+- **Header `Close` Pill:** Replaced the top-right `Reset All` button inside the Settings header with a **`Close`** button (`✕ Close`) that closes Settings cleanly.
+- **`Reset All` Moved to `System` Tab:** Relocated `Reset All Settings (Factory Reset)` into Settings → `System` as a full-width danger row.
+- **Factory-Reset Confirmation Modal:** Tapping `Reset All` now opens a clear confirmation dialog (`Reset All Settings?`) explaining what will be restored to factory defaults, with explicit **`Cancel`** and **`Reset`** buttons. Pressing Back, tapping `Cancel`, or tapping outside closes the dialog without making changes (`1.3.4.h4-CarStereo` & `1.3.4.h4-Standard`, `versionCode 25`).
+
 ## v1.3.4.h3 — Hotfix: Gallery Wallpaper Auto-Fit & Quick `+ Gallery` Button (2026-12-27)
 - **Quick `+ Gallery` Pill on General Tab:** Added a compact smoked-glass **`+ Gallery`** button right on the `Appearance & Wallpaper` header in Settings → `General` (glows cyan as `Gallery ✓` when active), alongside the full `Custom Gallery Wallpaper` card in `Display`.
 - **Auto EXIF Rotation + Distortion-Free `CENTER_CROP`:** Enhanced `SystemBridge.importWallpaperUri` to preserve exact screen aspect ratio (no longer squishing `2400x1080` or `2000x1200` down to `16:9`), apply `ExifInterface` orientation rotation/flip, crop with bilinear `FILTER_BITMAP_FLAG`, save atomically (`custom_bg.jpg.tmp` -> `custom_bg.jpg`), and render `bgBitmap` via zero-allocation `CENTER_CROP` inside `LauncherView.onDraw` so custom wallpapers always fit any screen cleanly.

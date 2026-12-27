@@ -640,7 +640,7 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetFrameSt
             e.config.over_volume_max_pct,
             // Redesigned 7-tab Settings state [62..64]
             e.settings_tab as i32,
-            if e.reset_all_confirm_timer > 0.0 { 1 } else { 0 },
+            if e.reset_confirm_open { 1 } else { 0 },
         ];
         (f, i)
     });
@@ -1554,11 +1554,12 @@ mod tests {
                     c.h
                 );
 
-                // Check all 6 wallpaper cards including Galaxy (105) + Gallery pill (106) + 6 swatches + Wavelet (206) + Reset All (312)
+                // Check all 6 wallpaper cards including Galaxy (105) + Gallery pill (106) + 6 swatches + Wavelet (206) + Close (313)
                 assert!(items.iter().any(|i| i.id == state::settings_id::BG_GALAXY));
                 assert!(items.iter().any(|i| i.id == state::settings_id::BG_GALLERY));
                 assert!(items.iter().any(|i| i.id == state::settings_id::LAUNCH_WAVELET_EQ));
-                assert!(items.iter().any(|i| i.id == state::settings_id::RESET_ALL));
+                assert!(items.iter().any(|i| i.id == state::settings_id::CLOSE_SETTINGS));
+                assert!(!items.iter().any(|i| i.id == state::settings_id::RESET_ALL));
                 if local_telem {
                     assert!(items.iter().any(|i| i.id == state::settings_id::CYCLE_OVER_VOLUME));
                 } else {
@@ -1670,33 +1671,88 @@ mod tests {
         assert_eq!(w_act.kind, state::action_kind::LAUNCH_PACKAGE);
         assert_eq!(w_act.arg, "com.pittvandewitt.wavelet");
 
-        // 5. Re-open Settings, mutate settings, verify 2-tap Reset All safety confirmation
+        // 5. Re-open Settings, verify top-right Close pill closes Settings cleanly
+        engine.open_overlay(state::Overlay::Settings);
+        let (gen_items, _) = engine.compute_settings_layout();
+        let close_btn = gen_items
+            .iter()
+            .find(|i| i.id == state::settings_id::CLOSE_SETTINGS)
+            .unwrap()
+            .rect;
+        engine.on_touch(0, close_btn.cx(), close_btn.cy(), 460);
+        engine.on_touch(2, close_btn.cx(), close_btn.cy(), 480);
+        assert_eq!(engine.overlay, state::Overlay::None);
+
+        // 6. Re-open Settings, mutate settings, switch to System tab (405), and verify Factory Reset confirmation dialog
         engine.open_overlay(state::Overlay::Settings);
         engine.config.bg_mode = BgMode::Galaxy;
         engine.config.auto_launch_dsp = true;
         engine.config.use_24h = false;
         while engine.pop_action().is_some() {}
 
-        let reset = items.iter().find(|i| i.id == state::settings_id::RESET_ALL).unwrap().rect;
-        // First tap arms confirmation without resetting yet
-        engine.on_touch(0, reset.cx(), reset.cy(), 500);
-        engine.on_touch(2, reset.cx(), reset.cy(), 540);
-        assert!(engine.reset_all_confirm_timer > 3.0);
+        let sys_tab = gen_items
+            .iter()
+            .find(|i| i.id == state::settings_id::TAB_BASE + 5)
+            .unwrap()
+            .rect;
+        engine.on_touch(0, sys_tab.cx(), sys_tab.cy(), 500);
+        engine.on_touch(2, sys_tab.cx(), sys_tab.cy(), 520);
+        assert_eq!(engine.settings_tab, 5);
+        let (sys_items, _) = engine.compute_settings_layout();
+        let reset = sys_items
+            .iter()
+            .find(|i| i.id == state::settings_id::RESET_ALL)
+            .expect("Expected RESET_ALL inside System tab")
+            .rect;
+
+        // First tap opens confirmation dialog WITHOUT resetting anything yet
+        engine.on_touch(0, reset.cx(), reset.cy(), 540);
+        engine.on_touch(2, reset.cx(), reset.cy(), 560);
+        assert!(engine.reset_confirm_open);
         assert_eq!(engine.config.bg_mode, BgMode::Galaxy);
         assert!(engine.config.auto_launch_dsp);
 
-        // Second tap within 3.5s executes complete reset
-        engine.on_touch(0, reset.cx(), reset.cy(), 600);
-        engine.on_touch(2, reset.cx(), reset.cy(), 640);
-        assert_eq!(engine.reset_all_confirm_timer, 0.0);
+        // Back button dismisses confirmation dialog cleanly without closing Settings or resetting
+        assert!(engine.on_back_pressed());
+        assert!(!engine.reset_confirm_open);
+        assert_eq!(engine.overlay, state::Overlay::Settings);
+        assert_eq!(engine.config.bg_mode, BgMode::Galaxy);
+
+        // Re-open dialog and tap Cancel -> closes dialog without resetting
+        engine.on_touch(0, reset.cx(), reset.cy(), 580);
+        engine.on_touch(2, reset.cx(), reset.cy(), 600);
+        assert!(engine.reset_confirm_open);
+        let (cancel_btn, confirm_btn) = engine.reset_dialog_buttons();
+        engine.on_touch(0, cancel_btn.cx(), cancel_btn.cy(), 620);
+        engine.on_touch(2, cancel_btn.cx(), cancel_btn.cy(), 640);
+        assert!(!engine.reset_confirm_open);
+        assert_eq!(engine.config.bg_mode, BgMode::Galaxy);
+
+        // Re-open dialog and tap outside -> closes dialog without resetting
+        engine.on_touch(0, reset.cx(), reset.cy(), 650);
+        engine.on_touch(2, reset.cx(), reset.cy(), 660);
+        assert!(engine.reset_confirm_open);
+        let dlg = engine.reset_dialog_rect();
+        engine.on_touch(0, dlg.x - 10.0, dlg.y - 10.0, 670);
+        engine.on_touch(2, dlg.x - 10.0, dlg.y - 10.0, 680);
+        assert!(!engine.reset_confirm_open);
+        assert_eq!(engine.config.bg_mode, BgMode::Galaxy);
+
+        // Re-open dialog and tap Confirm (Reset) -> executes full factory reset
+        engine.on_touch(0, reset.cx(), reset.cy(), 690);
+        engine.on_touch(2, reset.cx(), reset.cy(), 700);
+        assert!(engine.reset_confirm_open);
+        engine.on_touch(0, confirm_btn.cx(), confirm_btn.cy(), 710);
+        engine.on_touch(2, confirm_btn.cx(), confirm_btn.cy(), 720);
+        assert!(!engine.reset_confirm_open);
         assert_eq!(engine.config.bg_mode, BgMode::PureBlack);
         assert!(!engine.config.auto_launch_dsp);
         assert!(engine.config.use_24h);
 
-        // 6. Tapping bottom page dot 1 while Settings is open closes Settings & snaps to Page 2
+        // 7. Tapping bottom page dot 1 while Settings is open closes Settings & snaps to Page 2
         let dot1 = engine.layout.page_dots[1];
-        engine.on_touch(0, dot1.cx(), dot1.cy(), 700);
-        engine.on_touch(2, dot1.cx(), dot1.cy(), 740);
+        engine.on_touch(0, dot1.cx(), dot1.cy(), 740);
+        engine.on_touch(2, dot1.cx(), dot1.cy(), 760);
         assert_eq!(engine.overlay, state::Overlay::None);
         assert_eq!(engine.pager.target_page, 1);
     }

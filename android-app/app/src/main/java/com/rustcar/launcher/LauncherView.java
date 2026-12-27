@@ -2980,7 +2980,7 @@ public final class LauncherView extends View {
         canvas.drawRect(rTmp4, fillPaint);
         fillPaint.setShader(null);
 
-        // 6. Fixed Chrome Items: 7 Left Category Tabs (400..406) & Top-Right Reset All Pill (312)
+        // 6. Fixed Chrome Items: 7 Left Category Tabs (400..406) & Top-Right Close Pill (313)
         for (int i = 0; i < settingsItemCount; i++) {
             int id = Math.round(settingsItems[i * 5]);
             rTmp2.set(
@@ -2990,8 +2990,8 @@ public final class LauncherView extends View {
                     settingsItems[i * 5 + 2] + settingsItems[i * 5 + 4]);
             if (id >= 400 && id < 407) {
                 drawSettingsTabItem(canvas, rTmp2, id - 400, (id - 400) == activeTab);
-            } else if (id == 312) {
-                drawResetAllPill(canvas, rTmp2, resetConfirm);
+            } else if (id == 313) {
+                drawCloseSettingsPill(canvas, rTmp2);
             }
         }
 
@@ -3002,6 +3002,12 @@ public final class LauncherView extends View {
         canvas.translate(0f, -fState[1]);
         drawSettingsTabContent(canvas, rTmp, activeTab);
         canvas.restore();
+
+        // 8. Factory Reset Confirmation Dialog (when Reset All is tapped in System tab)
+        if (resetConfirm) {
+            setRect(rTmp, 52);
+            drawResetConfirmDialog(canvas, rTmp, shellRad);
+        }
     }
 
     private void drawSettingsTabItem(Canvas c, RectF r, int tabIdx, boolean active) {
@@ -3149,33 +3155,130 @@ public final class LauncherView extends View {
         }
     }
 
-    private void drawResetAllPill(Canvas c, RectF r, boolean confirmMode) {
+    private void drawCloseSettingsPill(Canvas c, RectF r) {
         float rad = r.height() * 0.5f;
-        applyUnitShader(confirmMode ? settingsResetConfirmGrad : settingsResetBtnGrad, r);
+        applyUnitShader(settingsResetBtnGrad, r);
         c.drawRoundRect(r, rad, rad, fillPaint);
         fillPaint.setShader(null);
 
         strokePaint.setShader(null);
-        strokePaint.setColor(confirmMode ? 0xCCFF5A6E : 0x4AFFFFFF);
+        strokePaint.setColor(0x4AFFFFFF);
         strokePaint.setStrokeWidth(Math.max(1.1f, 1.25f * sc));
         c.drawRoundRect(r, rad, rad, strokePaint);
 
-        String lbl = confirmMode ? "Confirm?" : "Reset All";
+        String lbl = "Close";
         float txtSz = Math.max(11.5f, Math.min(r.height() * 0.42f, 19f * sc));
         textPaint.setTypeface(tfBold);
         textPaint.setTextSize(txtSz);
         float lblW = textPaint.measureText(lbl);
-        float iconR = r.height() * 0.22f;
-        float gap = Math.max(6f, r.height() * 0.20f);
-        float totalW = iconR * 2f + gap + lblW;
+        float xr = r.height() * 0.16f;
+        float gap = Math.max(7f, r.height() * 0.22f);
+        float totalW = xr * 2f + gap + lblW;
         float startX = r.centerX() - totalW * 0.5f;
 
-        drawRefreshCircleIcon(c, startX + iconR, r.centerY(), iconR,
-                confirmMode ? 0xFFFF8A96 : 0xFF3AC0FF, Math.max(1.8f, r.height() * 0.055f));
+        float xcx = startX + xr;
+        float xcy = r.centerY();
+        strokePaint.setColor(0xE8F0F6FC);
+        strokePaint.setStrokeWidth(Math.max(1.9f, r.height() * 0.058f));
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        c.drawLine(xcx - xr, xcy - xr, xcx + xr, xcy + xr, strokePaint);
+        c.drawLine(xcx + xr, xcy - xr, xcx - xr, xcy + xr, strokePaint);
 
         textPaint.setTextAlign(Paint.Align.LEFT);
-        textPaint.setColor(confirmMode ? 0xFFFFE6E9 : 0xFFEFF5FC);
-        canvasDrawCenteredText(c, lbl, startX + iconR * 2f + gap, r.centerY());
+        textPaint.setColor(0xFFEFF5FC);
+        canvasDrawCenteredText(c, lbl, startX + xr * 2f + gap, xcy);
+        textPaint.setTypeface(tfRegular);
+    }
+
+    private void drawResetConfirmDialog(Canvas c, RectF shell, float shellRad) {
+        // Dark translucent scrim clipped strictly inside the Settings shell
+        c.save();
+        pathTmp.reset();
+        pathTmp.addRoundRect(shell, shellRad, shellRad, Path.Direction.CW);
+        c.clipPath(pathTmp);
+        fillPaint.setShader(null);
+        fillPaint.setColor(0xB804060C);
+        c.drawRect(shell, fillPaint);
+        c.restore();
+
+        // Exact mirror of Rust reset_dialog_rect()
+        float dw = Math.min(shell.width() - 32f, Math.max(320f, Math.min(620f, shell.width() * 0.46f)));
+        float dh = Math.min(shell.height() - 32f, Math.max(210f, Math.min(340f, shell.height() * 0.46f)));
+        float dl = shell.centerX() - dw * 0.5f;
+        float dt = shell.centerY() - dh * 0.5f;
+        rTmp4.set(dl, dt, dl + dw, dt + dh);
+        float dRad = Math.max(16f, dh * 0.085f);
+
+        fillPaint.setShader(null);
+        fillPaint.setColor(0xF00B0F18);
+        c.drawRoundRect(rTmp4, dRad, dRad, fillPaint);
+        strokePaint.setShader(null);
+        strokePaint.setColor(0x70EF5350);
+        strokePaint.setStrokeWidth(Math.max(1.3f, 1.5f * sc));
+        c.drawRoundRect(rTmp4, dRad, dRad, strokePaint);
+
+        // Top warning/reset emblem
+        float iconR = Math.max(17f, dh * 0.095f);
+        float iconCy = dt + dh * 0.21f;
+        fillPaint.setColor(0x2AEF5350);
+        c.drawCircle(rTmp4.centerX(), iconCy, iconR, fillPaint);
+        strokePaint.setColor(0x88EF5350);
+        strokePaint.setStrokeWidth(Math.max(1.1f, 1.25f * sc));
+        c.drawCircle(rTmp4.centerX(), iconCy, iconR, strokePaint);
+        drawRefreshCircleIcon(c, rTmp4.centerX(), iconCy, iconR * 0.48f, 0xFFFF6E7E, Math.max(2.0f, iconR * 0.12f));
+
+        // Bold title
+        textPaint.setTypeface(tfBold);
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        textPaint.setColor(0xFFFFFFFF);
+        textPaint.setTextSize(Math.max(16f, Math.min(dh * 0.105f, 26f * sc)));
+        canvasDrawCenteredText(c, "Reset All Settings?", rTmp4.centerX(), dt + dh * 0.415f);
+
+        // Clear factory-reset description (wrapped to 2 lines cleanly inside dialog padding)
+        float padX = Math.max(16f, dw * 0.065f);
+        float msgSz = Math.max(11.5f, Math.min(dh * 0.066f, 16.5f * sc));
+        textPaint.setTypeface(tfRegular);
+        textPaint.setColor(0xFFC2CEDE);
+        textPaint.setTextSize(msgSz);
+        float maxMsgW = dw - padX * 2f;
+        CharSequence line1 = TextUtils.ellipsize(
+                "Restore wallpaper, theme, dock, EQ, automation, clock,", textPaint, maxMsgW, TextUtils.TruncateAt.END);
+        CharSequence line2 = TextUtils.ellipsize(
+                "temp & volume settings back to factory defaults?", textPaint, maxMsgW, TextUtils.TruncateAt.END);
+        canvasDrawCenteredText(c, line1.toString(), rTmp4.centerX(), dt + dh * 0.55f);
+        canvasDrawCenteredText(c, line2.toString(), rTmp4.centerX(), dt + dh * 0.635f);
+
+        // Exact mirror of Rust reset_dialog_buttons()
+        float padB = Math.max(16f, dh * 0.095f);
+        float gap = Math.max(12f, dw * 0.045f);
+        float btnH = Math.max(40f, Math.min(64f, dh * 0.215f));
+        float btnW = Math.max(80f, (dw - padX * 2f - gap) * 0.5f);
+        float btnY = rTmp4.bottom - padB - btnH;
+        float btnRad = btnH * 0.5f;
+
+        // Cancel button (left)
+        rTmp3.set(dl + padX, btnY, dl + padX + btnW, btnY + btnH);
+        applyUnitShader(settingsResetBtnGrad, rTmp3);
+        c.drawRoundRect(rTmp3, btnRad, btnRad, fillPaint);
+        fillPaint.setShader(null);
+        strokePaint.setColor(0x48FFFFFF);
+        strokePaint.setStrokeWidth(Math.max(1.1f, 1.2f * sc));
+        c.drawRoundRect(rTmp3, btnRad, btnRad, strokePaint);
+        textPaint.setTypeface(tfBold);
+        textPaint.setTextSize(Math.max(13f, Math.min(btnH * 0.38f, 18.5f * sc)));
+        textPaint.setColor(0xFFEFF5FC);
+        canvasDrawCenteredText(c, "Cancel", rTmp3.centerX(), rTmp3.centerY());
+
+        // Reset button (right, crimson factory-reset accent)
+        rTmp3.set(dl + padX + btnW + gap, btnY, dl + padX + btnW * 2f + gap, btnY + btnH);
+        applyUnitShader(settingsResetConfirmGrad, rTmp3);
+        c.drawRoundRect(rTmp3, btnRad, btnRad, fillPaint);
+        fillPaint.setShader(null);
+        strokePaint.setColor(0xDDFF5A6E);
+        strokePaint.setStrokeWidth(Math.max(1.2f, 1.4f * sc));
+        c.drawRoundRect(rTmp3, btnRad, btnRad, strokePaint);
+        textPaint.setColor(0xFFFFFFFF);
+        canvasDrawCenteredText(c, "Reset", rTmp3.centerX(), rTmp3.centerY());
         textPaint.setTypeface(tfRegular);
     }
 
@@ -3226,7 +3329,7 @@ public final class LauncherView extends View {
 
         for (int i = 0; i < settingsItemCount; i++) {
             int id = Math.round(settingsItems[i * 5]);
-            if ((id >= 400 && id < 407) || id == 312) continue;
+            if ((id >= 400 && id < 407) || id == 313) continue;
 
             rTmp2.set(
                     settingsItems[i * 5 + 1],
@@ -3312,7 +3415,7 @@ public final class LauncherView extends View {
         if (strSnap[32] != null && !strSnap[32].isEmpty()) {
             otaSb.append(strSnap[32]);
         } else {
-            otaSb.append("1.3.4.h3");
+            otaSb.append("1.3.4.h4");
         }
         float bh = Math.max(28f, rTmp4.height() * 0.115f);
         textPaint.setTypeface(tfBold);
@@ -3758,6 +3861,11 @@ public final class LauncherView extends View {
                 danger = true;
                 showChev = true;
                 break;
+            case 312:
+                label = "Reset All Settings (Factory Reset)";
+                danger = true;
+                showChev = true;
+                break;
             case 309:
                 label = "Bluetooth Settings";
                 badge = (iState[11] == 1 && strSnap[5] != null && !strSnap[5].isEmpty()) ? strSnap[5] : "No-devices";
@@ -3807,6 +3915,7 @@ public final class LauncherView extends View {
                 drawAndroidRobotIcon(c, icx, r.centerY(), iconSz);
                 break;
             case 307:
+            case 312:
                 drawRefreshCircleIcon(c, icx, r.centerY(), iconSz * 0.38f, 0xFFF45468, Math.max(2.0f, iconSz * 0.115f));
                 break;
             case 309:

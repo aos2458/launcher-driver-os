@@ -119,7 +119,7 @@ impl Default for OtaState {
         Self {
             status: ota_status::IDLE,
             progress: 0,
-            current_version: "1.3.4.h3".to_string(),
+            current_version: "1.3.4.h4".to_string(),
             latest_version: String::new(),
             message: "GitHub OTA · Tap to check".to_string(),
         }
@@ -364,6 +364,9 @@ pub mod settings_id {
     pub const OPEN_WIFI_SYS: i32 = 310;
     pub const OPEN_PAGE2_EQ: i32 = 311;
     pub const RESET_ALL: i32 = 312;
+    pub const CLOSE_SETTINGS: i32 = 313;
+    pub const RESET_CONFIRM_YES: i32 = 314;
+    pub const RESET_CONFIRM_CANCEL: i32 = 315;
 
     pub const TAB_BASE: i32 = 400; // 400..406: General, Display, Audio, Bluetooth, Car, System, About
     pub const TAB_COUNT: usize = 7;
@@ -377,7 +380,7 @@ pub struct LauncherEngine {
     pub overlay_scroll: ListScroller,
     pub overlay: Overlay,
     pub settings_tab: usize,
-    pub reset_all_confirm_timer: f32,
+    pub reset_confirm_open: bool,
     pub edit_mode: bool,
     pub eq_save_mode: bool,
     pub screen_off: bool,
@@ -431,7 +434,7 @@ impl LauncherEngine {
             overlay_scroll: ListScroller::default(),
             overlay: Overlay::None,
             settings_tab: 0,
-            reset_all_confirm_timer: 0.0,
+            reset_confirm_open: false,
             edit_mode: false,
             eq_save_mode: false,
             screen_off: false,
@@ -576,6 +579,7 @@ impl LauncherEngine {
         if self.screen_off {
             self.set_screen_off(false);
         }
+        self.reset_confirm_open = false;
         self.overlay = Overlay::None;
         self.edit_mode = false;
         self.eq_save_mode = false;
@@ -585,6 +589,10 @@ impl LauncherEngine {
     pub fn on_back_pressed(&mut self) -> bool {
         if self.screen_off {
             self.set_screen_off(false);
+            return true;
+        }
+        if self.overlay == Overlay::Settings && self.reset_confirm_open {
+            self.reset_confirm_open = false;
             return true;
         }
         if self.overlay != Overlay::None {
@@ -630,10 +638,6 @@ impl LauncherEngine {
         }
         if self.volume_osd_timer > 0.0 {
             self.volume_osd_timer = (self.volume_osd_timer - dt).max(0.0);
-            active = true;
-        }
-        if self.reset_all_confirm_timer > 0.0 {
-            self.reset_all_confirm_timer = (self.reset_all_confirm_timer - dt).max(0.0);
             active = true;
         }
 
@@ -1280,7 +1284,7 @@ impl LauncherEngine {
 
     pub fn open_overlay(&mut self, ov: Overlay) {
         self.eq_save_mode = false;
-        self.reset_all_confirm_timer = 0.0;
+        self.reset_confirm_open = false;
         if ov == Overlay::Settings {
             self.settings_tab = 0;
         }
@@ -1364,8 +1368,28 @@ impl LauncherEngine {
             .clamp(0.0, self.overlay_scroll.max_scroll);
     }
 
-    /// Compute touch rectangles for the redesigned Sapphire Glass Settings cockpit inside `page_viewport`.
-    /// Fixed chrome items: 7 Left Category Tabs (400..406) + Top-Right Reset All pill (312).
+    pub fn reset_dialog_rect(&self) -> Rect {
+        let shell = self.settings_shell_rect();
+        let dw = (shell.w * 0.46).clamp(320.0, 620.0).min(shell.w - 32.0);
+        let dh = (shell.h * 0.46).clamp(210.0, 340.0).min(shell.h - 32.0);
+        Rect::new(shell.cx() - dw * 0.5, shell.cy() - dh * 0.5, dw, dh)
+    }
+
+    pub fn reset_dialog_buttons(&self) -> (Rect, Rect) {
+        let d = self.reset_dialog_rect();
+        let pad_x = (d.w * 0.065).max(16.0);
+        let pad_b = (d.h * 0.095).max(16.0);
+        let gap = (d.w * 0.045).max(12.0);
+        let btn_h = (d.h * 0.215).clamp(40.0, 64.0);
+        let btn_w = ((d.w - pad_x * 2.0 - gap) * 0.5).max(80.0);
+        let btn_y = d.bottom() - pad_b - btn_h;
+        let cancel_btn = Rect::new(d.x + pad_x, btn_y, btn_w, btn_h);
+        let confirm_btn = Rect::new(cancel_btn.right() + gap, btn_y, btn_w, btn_h);
+        (cancel_btn, confirm_btn)
+    }
+
+    /// Compute touch rectangles for the redesigned Smoked-Glass Settings cockpit inside `page_viewport`.
+    /// Fixed chrome items: 7 Left Category Tabs (400..406) + Top-Right Close pill (313).
     /// Tab content items: laid out inside `settings_content_rect()` with exact 1:1 visual proportions.
     /// Returns (all_items, total_content_height).
     pub fn compute_settings_layout(&self) -> (Vec<SettingsHitItem>, f32) {
@@ -1391,18 +1415,18 @@ impl LauncherEngine {
             });
         }
 
-        // 2. Fixed Top-Right Reset All Pill Button inside right pane header
+        // 2. Fixed Top-Right Close Pill Button inside right pane header
         let hdr_top = shell.y + (shell.h * 0.017).max(8.0);
         let hdr_h = (shell.h * 0.072).max(34.0);
-        let reset_h = (hdr_h * 0.80).clamp(26.0, 52.0);
-        let reset_w = (c.w * 0.165).clamp(reset_h * 2.9, c.w * 0.24);
+        let close_h = (hdr_h * 0.80).clamp(26.0, 52.0);
+        let close_w = (c.w * 0.140).clamp(close_h * 2.5, c.w * 0.22);
         items.push(SettingsHitItem {
-            id: settings_id::RESET_ALL,
+            id: settings_id::CLOSE_SETTINGS,
             rect: Rect::new(
-                c.right() - reset_w,
-                hdr_top + (hdr_h - reset_h) * 0.42,
-                reset_w,
-                reset_h,
+                c.right() - close_w,
+                hdr_top + (hdr_h - close_h) * 0.42,
+                close_w,
+                close_h,
             ),
         });
 
@@ -1753,6 +1777,13 @@ impl LauncherEngine {
                     id: settings_id::RESET_GRIDS,
                     rect: Rect::new(c.x + half_w + gap_x * 1.4, y, half_w, r_big),
                 });
+                y += r_big + gap_y * 1.8;
+
+                // Full-width Factory Reset (Reset All) danger card with confirmation modal
+                items.push(SettingsHitItem {
+                    id: settings_id::RESET_ALL,
+                    rect: Rect::new(c.x, y, c.w, r_big),
+                });
                 y += r_big;
             }
             _ => {
@@ -1799,6 +1830,18 @@ impl LauncherEngine {
 
     fn handle_overlay_tap(&mut self, x: f32, y: f32) {
         if self.overlay == Overlay::Settings {
+            // Factory Reset confirmation dialog captures all taps while open
+            if self.reset_confirm_open {
+                let dlg = self.reset_dialog_rect();
+                let (cancel_btn, confirm_btn) = self.reset_dialog_buttons();
+                if confirm_btn.contains(x, y) {
+                    self.handle_settings_item(settings_id::RESET_CONFIRM_YES);
+                } else if cancel_btn.contains(x, y) || !dlg.contains(x, y) {
+                    self.handle_settings_item(settings_id::RESET_CONFIRM_CANCEL);
+                }
+                return;
+            }
+
             // Top bar clock stays live even while Settings is open
             if self.layout.clock_rect.w > 0.0 && self.layout.clock_rect.contains(x, y) {
                 self.config.use_24h = !self.config.use_24h;
@@ -1839,12 +1882,12 @@ impl LauncherEngine {
             }
 
             let (items, _) = self.compute_settings_layout();
-            // 1. Fixed chrome items (7 left tabs + Reset All pill) do NOT scroll
+            // 1. Fixed chrome items (7 left tabs + Close pill) do NOT scroll
             for item in &items {
                 let is_fixed = (settings_id::TAB_BASE
                     ..settings_id::TAB_BASE + settings_id::TAB_COUNT as i32)
                     .contains(&item.id)
-                    || item.id == settings_id::RESET_ALL;
+                    || item.id == settings_id::CLOSE_SETTINGS;
                 if is_fixed && item.rect.contains(x, y) {
                     self.handle_settings_item(item.id);
                     return;
@@ -1856,7 +1899,7 @@ impl LauncherEngine {
                 let is_fixed = (settings_id::TAB_BASE
                     ..settings_id::TAB_BASE + settings_id::TAB_COUNT as i32)
                     .contains(&item.id)
-                    || item.id == settings_id::RESET_ALL;
+                    || item.id == settings_id::CLOSE_SETTINGS;
                 if !is_fixed && item.rect.contains(x, sy) {
                     self.handle_settings_item(item.id);
                     return;
@@ -2135,39 +2178,44 @@ impl LauncherEngine {
                 self.overlay = Overlay::None;
                 self.pager.snap_to(1);
             }
+            settings_id::CLOSE_SETTINGS => {
+                self.reset_confirm_open = false;
+                self.overlay = Overlay::None;
+            }
             settings_id::RESET_ALL => {
-                if self.reset_all_confirm_timer > 0.0 {
-                    self.reset_all_confirm_timer = 0.0;
-                    self.config.bg_mode = BgMode::PureBlack;
-                    self.config.bg_solid_color = 0xFF000000;
-                    self.config.bg_image_path.clear();
-                    self.config.auto_launch_dsp = false;
-                    self.config.auto_launch_map = false;
-                    self.config.use_24h = true;
-                    self.config.use_celsius = true;
-                    self.config.over_volume_max_pct = 0;
-                    self.config.eq_preset = 0;
-                    self.config.eq_bands = [0; EQ_BAND_COUNT];
-                    self.config.bass_boost = 30;
-                    self.config.virtualizer = 20;
-                    self.config.home_slots = build_default_home_slots(&self.installed_apps);
-                    self.config.page3_slots =
-                        build_default_page3_slots(&self.installed_apps, &self.config.map_package);
-                    let eff = self.effective_volume_max_pct();
-                    if self.volume_pct > eff {
-                        self.volume_pct = eff;
-                    }
-                    self.save_config();
-                    self.push_action(action_kind::REBUILD_BG, String::new());
-                    self.emit_apply_eq();
-                    if self.local_device_telemetry {
-                        self.push_action(action_kind::SET_OVER_VOLUME_MAX, eff.to_string());
-                    }
-                    self.show_toast("All settings reset to defaults");
-                } else {
-                    self.reset_all_confirm_timer = 3.5;
-                    self.show_toast("Tap Reset All again to confirm");
+                self.reset_confirm_open = true;
+            }
+            settings_id::RESET_CONFIRM_CANCEL => {
+                self.reset_confirm_open = false;
+            }
+            settings_id::RESET_CONFIRM_YES => {
+                self.reset_confirm_open = false;
+                self.config.bg_mode = BgMode::PureBlack;
+                self.config.bg_solid_color = 0xFF000000;
+                self.config.bg_image_path.clear();
+                self.config.auto_launch_dsp = false;
+                self.config.auto_launch_map = false;
+                self.config.use_24h = true;
+                self.config.use_celsius = true;
+                self.config.over_volume_max_pct = 0;
+                self.config.eq_preset = 0;
+                self.config.eq_bands = [0; EQ_BAND_COUNT];
+                self.config.bass_boost = 30;
+                self.config.virtualizer = 20;
+                self.config.home_slots = build_default_home_slots(&self.installed_apps);
+                self.config.page3_slots =
+                    build_default_page3_slots(&self.installed_apps, &self.config.map_package);
+                let eff = self.effective_volume_max_pct();
+                if self.volume_pct > eff {
+                    self.volume_pct = eff;
                 }
+                self.save_config();
+                self.push_action(action_kind::REBUILD_BG, String::new());
+                self.emit_apply_eq();
+                if self.local_device_telemetry {
+                    self.push_action(action_kind::SET_OVER_VOLUME_MAX, eff.to_string());
+                }
+                self.show_toast("All settings reset to defaults");
             }
             id if (settings_id::TAB_BASE..settings_id::TAB_BASE + settings_id::TAB_COUNT as i32)
                 .contains(&id) =>
