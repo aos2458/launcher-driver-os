@@ -1906,12 +1906,25 @@ mod tests {
         engine.update_last_call("0812345678".to_string(), "27/12 14:05".to_string(), 1);
         assert!(engine.last_call.number.is_empty());
 
-        // When BT connects, latest saved contact / phone number appears cleanly
+        // When BT connects, bare digits like "5" and non-received/dialed types (missed=3, rejected=5) MUST be rejected
         engine.update_bluetooth(true, true, "HONOR 600 Lite".to_string(), 82, 4);
+        engine.update_last_call("5".to_string(), "27/12 14:05".to_string(), 1);
+        assert!(engine.last_call.number.is_empty());
+        engine.update_last_call("0899999999".to_string(), "27/12 14:06".to_string(), 3);
+        assert!(engine.last_call.number.is_empty());
+        engine.update_last_call("0899999999".to_string(), "27/12 14:06".to_string(), 5);
+        assert!(engine.last_call.number.is_empty());
+
+        // Latest received (1) or dialed (2) saved contact / phone number appears cleanly and updates to newest
         engine.update_last_call("แม่".to_string(), "27/12 14:05".to_string(), 2);
         assert_eq!(engine.last_call.number, "แม่");
         assert_eq!(engine.last_call.date_str, "27/12 14:05");
         assert_eq!(engine.last_call.call_type, 2);
+
+        engine.update_last_call("0812345678".to_string(), "27/12 14:18".to_string(), 1);
+        assert_eq!(engine.last_call.number, "0812345678");
+        assert_eq!(engine.last_call.date_str, "27/12 14:18");
+        assert_eq!(engine.last_call.call_type, 1);
 
         // Disconnecting BT immediately clears recent call back to empty
         engine.update_bluetooth(true, false, "No-devices".to_string(), -1, -1);

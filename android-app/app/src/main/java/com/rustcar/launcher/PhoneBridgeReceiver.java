@@ -422,11 +422,11 @@ public final class PhoneBridgeReceiver {
         int callTp = 0;
         if (parts.length >= 8) {
             String rawCall = sanitizeDeviceName(parts[5]);
-            if (CarStereoBridge.isValidCallDisplay(rawCall)) {
+            int parsedTp = parseBoundedInt(parts[7], 1, 2);
+            if ((parsedTp == 1 || parsedTp == 2) && CarStereoBridge.isValidCallDisplay(rawCall)) {
                 callDisp = rawCall;
                 callDt = sanitizeDeviceName(parts[6]);
-                int parsedTp = parseBoundedInt(parts[7], 0, 3);
-                callTp = (parsedTp == Integer.MIN_VALUE) ? 1 : parsedTp;
+                callTp = parsedTp;
             }
         }
 

@@ -1087,14 +1087,16 @@ public final class LauncherView extends View {
         CharSequence ellBt = TextUtils.ellipsize(btLabel, textPaint, btTextW, TextUtils.TruncateAt.END);
         canvas.drawText(ellBt, 0, ellBt.length(), rTmp.left + c3p, rTmp.bottom - c3h * 0.17f, textPaint);
 
-        // Card 3: Recent Call (shown ONLY when Bluetooth is connected; completely blank when disconnected)
+        // Card 3: Latest Received/Dialed Call (shown ONLY when Bluetooth is connected; blank when disconnected)
         setRect(rTmp, 124);
         float c4h = rTmp.height();
         drawSmokedGlass(canvas, rTmp, rad, tileGlassGrad, 0x32FFFFFF);
         setRect(rTmp2, 128);
         drawSquarePhoneButton(canvas, rTmp2);
 
-        if (btConnected && strSnap[6] != null && !strSnap[6].isEmpty()) {
+        if (btConnected
+                && (iState[13] == 1 || iState[13] == 2)
+                && CarStereoBridge.isValidCallDisplay(strSnap[6])) {
             float c4p = c3p;
             float callTextW = Math.max(40f, rTmp2.left - rTmp.left - c4p * 1.4f);
             textPaint.setTextAlign(Paint.Align.LEFT);
@@ -1108,14 +1110,9 @@ public final class LauncherView extends View {
                     c4h * 0.31f,
                     c4h * 0.19f);
 
-            float subY = rTmp.top + c4h * 0.80f;
-            float dateX = rTmp.left + c4p;
-            if (iState[13] == 3) {
-                float mr = c4h * 0.125f;
-                drawMissedCallGlyph(canvas, dateX + mr * 1.15f, subY - mr * 0.65f, mr);
-                dateX += mr * 3.1f;
-            }
             if (strSnap[7] != null && !strSnap[7].isEmpty()) {
+                float subY = rTmp.top + c4h * 0.80f;
+                float dateX = rTmp.left + c4p;
                 textPaint.setColor(0xCCD2DAE4);
                 textPaint.setTextSize(c4h * 0.25f);
                 CharSequence ellDate = TextUtils.ellipsize(

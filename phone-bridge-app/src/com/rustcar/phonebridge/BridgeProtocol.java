@@ -63,6 +63,31 @@ public final class BridgeProtocol {
         return sb.toString().trim();
     }
 
+    public static boolean isValidCallDisplay(String raw) {
+        if (raw == null) return false;
+        String s = raw.trim();
+        if (s.isEmpty()) return false;
+        String low = s.toLowerCase(java.util.Locale.US);
+        if ("nobody".equals(low) || "not provided".equals(low) || "null".equals(low)
+                || "none".equals(low) || "unknown".equals(low) || "<unknown>".equals(low)
+                || "private".equals(low) || "private number".equals(low)
+                || "withheld".equals(low) || "blocked".equals(low)
+                || "anonymous".equals(low) || "-1".equals(low)
+                || "-2".equals(low) || "-3".equals(low)) {
+            return false;
+        }
+        int letters = 0;
+        int digits = 0;
+        boolean hasDialSym = false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (Character.isLetter(c)) letters++;
+            else if (c >= '0' && c <= '9') digits++;
+            else if (c == '*' || c == '#') hasDialSym = true;
+        }
+        return letters >= 1 || digits >= 3 || (hasDialSym && digits >= 1);
+    }
+
     public static boolean isBridgeEnabled(Context ctx) {
         return prefs(ctx).getBoolean(KEY_ENABLED, false);
     }

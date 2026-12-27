@@ -178,6 +178,9 @@ public final class TelemetryReader {
         int foundType = 0;
         Cursor c = null;
         try {
+            // Strictly ONLY the most recent RECEIVED (answered) or OUTGOING (dialed) call!
+            String selection = CallLog.Calls.TYPE + " IN ("
+                    + CallLog.Calls.INCOMING_TYPE + "," + CallLog.Calls.OUTGOING_TYPE + ")";
             c = appCtx.getContentResolver().query(
                     CallLog.Calls.CONTENT_URI,
                     new String[]{
@@ -186,31 +189,31 @@ public final class TelemetryReader {
                             CallLog.Calls.DATE,
                             CallLog.Calls.TYPE
                     },
-                    null,
+                    selection,
                     null,
                     CallLog.Calls.DATE + " DESC");
-            if (c != null && c.moveToFirst()) {
-                String cachedName = c.getString(0);
-                String num = c.getString(1);
-                long dateMs = c.getLong(2);
-                int rawType = c.getInt(3);
+            if (c != null) {
+                int scanned = 0;
+                while (scanned < 20 && c.moveToNext()) {
+                    scanned++;
+                    String cachedName = c.getString(0);
+                    String num = c.getString(1);
+                    long dateMs = c.getLong(2);
+                    int rawType = c.getInt(3);
 
-                String name = (cachedName != null) ? BridgeProtocol.sanitizeDeviceName(cachedName) : "";
-                String cleanNum = (num != null) ? BridgeProtocol.sanitizeDeviceName(num) : "";
-                if (name.isEmpty() && !cleanNum.isEmpty()) {
-                    name = lookupSavedContactName(cleanNum);
-                }
-                foundDisp = !name.isEmpty() ? name : cleanNum;
-                if (!foundDisp.isEmpty()) {
-                    foundDate = (dateMs > 0L)
-                            ? new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(new Date(dateMs))
-                            : "";
-                    if (rawType == CallLog.Calls.INCOMING_TYPE) {
-                        foundType = 1;
-                    } else if (rawType == CallLog.Calls.OUTGOING_TYPE) {
-                        foundType = 2;
-                    } else {
-                        foundType = 3; // Missed / Rejected / Voicemail
+                    String name = (cachedName != null) ? BridgeProtocol.sanitizeDeviceName(cachedName) : "";
+                    String cleanNum = (num != null) ? BridgeProtocol.sanitizeDeviceName(num) : "";
+                    if (!BridgeProtocol.isValidCallDisplay(name) && !cleanNum.isEmpty()) {
+                        name = lookupSavedContactName(cleanNum);
+                    }
+                    String cand = BridgeProtocol.isValidCallDisplay(name) ? name : cleanNum;
+                    if (BridgeProtocol.isValidCallDisplay(cand)) {
+                        foundDisp = cand;
+                        foundDate = (dateMs > 0L)
+                                ? new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(new Date(dateMs))
+                                : "";
+                        foundType = (rawType == CallLog.Calls.OUTGOING_TYPE) ? 2 : 1;
+                        break;
                     }
                 }
             }

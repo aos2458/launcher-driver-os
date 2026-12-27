@@ -725,7 +725,9 @@ public final class SystemBridge {
                                 listener.onSystemStateUpdated();
                                 return;
                             }
-                            if (!lastBtConnected || !CarStereoBridge.isValidCallDisplay(display)) {
+                            if (!lastBtConnected
+                                    || (callType != 1 && callType != 2)
+                                    || !CarStereoBridge.isValidCallDisplay(display)) {
                                 return;
                             }
                             // Prefer fresher Phone Bridge live CallLog over untimestamped OEM PBAP rows
@@ -2627,7 +2629,9 @@ public final class SystemBridge {
                 }
 
                 NativeBridge.nativeUpdateBluetooth(enabled, true, devName, batPct, sigBars);
-                if (brSnap.fresh && CarStereoBridge.isValidCallDisplay(brSnap.callDisplay)) {
+                if (brSnap.fresh
+                        && (brSnap.callType == 1 || brSnap.callType == 2)
+                        && CarStereoBridge.isValidCallDisplay(brSnap.callDisplay)) {
                     NativeBridge.nativeUpdateLastCall(brSnap.callDisplay, brSnap.callDate, brSnap.callType);
                 } else if (justConnected) {
                     refreshLastCallAsync();
@@ -2656,7 +2660,9 @@ public final class SystemBridge {
                 return;
             }
             PhoneBridgeReceiver.Snapshot br = carStereoBridge.getPhoneBridgeSnapshot();
-            if (br.fresh && CarStereoBridge.isValidCallDisplay(br.callDisplay)) {
+            if (br.fresh
+                    && (br.callType == 1 || br.callType == 2)
+                    && CarStereoBridge.isValidCallDisplay(br.callDisplay)) {
                 NativeBridge.nativeUpdateLastCall(br.callDisplay, br.callDate, br.callType);
                 mainHandler.post(listener::onSystemStateUpdated);
                 return;
@@ -2666,24 +2672,32 @@ public final class SystemBridge {
                     == PackageManager.PERMISSION_GRANTED) {
                 Cursor c = null;
                 try {
+                    String sel = CallLog.Calls.TYPE + " IN ("
+                            + CallLog.Calls.INCOMING_TYPE + "," + CallLog.Calls.OUTGOING_TYPE + ")";
                     c = appCtx.getContentResolver().query(
                             CallLog.Calls.CONTENT_URI,
                             new String[]{CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME, CallLog.Calls.DATE, CallLog.Calls.TYPE},
-                            null, null, CallLog.Calls.DATE + " DESC");
-                    if (c != null && c.moveToFirst()) {
-                        String num = safeStr(c.getString(0));
-                        String name = safeStr(c.getString(1));
-                        long dateMs = c.getLong(2);
-                        int type = c.getInt(3);
-                        String display = (!CarStereoBridge.isPlaceholderBtName(name) && CarStereoBridge.isValidCallDisplay(name))
-                                ? name : num;
-                        if (CarStereoBridge.isValidCallDisplay(display)) {
-                            String dateStr = (dateMs > 0L)
-                                    ? new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(new Date(dateMs))
-                                    : "";
-                            NativeBridge.nativeUpdateLastCall(display, dateStr, type);
-                            mainHandler.post(listener::onSystemStateUpdated);
-                            found = true;
+                            sel, null, CallLog.Calls.DATE + " DESC");
+                    if (c != null) {
+                        int scanned = 0;
+                        while (scanned < 20 && c.moveToNext()) {
+                            scanned++;
+                            String num = safeStr(c.getString(0));
+                            String name = safeStr(c.getString(1));
+                            long dateMs = c.getLong(2);
+                            int rawType = c.getInt(3);
+                            int mappedType = (rawType == CallLog.Calls.OUTGOING_TYPE) ? 2 : 1;
+                            String display = (!CarStereoBridge.isPlaceholderBtName(name) && CarStereoBridge.isValidCallDisplay(name))
+                                    ? name : num;
+                            if (CarStereoBridge.isValidCallDisplay(display)) {
+                                String dateStr = (dateMs > 0L)
+                                        ? new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(new Date(dateMs))
+                                        : "";
+                                NativeBridge.nativeUpdateLastCall(display, dateStr, mappedType);
+                                mainHandler.post(listener::onSystemStateUpdated);
+                                found = true;
+                                break;
+                            }
                         }
                     }
                 } catch (Throwable ignored) {

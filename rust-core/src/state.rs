@@ -1699,15 +1699,67 @@ impl LauncherEngine {
         }
     }
 
+    pub fn is_valid_call_display(raw: &str) -> bool {
+        let s = raw.trim();
+        if s.is_empty() {
+            return false;
+        }
+        let low = s.to_ascii_lowercase();
+        if matches!(
+            low.as_str(),
+            "nobody"
+                | "not provided"
+                | "null"
+                | "none"
+                | "unknown"
+                | "<unknown>"
+                | "no device"
+                | "no-device"
+                | "no devices"
+                | "no-devices"
+                | "not connected"
+                | "disconnected"
+                | "private"
+                | "private number"
+                | "withheld"
+                | "blocked"
+                | "anonymous"
+                | "quick dial"
+                | "tap to call"
+                | "-1"
+                | "-2"
+                | "-3"
+        ) {
+            return false;
+        }
+        let mut letters = 0usize;
+        let mut digits = 0usize;
+        let mut has_dial_sym = false;
+        for ch in s.chars() {
+            if ch.is_alphabetic() {
+                letters += 1;
+            } else if ch.is_ascii_digit() {
+                digits += 1;
+            } else if ch == '*' || ch == '#' {
+                has_dial_sym = true;
+            }
+        }
+        letters >= 1 || digits >= 3 || (has_dial_sym && digits >= 1)
+    }
+
     pub fn update_last_call(&mut self, number: String, date_str: String, call_type: i32) {
         let trimmed = number.trim();
         if !self.bluetooth.connected || trimmed.is_empty() {
             self.last_call = CallState::default();
             return;
         }
+        // Strictly accept ONLY received (1) or dialed (2) calls with a valid saved contact name or >=3-digit phone number
+        if (call_type != 1 && call_type != 2) || !Self::is_valid_call_display(trimmed) {
+            return;
+        }
         self.last_call.number = trimmed.to_string();
         self.last_call.date_str = date_str.trim().to_string();
-        self.last_call.call_type = call_type.clamp(0, 3);
+        self.last_call.call_type = call_type;
     }
 
     pub fn update_wifi(&mut self, enabled: bool, connected: bool, level: i32) {
