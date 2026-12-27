@@ -62,6 +62,7 @@ import android.widget.Toast;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.lang.reflect.Method;
@@ -82,6 +83,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import javax.net.ssl.SSLException;
 
 /**
  * Android 7.1 (API 25) – Android 16 (API 36) Hardware & OS Bridge.
@@ -115,6 +117,7 @@ public final class SystemBridge {
     private final UpdateListener listener;
 
     private final AudioManager audioManager;
+    private final CarStereoBridge carStereoBridge;
     private volatile List<AppEntry> installedApps = new ArrayList<>();
     private final HashMap<String, AppEntry> appMap = new HashMap<>();
 
@@ -223,16 +226,21 @@ public final class SystemBridge {
     // and STOPS immediately on ACC OFF / Screen OFF / Shutdown / Display Blackout.
     private static final long WEATHER_SYNC_INTERVAL_MS = 50L * 60L * 1000L;
     private static final long WEATHER_WAKE_DEBOUNCE_MS = 60L * 1000L;
+    private static final long WEATHER_RETRY_COOLDOWN_MS = 12L * 1000L;
     private LocationManager locationManager;
-    private double lastLat = 13.7563; // Default Bangkok fallback if GPS unavailable
+    private double lastLat = 13.7563; // Default Bangkok fallback if GPS + IP-Geo both unavailable
     private double lastLon = 100.5018;
-    private boolean hasGpsCoords = false;
+    private volatile boolean hasGpsCoords = false;
+    private volatile boolean hasIpGeoCoords = false;
+    private volatile String ipGeoCity = "";
+    private volatile boolean weatherSyncedOnce = false;
     private volatile boolean weatherFetchedWithRealGps = false;
     private volatile boolean weatherSyncAllowed = true;
     private volatile boolean displayBlackout = false;
     private volatile boolean powerReceiverRegistered = false;
     private volatile HttpURLConnection activeWeatherConn;
-    private long lastWeatherFetchMs = 0L;
+    private volatile long lastWeatherFetchMs = 0L;
+    private volatile long lastWeatherAttemptMs = 0L;
 
     private final Runnable weatherSyncRunnable = new Runnable() {
         @Override
@@ -415,8 +423,22 @@ public final class SystemBridge {
     private final ConnectivityManager connectivityManager;
     private volatile boolean wifiReceiverRegistered = false;
     private volatile boolean wifiCallbackRegistered = false;
+    private volatile boolean internetCallbackRegistered = false;
     private volatile boolean wifiCallbackConnected = false;
     private volatile int wifiCallbackRssi = Integer.MIN_VALUE;
+
+    private final ConnectivityManager.NetworkCallback internetNetworkCallback =
+            new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network network) {
+                    if (weatherSyncAllowed && !displayBlackout && isDeviceScreenInteractive()) {
+                        long elapsed = System.currentTimeMillis() - lastWeatherFetchMs;
+                        if (!weatherSyncedOnce || lastWeatherFetchMs == 0L || elapsed >= WEATHER_SYNC_INTERVAL_MS) {
+                            refreshWeatherAsync(false);
+                        }
+                    }
+                }
+            };
 
     private final BroadcastReceiver wifiStateReceiver = new BroadcastReceiver() {
         @Override
@@ -476,8 +498,69 @@ public final class SystemBridge {
         this.locationManager = (LocationManager) appCtx.getSystemService(Context.LOCATION_SERVICE);
         this.wifiManager = (WifiManager) appCtx.getSystemService(Context.WIFI_SERVICE);
         this.connectivityManager = (ConnectivityManager) appCtx.getSystemService(Context.CONNECTIVITY_SERVICE);
+        this.carStereoBridge = new CarStereoBridge(
+                this.appCtx,
+                this.audioManager,
+                this.bgExec,
+                this.mainHandler,
+                new CarStereoBridge.Callback() {
+                    @Override
+                    public void onCarVolumeChanged(int volumePct) {
+                        mainHandler.post(() -> {
+                            NativeBridge.nativeUpdateVolume(volumePct);
+                            listener.onSystemStateUpdated();
+                        });
+                    }
 
-        CarNotificationListener.setCallback(() -> mainHandler.post(this::refreshMediaController));
+                    @Override
+                    public void onCarBtTelemetryUpdated() {
+                        refreshBluetoothAsync();
+                    }
+
+                    @Override
+                    public void onCarOemMediaUpdated(
+                            String title,
+                            String artist,
+                            String album,
+                            String pkg,
+                            boolean playing,
+                            long positionMs,
+                            long durationMs) {
+                        mainHandler.post(() -> {
+                            if (title != null && !title.isEmpty()) bcTitle = title;
+                            if (artist != null && !artist.isEmpty()) bcArtist = artist;
+                            if (album != null && !album.isEmpty()) bcAlbum = album;
+                            if (pkg != null && !pkg.isEmpty()) bcPackage = pkg;
+                            bcPlaying = playing;
+                            if (durationMs > 0L) bcDurationMs = durationMs;
+                            if (positionMs >= 0L) {
+                                bcPositionMs = positionMs;
+                                bcUpdateElapsedMs = SystemClock.elapsedRealtime();
+                            }
+                            if (activeMediaController == null
+                                    || (playing && !isStatePlaying(activeMediaController.getPlaybackState()))) {
+                                pushCurrentMediaState();
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onCarOemCallUpdated(String display, String dateStr, int callType) {
+                        mainHandler.post(() -> {
+                            NativeBridge.nativeUpdateLastCall(display, dateStr, callType);
+                            listener.onSystemStateUpdated();
+                        });
+                    }
+                });
+
+        CarNotificationListener.setCallback(() -> mainHandler.post(() -> {
+            refreshMediaController();
+            refreshBluetoothAsync();
+        }));
+    }
+
+    public void setKnownBtPackages(String btPhonePkg, String btMusicPkg) {
+        carStereoBridge.setKnownBtPackages(btPhonePkg, btMusicPkg);
     }
 
     public List<AppEntry> getInstalledApps() {
@@ -494,6 +577,7 @@ public final class SystemBridge {
         registerBluetoothTelemetryReceiver();
         registerWifiTrackers();
         initBluetoothProfiles();
+        carStereoBridge.start();
         ensureSessionsListenerRegistered();
         refreshMediaController();
         refreshBluetoothAsync();
@@ -507,6 +591,7 @@ public final class SystemBridge {
     public void resume() {
         isResumed = true;
         displayBlackout = false;
+        carStereoBridge.initCarSinkProfiles();
         ensureSessionsListenerRegistered();
         refreshMediaController();
         refreshBluetoothAsync();
@@ -516,7 +601,9 @@ public final class SystemBridge {
             weatherSyncAllowed = true;
             startLocationUpdates();
             scheduleNextWeatherSync();
-            if (lastWeatherFetchMs == 0L || (System.currentTimeMillis() - lastWeatherFetchMs) >= WEATHER_SYNC_INTERVAL_MS) {
+            if (!weatherSyncedOnce
+                    || lastWeatherFetchMs == 0L
+                    || (System.currentTimeMillis() - lastWeatherFetchMs) >= WEATHER_SYNC_INTERVAL_MS) {
                 refreshWeatherAsync(false);
             }
         }
@@ -542,7 +629,9 @@ public final class SystemBridge {
             weatherSyncAllowed = true;
             startLocationUpdates();
             scheduleNextWeatherSync();
-            if (lastWeatherFetchMs == 0L || (System.currentTimeMillis() - lastWeatherFetchMs) >= WEATHER_SYNC_INTERVAL_MS) {
+            if (!weatherSyncedOnce
+                    || lastWeatherFetchMs == 0L
+                    || (System.currentTimeMillis() - lastWeatherFetchMs) >= WEATHER_SYNC_INTERVAL_MS) {
                 refreshWeatherAsync(false);
             }
             pushCurrentMediaState();
@@ -557,6 +646,7 @@ public final class SystemBridge {
         closeActiveBtGatt();
         stopWeatherSync();
         pauseLocationUpdates();
+        carStereoBridge.destroy();
         unregisterPowerAndAccReceiver();
         unregisterMediaBroadcastReceiver();
         unregisterBluetoothTelemetryReceiver();
@@ -799,11 +889,26 @@ public final class SystemBridge {
         if (phonePkg != null && !phonePkg.isEmpty() && launchPackage(phonePkg)) {
             return;
         }
+        String carBtPkg = carStereoBridge.getActiveBtPhonePackage();
+        if (carBtPkg != null && !carBtPkg.isEmpty() && launchPackage(carBtPkg)) {
+            return;
+        }
         try {
             Intent i = new Intent(Intent.ACTION_DIAL);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             appCtx.startActivity(i);
         } catch (Throwable ignored) {}
+    }
+
+    public void openBluetoothAppOrSettings(String btPhonePkg) {
+        if (btPhonePkg != null && !btPhonePkg.isEmpty() && launchPackage(btPhonePkg)) {
+            return;
+        }
+        String carBtPkg = carStereoBridge.getActiveBtPhonePackage();
+        if (carBtPkg != null && !carBtPkg.isEmpty() && launchPackage(carBtPkg)) {
+            return;
+        }
+        openBluetoothSettings();
     }
 
     public void openBluetoothSettings() {
@@ -882,13 +987,14 @@ public final class SystemBridge {
     // -------------------------------------------------------------------------
 
     public void adjustVolume(boolean up) {
-        if (audioManager == null) return;
         try {
-            audioManager.adjustStreamVolume(
-                    AudioManager.STREAM_MUSIC,
-                    up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER,
-                    0);
-            syncVolumeToRust(true);
+            int pct = carStereoBridge.adjustVolume(up);
+            if (pct >= 0) {
+                NativeBridge.nativeUpdateVolume(pct);
+                listener.onSystemStateUpdated();
+            } else {
+                syncVolumeToRust(true);
+            }
         } catch (Throwable ignored) {}
     }
 
@@ -1195,10 +1301,17 @@ public final class SystemBridge {
         mainHandler.removeCallbacks(mediaProgressTicker);
 
         MediaController mc = activeMediaController;
+        boolean oemBroadcastActive = !bcTitle.isEmpty() && bcPlaying;
+
+        // If an active Car Stereo OEM BT Music broadcast is playing while an older MediaSession is paused,
+        // prefer the live OEM BT Music track so car stereo Bluetooth playback displays immediately.
+        if (mc != null && oemBroadcastActive && !isStatePlaying(mc.getPlaybackState())) {
+            mc = null;
+        }
 
         // Tier 2 check: if no MediaSession controller is active, inspect active media notifications
         CarNotificationListener.MediaNotificationInfo notifInfo = null;
-        if (mc == null) {
+        if (mc == null && !oemBroadcastActive) {
             notifInfo = CarNotificationListener.findActiveMediaNotification(appCtx);
             if (notifInfo != null && notifInfo.sessionToken != null) {
                 try {
@@ -1284,6 +1397,9 @@ public final class SystemBridge {
             NativeBridge.nativeUpdateMedia(bcTitle, bcArtist, bcAlbum, bcPackage, playing, progress, pos, bcDurationMs);
             resolveAlbumArtAsync(bcPackage, bcTitle, null, null);
             listener.onSystemStateUpdated();
+            if (isResumed && playing && bcDurationMs > 0L) {
+                mainHandler.postDelayed(mediaProgressTicker, 1000L);
+            }
             return;
         }
 
@@ -1320,27 +1436,41 @@ public final class SystemBridge {
 
     private boolean pushProgressOnlyIfPlaying() {
         MediaController mc = activeMediaController;
-        if (mc == null) return false;
-        PlaybackState ps = mc.getPlaybackState();
-        MediaMetadata meta = mc.getMetadata();
-        if (!isStatePlaying(ps) || meta == null) return false;
-        long duration = Math.max(0L, meta.getLong(MediaMetadata.METADATA_KEY_DURATION));
-        if (duration <= 0L) return false;
+        if (mc != null) {
+            PlaybackState ps = mc.getPlaybackState();
+            MediaMetadata meta = mc.getMetadata();
+            if (isStatePlaying(ps) && meta != null) {
+                long duration = Math.max(0L, meta.getLong(MediaMetadata.METADATA_KEY_DURATION));
+                if (duration <= 0L) return false;
 
-        String pkg = safeStr(mc.getPackageName());
-        String appLbl = getAppLabel(pkg);
-        String title = extractMetaTitle(meta);
-        String artist = extractMetaArtist(meta);
-        String album = extractMetaAlbum(meta);
-        if (title.isEmpty()) title = appLbl.isEmpty() ? "Media Playing" : appLbl;
-        if (album.isEmpty() && !appLbl.isEmpty() && !appLbl.equalsIgnoreCase(title) && !appLbl.equalsIgnoreCase(artist)) {
-            album = appLbl;
+                String pkg = safeStr(mc.getPackageName());
+                String appLbl = getAppLabel(pkg);
+                String title = extractMetaTitle(meta);
+                String artist = extractMetaArtist(meta);
+                String album = extractMetaAlbum(meta);
+                if (title.isEmpty()) title = appLbl.isEmpty() ? "Media Playing" : appLbl;
+                if (album.isEmpty() && !appLbl.isEmpty() && !appLbl.equalsIgnoreCase(title) && !appLbl.equalsIgnoreCase(artist)) {
+                    album = appLbl;
+                }
+                long livePosMs = computeLivePositionMs(ps, duration);
+                float progress = Math.max(0f, Math.min(1f, (float) livePosMs / (float) duration));
+                NativeBridge.nativeUpdateMedia(title, artist, album, pkg, true, progress, livePosMs, duration);
+                listener.onSystemStateUpdated();
+                return true;
+            }
         }
-        long livePosMs = computeLivePositionMs(ps, duration);
-        float progress = Math.max(0f, Math.min(1f, (float) livePosMs / (float) duration));
-        NativeBridge.nativeUpdateMedia(title, artist, album, pkg, true, progress, livePosMs, duration);
-        listener.onSystemStateUpdated();
-        return true;
+        if (!bcTitle.isEmpty() && bcPlaying && bcDurationMs > 0L) {
+            long pos = Math.max(0L, bcPositionMs);
+            if (bcUpdateElapsedMs > 0L) {
+                pos += (SystemClock.elapsedRealtime() - bcUpdateElapsedMs);
+            }
+            pos = Math.min(pos, bcDurationMs);
+            float progress = Math.max(0f, Math.min(1f, (float) pos / (float) bcDurationMs));
+            NativeBridge.nativeUpdateMedia(bcTitle, bcArtist, bcAlbum, bcPackage, true, progress, pos, bcDurationMs);
+            listener.onSystemStateUpdated();
+            return true;
+        }
+        return false;
     }
 
     private void resolveAlbumArtAsync(final String pkg, final String title, MediaMetadata meta, final Bitmap notifArt) {
@@ -1582,7 +1712,9 @@ public final class SystemBridge {
     }
 
     public void mediaControl(int action) {
-        if (activeMediaController != null) {
+        boolean oemBroadcastActive = !bcTitle.isEmpty() && bcPlaying;
+        if (activeMediaController != null
+                && (!oemBroadcastActive || isStatePlaying(activeMediaController.getPlaybackState()))) {
             try {
                 MediaController.TransportControls tc = activeMediaController.getTransportControls();
                 if (action == NativeBridge.ACTION_MEDIA_PREV) {
@@ -1603,15 +1735,17 @@ public final class SystemBridge {
             } catch (Throwable ignored) {}
         }
 
-        // Universal Android 7.1+ fallback via AudioManager media key dispatch
-        if (audioManager == null) return;
-        int keyCode = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
-        if (action == NativeBridge.ACTION_MEDIA_PREV) keyCode = KeyEvent.KEYCODE_MEDIA_PREVIOUS;
-        else if (action == NativeBridge.ACTION_MEDIA_NEXT) keyCode = KeyEvent.KEYCODE_MEDIA_NEXT;
+        // Car Stereo OEM BT Music transport fallback + universal Android media key dispatch
+        carStereoBridge.sendOemMediaControl(action);
+        if (audioManager != null) {
+            int keyCode = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+            if (action == NativeBridge.ACTION_MEDIA_PREV) keyCode = KeyEvent.KEYCODE_MEDIA_PREVIOUS;
+            else if (action == NativeBridge.ACTION_MEDIA_NEXT) keyCode = KeyEvent.KEYCODE_MEDIA_NEXT;
 
-        long now = SystemClock.uptimeMillis();
-        audioManager.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
-        audioManager.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
+            long now = SystemClock.uptimeMillis();
+            audioManager.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
+            audioManager.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
+        }
 
         // Re-check music active state shortly after toggle
         mainHandler.postDelayed(this::refreshMediaController, 300);
@@ -1627,6 +1761,8 @@ public final class SystemBridge {
             String activePkg = safeStr(activeMediaController.getPackageName());
             if (!activePkg.isEmpty() && launchPackage(activePkg)) return;
         }
+        String btMusicPkg = carStereoBridge.getActiveBtMusicPackage();
+        if (btMusicPkg != null && !btMusicPkg.isEmpty() && launchPackage(btMusicPkg)) return;
         try {
             Intent i = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -1863,26 +1999,49 @@ public final class SystemBridge {
     public void refreshBluetoothAsync() {
         bgExec.execute(() -> {
             try {
-                if (!hasBluetoothConnectPermission()) {
-                    NativeBridge.nativeUpdateBluetooth(true, false, "Tap for Bluetooth", -1, -1);
-                    mainHandler.post(listener::onSystemStateUpdated);
-                    return;
-                }
-                initBluetoothProfiles();
-                BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
-                if (adapter == null) {
-                    NativeBridge.nativeUpdateBluetooth(false, false, "No Bluetooth", -1, -1);
-                    mainHandler.post(listener::onSystemStateUpdated);
-                    return;
-                }
-                boolean enabled = adapter.isEnabled();
-                boolean connected = false;
-                String devName = "";
-                BluetoothDevice connectedDev = null;
+                // 1. Query Android Car Stereo Sink Profiles (HEADSET_CLIENT=16, A2DP_SINK=11) +
+                //    OEM Car Stereo Bluetooth Phone app state FIRST (works even on UART/MCU BT head units
+                //    where stock BluetoothAdapter is null or reports disabled!).
+                carStereoBridge.initCarSinkProfiles();
+                CarStereoBridge.BtSnapshot carBt = carStereoBridge.queryCarStereoBluetooth();
 
-                if (enabled) {
-                    // 1. Official SDK profile proxy connected devices (Headset preferred over A2DP)
-                    if (btHeadsetProxy != null) {
+                boolean hasPerm = hasBluetoothConnectPermission();
+                BluetoothAdapter adapter = hasPerm ? BluetoothAdapter.getDefaultAdapter() : null;
+                if (hasPerm) {
+                    initBluetoothProfiles();
+                }
+
+                boolean enabled = carBt.connected
+                        || (adapter != null && adapter.isEnabled())
+                        || !carStereoBridge.getActiveBtPhonePackage().isEmpty();
+                boolean connected = carBt.connected;
+                String devName = safeStr(carBt.deviceName);
+                BluetoothDevice connectedDev = carBt.device;
+                int batPct = carBt.batteryPct;
+                int sigBars = carBt.signalBars;
+
+                if (!hasPerm && !connected) {
+                    String hint = !carStereoBridge.getActiveBtPhonePackage().isEmpty()
+                            ? "Tap for Car BT"
+                            : "Tap for Bluetooth";
+                    NativeBridge.nativeUpdateBluetooth(true, false, hint, -1, -1);
+                    mainHandler.post(listener::onSystemStateUpdated);
+                    return;
+                }
+
+                if (adapter == null && !connected) {
+                    if (!carStereoBridge.getActiveBtPhonePackage().isEmpty()) {
+                        NativeBridge.nativeUpdateBluetooth(true, false, "Tap for Car BT", -1, -1);
+                    } else {
+                        NativeBridge.nativeUpdateBluetooth(false, false, "No Bluetooth", -1, -1);
+                    }
+                    mainHandler.post(listener::onSystemStateUpdated);
+                    return;
+                }
+
+                if (adapter != null && adapter.isEnabled()) {
+                    // 2. Fallback to standard Android Source profiles (HEADSET/A2DP/bonded) when Car Sink didn't match
+                    if (connectedDev == null && btHeadsetProxy != null) {
                         try {
                             List<BluetoothDevice> devs = btHeadsetProxy.getConnectedDevices();
                             if (devs != null && !devs.isEmpty()) {
@@ -1900,12 +2059,12 @@ public final class SystemBridge {
                             }
                         } catch (Throwable ignored) {}
                     }
-
-                    // 2. Profile state + bonded devices fallback while proxies bind
-                    int hs = adapter.getProfileConnectionState(BluetoothProfile.HEADSET);
-                    int a2dp = adapter.getProfileConnectionState(BluetoothProfile.A2DP);
-                    if (hs == BluetoothProfile.STATE_CONNECTED || a2dp == BluetoothProfile.STATE_CONNECTED) {
-                        connected = true;
+                    if (!connected) {
+                        int hs = adapter.getProfileConnectionState(BluetoothProfile.HEADSET);
+                        int a2dp = adapter.getProfileConnectionState(BluetoothProfile.A2DP);
+                        if (hs == BluetoothProfile.STATE_CONNECTED || a2dp == BluetoothProfile.STATE_CONNECTED) {
+                            connected = true;
+                        }
                     }
                     if (connectedDev == null) {
                         Set<BluetoothDevice> bonded = adapter.getBondedDevices();
@@ -1920,26 +2079,27 @@ public final class SystemBridge {
                         }
                     }
 
-                    if (connectedDev != null) {
+                    if (connectedDev != null && devName.isEmpty()) {
                         devName = safeStr(connectedDev.getName());
                         if (devName.isEmpty()) devName = safeStr(connectedDev.getAddress());
                     }
                 }
 
-                int batPct = -1;
-                int sigBars = -1;
+                if (connected && devName.isEmpty()) {
+                    devName = "Phone Connected";
+                }
+
                 if (enabled && connected && connectedDev != null) {
                     String addr = safeStr(connectedDev.getAddress());
-                    Integer cachedBat = btBatteryByAddr.get(addr);
-                    if (cachedBat != null) {
-                        batPct = cachedBat;
+                    if (batPct < 0) {
+                        Integer cachedBat = btBatteryByAddr.get(addr);
+                        if (cachedBat != null) batPct = cachedBat;
                     }
-                    Integer hfpSig = btHfpSignalByAddr.get(addr);
-                    Integer rssiSig = btRssiSignalByAddr.get(addr);
-                    if (hfpSig != null) {
-                        sigBars = hfpSig;
-                    } else if (rssiSig != null) {
-                        sigBars = rssiSig;
+                    if (sigBars < 0) {
+                        Integer hfpSig = btHfpSignalByAddr.get(addr);
+                        Integer rssiSig = btRssiSignalByAddr.get(addr);
+                        if (hfpSig != null) sigBars = hfpSig;
+                        else if (rssiSig != null) sigBars = rssiSig;
                     }
                     if (batPct < 0 || sigBars < 0) {
                         probeBleGattTelemetryIfNeeded(connectedDev);
@@ -1965,29 +2125,35 @@ public final class SystemBridge {
     @SuppressLint("MissingPermission")
     public void refreshLastCallAsync() {
         bgExec.execute(() -> {
+            boolean found = false;
             if (appCtx.checkSelfPermission(Manifest.permission.READ_CALL_LOG)
-                    != PackageManager.PERMISSION_GRANTED) {
-                return;
-            }
-            Cursor c = null;
-            try {
-                c = appCtx.getContentResolver().query(
-                        CallLog.Calls.CONTENT_URI,
-                        new String[]{CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME, CallLog.Calls.DATE, CallLog.Calls.TYPE},
-                        null, null, CallLog.Calls.DATE + " DESC");
-                if (c != null && c.moveToFirst()) {
-                    String num = safeStr(c.getString(0));
-                    String name = safeStr(c.getString(1));
-                    long dateMs = c.getLong(2);
-                    int type = c.getInt(3);
-                    String display = !name.isEmpty() ? name : num;
-                    String dateStr = new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(new Date(dateMs));
-                    NativeBridge.nativeUpdateLastCall(display, dateStr, type);
-                    mainHandler.post(listener::onSystemStateUpdated);
+                    == PackageManager.PERMISSION_GRANTED) {
+                Cursor c = null;
+                try {
+                    c = appCtx.getContentResolver().query(
+                            CallLog.Calls.CONTENT_URI,
+                            new String[]{CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME, CallLog.Calls.DATE, CallLog.Calls.TYPE},
+                            null, null, CallLog.Calls.DATE + " DESC");
+                    if (c != null && c.moveToFirst()) {
+                        String num = safeStr(c.getString(0));
+                        String name = safeStr(c.getString(1));
+                        long dateMs = c.getLong(2);
+                        int type = c.getInt(3);
+                        String display = !name.isEmpty() ? name : num;
+                        if (!display.isEmpty()) {
+                            String dateStr = new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(new Date(dateMs));
+                            NativeBridge.nativeUpdateLastCall(display, dateStr, type);
+                            mainHandler.post(listener::onSystemStateUpdated);
+                            found = true;
+                        }
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    if (c != null) c.close();
                 }
-            } catch (Throwable ignored) {
-            } finally {
-                if (c != null) c.close();
+            }
+            if (!found) {
+                carStereoBridge.queryOemLastCallFallback();
             }
         });
     }
@@ -2022,6 +2188,15 @@ public final class SystemBridge {
                 wifiCallbackRegistered = true;
             } catch (Throwable ignored) {}
         }
+        if (!internetCallbackRegistered && connectivityManager != null) {
+            try {
+                NetworkRequest netReq = new NetworkRequest.Builder()
+                        .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        .build();
+                connectivityManager.registerNetworkCallback(netReq, internetNetworkCallback);
+                internetCallbackRegistered = true;
+            } catch (Throwable ignored) {}
+        }
     }
 
     private void unregisterWifiTrackers() {
@@ -2036,6 +2211,12 @@ public final class SystemBridge {
                 connectivityManager.unregisterNetworkCallback(wifiNetworkCallback);
             } catch (Throwable ignored) {}
             wifiCallbackRegistered = false;
+        }
+        if (internetCallbackRegistered && connectivityManager != null) {
+            try {
+                connectivityManager.unregisterNetworkCallback(internetNetworkCallback);
+            } catch (Throwable ignored) {}
+            internetCallbackRegistered = false;
         }
         wifiCallbackConnected = false;
         wifiCallbackRssi = Integer.MIN_VALUE;
@@ -2132,6 +2313,9 @@ public final class SystemBridge {
 
             NativeBridge.nativeUpdateWifi(true, connected, level);
             mainHandler.post(listener::onSystemStateUpdated);
+            if (connected && !weatherSyncedOnce && weatherSyncAllowed && !displayBlackout) {
+                refreshWeatherAsync(false);
+            }
         });
     }
 
@@ -2270,15 +2454,27 @@ public final class SystemBridge {
         try {
             if (fine && locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1200L, 2f, locationListener, Looper.getMainLooper());
-                Location last = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER);
-                if (last != null) locationListener.onLocationChanged(last);
             }
             if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                 locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 30000L, 200f, locationListener, Looper.getMainLooper());
-                if (!hasGpsCoords) {
-                    Location last = locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
-                    if (last != null) locationListener.onLocationChanged(last);
+            }
+            if (fine && locationManager.isProviderEnabled(LocationManager.PASSIVE_PROVIDER)) {
+                locationManager.requestLocationUpdates(LocationManager.PASSIVE_PROVIDER, 15000L, 50f, locationListener, Looper.getMainLooper());
+            }
+            Location bestLast = null;
+            List<String> providers = locationManager.getProviders(true);
+            if (providers != null) {
+                for (String p : providers) {
+                    try {
+                        Location cand = locationManager.getLastKnownLocation(p);
+                        if (cand != null && (bestLast == null || cand.getTime() > bestLast.getTime())) {
+                            bestLast = cand;
+                        }
+                    } catch (Throwable ignored) {}
                 }
+            }
+            if (bestLast != null) {
+                locationListener.onLocationChanged(bestLast);
             }
         } catch (Throwable ignored) {}
     }
@@ -2288,36 +2484,40 @@ public final class SystemBridge {
             return;
         }
         long now = System.currentTimeMillis();
-        if (!force && lastWeatherFetchMs > 0 && (now - lastWeatherFetchMs) < WEATHER_SYNC_INTERVAL_MS) {
-            return;
+        if (!force) {
+            if (weatherSyncedOnce && lastWeatherFetchMs > 0L && (now - lastWeatherFetchMs) < WEATHER_SYNC_INTERVAL_MS) {
+                return;
+            }
+            if (lastWeatherAttemptMs > 0L && (now - lastWeatherAttemptMs) < WEATHER_RETRY_COOLDOWN_MS) {
+                return;
+            }
         }
-        lastWeatherFetchMs = now;
-        final boolean fetchedWithGps = hasGpsCoords;
+        lastWeatherAttemptMs = now;
         bgExec.execute(() -> {
             if (!force && (!weatherSyncAllowed || displayBlackout || !isDeviceScreenInteractive())) {
                 return;
             }
+            // If car stereo has no GPS fix yet (indoors / no GMS NETWORK_PROVIDER), auto-locate via IP-Geo!
+            if (!hasGpsCoords && !hasIpGeoCoords) {
+                resolveLocationViaIpGeo();
+            }
+            final double lat = lastLat;
+            final double lon = lastLon;
+            final boolean fetchedWithGps = hasGpsCoords;
+
             HttpURLConnection conn = null;
+            boolean syncedOk = false;
             try {
                 String urlStr = String.format(
                         Locale.US,
                         "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m,wind_gusts_10m,relative_humidity_2m&timezone=auto",
-                        lastLat, lastLon);
-                conn = (HttpURLConnection) new URL(urlStr).openConnection();
-                activeWeatherConn = conn;
-                conn.setConnectTimeout(5000);
-                conn.setReadTimeout(5000);
-                conn.setRequestMethod("GET");
-                if (conn.getResponseCode() == 200) {
-                    BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()));
-                    StringBuilder sb = new StringBuilder();
-                    String line;
-                    while ((line = br.readLine()) != null) sb.append(line);
-                    br.close();
+                        lat, lon);
+                conn = openHttpWithTlsFallback(urlStr, 6500, true);
+                if (conn != null && conn.getResponseCode() == 200) {
+                    String json = readHttpStream(conn.getInputStream());
                     if (!force && (!weatherSyncAllowed || displayBlackout)) {
                         return;
                     }
-                    String json = sb.toString();
 
                     int currentIdx = json.indexOf("\"current\":");
                     if (currentIdx < 0) currentIdx = json.indexOf("\"current\"");
@@ -2332,10 +2532,13 @@ public final class SystemBridge {
                     int gustKmh = (int) Math.round(extractJsonNumber(sub, "\"wind_gusts_10m\":", windKmh));
                     int humidity = (int) Math.round(extractJsonNumber(sub, "\"relative_humidity_2m\":", -1.0));
 
-                    String city = resolveCityName(lastLat, lastLon);
+                    String city = resolveCityName(lat, lon);
+                    lastWeatherFetchMs = System.currentTimeMillis();
+                    weatherSyncedOnce = true;
                     if (fetchedWithGps) {
                         weatherFetchedWithRealGps = true;
                     }
+                    syncedOk = true;
                     NativeBridge.nativeUpdateWeather(
                             (int) Math.round(temp),
                             (int) Math.round(feels),
@@ -2349,17 +2552,153 @@ public final class SystemBridge {
                     mainHandler.post(listener::onSystemStateUpdated);
                 }
             } catch (Throwable ignored) {
-                // Offline head unit or aborted on ACC OFF / Screen OFF: fail silently
+                // Offline head unit or aborted on ACC OFF / Screen OFF
             } finally {
                 if (activeWeatherConn == conn) {
                     activeWeatherConn = null;
                 }
                 if (conn != null) conn.disconnect();
             }
+
+            if (!syncedOk && force) {
+                mainHandler.post(() -> {
+                    try {
+                        Toast.makeText(
+                                appCtx,
+                                "Weather sync failed - check Wi-Fi / 4G",
+                                Toast.LENGTH_SHORT).show();
+                    } catch (Throwable ignored) {}
+                });
+            }
         });
     }
 
+    /**
+     * Opens an HTTPS URL, and transparently falls back to plain HTTP on older Android 7.1-9 car stereos
+     * whose pre-2021 CA trust store lacks ISRG Root X1 (causing SSLHandshakeException on Let's Encrypt).
+     */
+    private HttpURLConnection openHttpWithTlsFallback(String httpsUrl, int timeoutMs, boolean trackActiveWeather) throws IOException {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(httpsUrl).openConnection();
+            if (trackActiveWeather) activeWeatherConn = conn;
+            conn.setConnectTimeout(timeoutMs);
+            conn.setReadTimeout(timeoutMs);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestMethod("GET");
+            conn.setRequestProperty("User-Agent", "DriveOS-CarStereo/1.2");
+            conn.getResponseCode();
+            return conn;
+        } catch (IOException ioEx) {
+            if (!isTlsFailure(ioEx) || !httpsUrl.startsWith("https://")) {
+                if (conn != null) {
+                    try { conn.disconnect(); } catch (Throwable ignored) {}
+                }
+                throw ioEx;
+            }
+            if (conn != null) {
+                try { conn.disconnect(); } catch (Throwable ignored) {}
+            }
+            String httpUrl = "http://" + httpsUrl.substring(8);
+            HttpURLConnection httpConn = (HttpURLConnection) new URL(httpUrl).openConnection();
+            if (trackActiveWeather) activeWeatherConn = httpConn;
+            httpConn.setConnectTimeout(timeoutMs);
+            httpConn.setReadTimeout(timeoutMs);
+            httpConn.setInstanceFollowRedirects(true);
+            httpConn.setRequestMethod("GET");
+            httpConn.setRequestProperty("User-Agent", "DriveOS-CarStereo/1.2");
+            httpConn.getResponseCode();
+            return httpConn;
+        }
+    }
+
+    private static boolean isTlsFailure(Throwable t) {
+        Throwable cur = t;
+        int depth = 0;
+        while (cur != null && depth < 6) {
+            if (cur instanceof SSLException
+                    || cur instanceof java.security.cert.CertificateException
+                    || cur instanceof java.security.GeneralSecurityException) {
+                return true;
+            }
+            cur = cur.getCause();
+            depth++;
+        }
+        return false;
+    }
+
+    private static String readHttpStream(InputStream is) throws IOException {
+        BufferedReader br = new BufferedReader(new InputStreamReader(is));
+        StringBuilder sb = new StringBuilder();
+        String line;
+        while ((line = br.readLine()) != null) {
+            sb.append(line);
+        }
+        br.close();
+        return sb.toString();
+    }
+
+    private void resolveLocationViaIpGeo() {
+        // Provider 1: GeoJS (HTTPS, works globally with zero API key)
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL("https://get.geojs.io/v1/ip/geo.json").openConnection();
+            conn.setConnectTimeout(4500);
+            conn.setReadTimeout(4500);
+            conn.setRequestMethod("GET");
+            if (conn.getResponseCode() == 200) {
+                String json = readHttpStream(conn.getInputStream());
+                String latS = extractJsonString(json, "\"latitude\"");
+                String lonS = extractJsonString(json, "\"longitude\"");
+                double lat = latS.isEmpty() ? Double.NaN : Double.parseDouble(latS);
+                double lon = lonS.isEmpty() ? Double.NaN : Double.parseDouble(lonS);
+                if (!Double.isNaN(lat) && !Double.isNaN(lon) && Math.abs(lat) <= 90.0 && Math.abs(lon) <= 180.0) {
+                    if (!hasGpsCoords) {
+                        lastLat = lat;
+                        lastLon = lon;
+                        hasIpGeoCoords = true;
+                        String city = extractJsonString(json, "\"city\"");
+                        if (city.isEmpty()) city = extractJsonString(json, "\"region\"");
+                        if (!city.isEmpty()) ipGeoCity = city;
+                    }
+                    return;
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+
+        // Provider 2: ip-api.com over plain HTTP (bulletproof on legacy Android 7.1-9 CA stores!)
+        conn = null;
+        try {
+            conn = (HttpURLConnection) new URL("http://ip-api.com/json/?fields=status,lat,lon,city,regionName").openConnection();
+            conn.setConnectTimeout(4500);
+            conn.setReadTimeout(4500);
+            conn.setRequestMethod("GET");
+            if (conn.getResponseCode() == 200) {
+                String json = readHttpStream(conn.getInputStream());
+                double lat = extractJsonNumber(json, "\"lat\":", Double.NaN);
+                double lon = extractJsonNumber(json, "\"lon\":", Double.NaN);
+                if (!Double.isNaN(lat) && !Double.isNaN(lon) && Math.abs(lat) <= 90.0 && Math.abs(lon) <= 180.0) {
+                    if (!hasGpsCoords) {
+                        lastLat = lat;
+                        lastLon = lon;
+                        hasIpGeoCoords = true;
+                        String city = extractJsonString(json, "\"city\"");
+                        if (city.isEmpty()) city = extractJsonString(json, "\"regionName\"");
+                        if (!city.isEmpty()) ipGeoCity = city;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
     private String resolveCityName(double lat, double lon) {
+        // 1. Standard Android Geocoder (if GMS present)
         try {
             if (Geocoder.isPresent()) {
                 Geocoder gc = new Geocoder(appCtx, Locale.getDefault());
@@ -2372,7 +2711,64 @@ public final class SystemBridge {
                 }
             }
         } catch (Throwable ignored) {}
+
+        // 2. HTTP Reverse Geocode fallback for non-GMS Chinese Android Car Stereos
+        HttpURLConnection conn = null;
+        try {
+            String lang = Locale.getDefault().getLanguage();
+            if (lang == null || lang.isEmpty()) lang = "en";
+            String urlStr = String.format(
+                    Locale.US,
+                    "https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=%.4f&longitude=%.4f&localityLanguage=%s",
+                    lat, lon, lang);
+            conn = openHttpWithTlsFallback(urlStr, 4500, false);
+            if (conn != null && conn.getResponseCode() == 200) {
+                String json = readHttpStream(conn.getInputStream());
+                String city = extractJsonString(json, "\"locality\"");
+                if (city.isEmpty()) city = extractJsonString(json, "\"city\"");
+                if (city.isEmpty()) city = extractJsonString(json, "\"principalSubdivision\"");
+                if (!city.isEmpty()) return city;
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+
+        // 3. Cached IP-Geo city fallback
+        if (ipGeoCity != null && !ipGeoCity.isEmpty()) {
+            return ipGeoCity;
+        }
         return hasGpsCoords ? "Your Location" : "Local Weather";
+    }
+
+    private static String extractJsonString(String json, String quotedKey) {
+        int i = json.indexOf(quotedKey);
+        if (i < 0) return "";
+        int colon = json.indexOf(':', i + quotedKey.length());
+        if (colon < 0) return "";
+        int q1 = json.indexOf('"', colon + 1);
+        if (q1 < 0) return "";
+        StringBuilder sb = new StringBuilder();
+        int idx = q1 + 1;
+        while (idx < json.length()) {
+            char ch = json.charAt(idx++);
+            if (ch == '\\' && idx < json.length()) {
+                char esc = json.charAt(idx++);
+                if (esc == 'u' && idx + 4 <= json.length()) {
+                    try {
+                        sb.append((char) Integer.parseInt(json.substring(idx, idx + 4), 16));
+                        idx += 4;
+                    } catch (Throwable ignored) {}
+                } else {
+                    sb.append(esc);
+                }
+            } else if (ch == '"') {
+                break;
+            } else {
+                sb.append(ch);
+            }
+        }
+        return sb.toString().trim();
     }
 
     private static double extractJsonNumber(String json, String key, double fallback) {

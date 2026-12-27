@@ -307,7 +307,7 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
                 systemBridge.openMediaApp(arg);
                 break;
             case NativeBridge.ACTION_OPEN_BLUETOOTH:
-                systemBridge.openBluetoothSettings();
+                systemBridge.openBluetoothAppOrSettings(arg);
                 break;
             case NativeBridge.ACTION_REFRESH_WEATHER:
                 systemBridge.refreshWeatherAsync(true);

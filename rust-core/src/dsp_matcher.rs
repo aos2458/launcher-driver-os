@@ -257,22 +257,27 @@ pub fn build_default_home_slots(apps: &[InstalledApp]) -> [Option<AppSlot>; MAX_
     .map(|s| AppSlot::new(s.package_name, "Radio"))
     .or_else(|| Some(AppSlot::new(INTERNAL_RADIO_PKG, "Radio")));
 
-    // Slot 4: Bluetooth Audio
+    // Slot 4: Bluetooth Audio (prefers OEM Car Stereo BT Music app, falls back to BT Phone app or internal slot)
     slots[4] = pick(
         apps,
         &mut used,
-        &["btmusic", "btav", "bluetoothmusic", "a2dp", "syu.music"],
-        &["bt music", "bluetooth audio", "bluetooth music"],
+        &["btmusic", "btav", "bluetoothmusic", "a2dp", "syu.music", "ts.btmusic", "xyauto.btmusic", "microntek.btmusic", "hct.btmusic"],
+        &["bt music", "bluetooth audio", "bluetooth music", "เพลงบลูทูธ"],
     )
     .map(|s| AppSlot::new(s.package_name, "Bluetooth Audio"))
     .or_else(|| Some(AppSlot::new(INTERNAL_BT_AUDIO_PKG, "Bluetooth Audio")));
 
-    // Slot 5: Phone / BT Dialer
+    // Slot 5: Phone / OEM Car Stereo Bluetooth Phone Dialer
     slots[5] = pick(
         apps,
         &mut used,
-        &["btphone", "syu.bt", "tw.bt", "dialer", "telecom", "phone"],
-        &["phone", "bt phone", "dialer", "โทรศัพท์", "โทร"],
+        &[
+            "com.syu.bt", "com.ts.bt", "com.tw.bt", "com.xyauto.bt", "com.autochips.bluetooth",
+            "com.atc.bt", "com.microntek.bluetooth", "com.microntek.bt", "com.hct.bt",
+            "com.goodocom.gocsdk", "com.nwd.bt", "com.jancar.bt", "com.qf.bt", "com.car.bt",
+            "com.wits.ksw.bt", "btphone", "dialer", "telecom", "phone",
+        ],
+        &["bt phone", "car bluetooth", "bluetooth", "phone", "dialer", "โทรศัพท์", "บลูทูธ"],
     )
     .map(|s| AppSlot::new(s.package_name, "Phone"))
     .or_else(|| Some(AppSlot::new(INTERNAL_PHONE_PKG, "Phone")));
@@ -310,12 +315,104 @@ pub fn build_default_page3_slots(apps: &[InstalledApp], primary_map_pkg: &str) -
     slots
 }
 
-pub fn detect_best_phone_app(apps: &[InstalledApp]) -> Option<&InstalledApp> {
+/// Score an installed app for being the Android Car Stereo's native OEM Bluetooth / Phone app.
+/// Strongly prioritizes real car head-unit BT suites (FYT/SYU, Topway TS10/TS18, XYAuto/8227L,
+/// AutoChips, Goodocom GOCSDK, Microntek/HCT, NWD, Jancar, KSW) over stock Android dialers.
+pub fn score_bt_phone_app(app: &InstalledApp) -> i32 {
+    let pkg = app.package_name.to_ascii_lowercase();
+    let lbl = app.label.to_ascii_lowercase();
+    if pkg.contains("rustcar.launcher") || pkg == "com.android.settings" {
+        return 0;
+    }
+
+    const EXACT_OEM_BT: &[&str] = &[
+        "com.syu.bt",
+        "com.fyt.bt",
+        "com.ts.bt",
+        "com.tw.bt",
+        "com.xyauto.bt",
+        "com.autochips.bluetooth",
+        "com.atc.bt",
+        "com.goodocom.gocsdk",
+        "com.goodocom.bt",
+        "com.microntek.bluetooth",
+        "com.microntek.bt",
+        "com.hct.bt",
+        "com.hct.bluetooth",
+        "com.nwd.bt",
+        "com.jancar.bt",
+        "com.qf.bt",
+        "com.car.bt",
+        "com.ecar.bt",
+        "com.wits.ksw.bt",
+        "com.szchoiceway.bt",
+        "com.tinnos.bt",
+        "com.hzbhd.bt",
+        "com.roadrover.bt",
+        "com.zx.bt",
+        "com.wt.bt",
+        "com.car.btphone",
+    ];
+    let mut score = 0;
+    for (idx, &known) in EXACT_OEM_BT.iter().enumerate() {
+        if pkg == known {
+            score += 180 - (idx as i32 * 2).min(30);
+        }
+    }
+
+    if pkg.contains("btphone") || pkg.contains("carbt") || pkg.contains("car.bt") {
+        score += 130;
+    } else if pkg.ends_with(".bt") || pkg.contains(".bt.") || pkg.contains("bluetooth") {
+        score += 110;
+    } else if pkg.contains("dialer") || pkg.contains("android.phone") || pkg.contains("telecom") {
+        score += 55;
+    }
+
+    if lbl == "bluetooth" || lbl == "bt phone" || lbl == "car bluetooth" || lbl == "บลูทูธ" || lbl == "โทรศัพท์บลูทูธ" {
+        score += 95;
+    } else if lbl.contains("bluetooth") || lbl.contains("bt phone") || lbl.contains("บลูทูธ") {
+        score += 70;
+    } else if lbl == "phone" || lbl == "โทรศัพท์" || lbl.contains("dialer") {
+        score += 45;
+    }
+
+    // Avoid matching standalone BT Music player when a dedicated BT Phone app exists
+    if pkg.contains("btmusic") || lbl.contains("bt music") || lbl.contains("bluetooth music") {
+        score -= 60;
+    }
+    if score > 0 && app.is_system {
+        score += 20;
+    }
+    score
+}
+
+pub fn detect_best_bt_phone_app(apps: &[InstalledApp]) -> Option<&InstalledApp> {
+    apps.iter()
+        .map(|a| (score_bt_phone_app(a), a))
+        .filter(|(s, _)| *s >= 45)
+        .max_by_key(|(s, _)| *s)
+        .map(|(_, a)| a)
+}
+
+pub fn detect_best_bt_music_app(apps: &[InstalledApp]) -> Option<&InstalledApp> {
     find_best_matching(
         apps,
-        &["btphone", "syu.bt", "tw.bt", "microntek.bt", "dialer", "android.phone", "telecom"],
-        &["bt phone", "bluetooth", "phone", "dialer", "โทรศัพท์"],
+        &[
+            "com.syu.btmusic", "com.ts.btmusic", "com.xyauto.btmusic", "com.microntek.btmusic",
+            "com.hct.btmusic", "btmusic", "btav", "bluetoothmusic", "a2dp", "com.syu.music",
+        ],
+        &["bt music", "bluetooth music", "bluetooth audio", "เพลงบลูทูธ"],
     )
+}
+
+pub fn detect_best_phone_app(apps: &[InstalledApp]) -> Option<&InstalledApp> {
+    detect_best_bt_phone_app(apps).or_else(|| {
+        find_best_matching(
+            apps,
+            &["btphone", "syu.bt", "tw.bt", "microntek.bt", "dialer", "android.phone", "telecom"],
+            &["bt phone", "bluetooth", "phone", "dialer", "โทรศัพท์"],
+        )
+    })
 }
 
 pub fn detect_best_voice_app(apps: &[InstalledApp]) -> Option<&InstalledApp> {

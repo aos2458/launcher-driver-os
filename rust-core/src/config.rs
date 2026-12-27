@@ -101,6 +101,9 @@ pub struct LauncherConfig {
     pub map_package: String,
     pub map_label: String,
     pub auto_launch_map: bool,
+    pub bt_phone_package: String,
+    pub bt_phone_label: String,
+    pub bt_music_package: String,
     pub phone_package: String,
     pub voice_package: String,
     pub brand_title: String,
@@ -135,6 +138,9 @@ impl Default for LauncherConfig {
             map_package: String::new(),
             map_label: String::new(),
             auto_launch_map: false,
+            bt_phone_package: String::new(),
+            bt_phone_label: String::new(),
+            bt_music_package: String::new(),
             phone_package: String::new(),
             voice_package: String::new(),
             brand_title: "Driver-os".to_string(),
@@ -219,6 +225,9 @@ impl LauncherConfig {
         out.push_str(&format!("map_package={}\n", escape(&self.map_package)));
         out.push_str(&format!("map_label={}\n", escape(&self.map_label)));
         out.push_str(&format!("auto_launch_map={}\n", if self.auto_launch_map { 1 } else { 0 }));
+        out.push_str(&format!("bt_phone_package={}\n", escape(&self.bt_phone_package)));
+        out.push_str(&format!("bt_phone_label={}\n", escape(&self.bt_phone_label)));
+        out.push_str(&format!("bt_music_package={}\n", escape(&self.bt_music_package)));
         out.push_str(&format!("phone_package={}\n", escape(&self.phone_package)));
         out.push_str(&format!("voice_package={}\n", escape(&self.voice_package)));
         out.push_str(&format!("brand_title={}\n", escape(&self.brand_title)));
@@ -287,6 +296,9 @@ impl LauncherConfig {
                 "map_package" => cfg.map_package = unescape(v),
                 "map_label" => cfg.map_label = unescape(v),
                 "auto_launch_map" => cfg.auto_launch_map = v == "1",
+                "bt_phone_package" => cfg.bt_phone_package = unescape(v),
+                "bt_phone_label" => cfg.bt_phone_label = unescape(v),
+                "bt_music_package" => cfg.bt_music_package = unescape(v),
                 "phone_package" => cfg.phone_package = unescape(v),
                 "voice_package" => cfg.voice_package = unescape(v),
                 "brand_title" => {

@@ -9,8 +9,9 @@ use crate::config::{
     INTERNAL_RADIO_PKG, INTERNAL_SETTINGS_PKG, MAX_HOME_SLOTS,
 };
 use crate::dsp_matcher::{
-    build_default_home_slots, build_default_page3_slots, detect_best_dsp_app, detect_best_map_app,
-    detect_best_phone_app, detect_best_voice_app, InstalledApp,
+    build_default_home_slots, build_default_page3_slots, detect_best_bt_music_app,
+    detect_best_bt_phone_app, detect_best_dsp_app, detect_best_map_app, detect_best_phone_app,
+    detect_best_voice_app, InstalledApp,
 };
 use crate::layout::{Layout, Rect};
 use crate::physics::{ListScroller, PagerPhysics};
@@ -46,6 +47,7 @@ pub enum PickerTarget {
     Page3Slot(usize),
     DspApp,
     MapApp,
+    BtPhoneApp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -310,6 +312,7 @@ pub mod settings_id {
     pub const PICK_DSP_APP: i32 = 201;
     pub const TOGGLE_AUTO_MAP: i32 = 202;
     pub const PICK_MAP_APP: i32 = 203;
+    pub const PICK_BT_PHONE_APP: i32 = 204;
 
     pub const EDIT_HOME_GRID: i32 = 300;
     pub const EDIT_PAGE3_GRID: i32 = 301;
@@ -436,8 +439,24 @@ impl LauncherEngine {
                 self.config.map_label = map.label.clone();
             }
         }
+        // Auto-detect OEM Android Car Stereo Bluetooth Phone & BT Music apps
+        if self.config.bt_phone_package.is_empty() {
+            if let Some(bt) = detect_best_bt_phone_app(&self.installed_apps) {
+                self.config.bt_phone_package = bt.package_name.clone();
+                self.config.bt_phone_label = bt.label.clone();
+            }
+        }
+        if self.config.bt_music_package.is_empty() {
+            if let Some(btm) = detect_best_bt_music_app(&self.installed_apps) {
+                self.config.bt_music_package = btm.package_name.clone();
+            } else if !self.config.bt_phone_package.is_empty() {
+                self.config.bt_music_package = self.config.bt_phone_package.clone();
+            }
+        }
         if self.config.phone_package.is_empty() {
-            if let Some(ph) = detect_best_phone_app(&self.installed_apps) {
+            if !self.config.bt_phone_package.is_empty() {
+                self.config.phone_package = self.config.bt_phone_package.clone();
+            } else if let Some(ph) = detect_best_phone_app(&self.installed_apps) {
                 self.config.phone_package = ph.package_name.clone();
             }
         }
@@ -992,13 +1011,20 @@ impl LauncherEngine {
                 self.open_overlay(Overlay::Settings);
             }
             INTERNAL_PHONE_PKG => {
-                self.push_action(action_kind::LAUNCH_PHONE, self.config.phone_package.clone());
+                let target_phone = if !self.config.bt_phone_package.is_empty() {
+                    self.config.bt_phone_package.clone()
+                } else {
+                    self.config.phone_package.clone()
+                };
+                self.push_action(action_kind::LAUNCH_PHONE, target_phone);
             }
             INTERNAL_BT_AUDIO_PKG => {
-                if !self.media.package_name.is_empty() {
+                if !self.config.bt_music_package.is_empty() {
+                    self.push_action(action_kind::LAUNCH_PACKAGE, self.config.bt_music_package.clone());
+                } else if !self.media.package_name.is_empty() {
                     self.push_action(action_kind::OPEN_MEDIA_APP, self.media.package_name.clone());
                 } else {
-                    self.push_action(action_kind::OPEN_BLUETOOTH, String::new());
+                    self.push_action(action_kind::OPEN_BLUETOOTH, self.config.bt_phone_package.clone());
                 }
             }
             INTERNAL_ANDROID_AUTO_PKG => {
@@ -1045,11 +1071,16 @@ impl LauncherEngine {
             return;
         }
         if self.layout.info_bt_card.contains(x, y) {
-            self.push_action(action_kind::OPEN_BLUETOOTH, String::new());
+            self.push_action(action_kind::OPEN_BLUETOOTH, self.config.bt_phone_package.clone());
             return;
         }
         if self.layout.info_call_card.contains(x, y) || self.layout.info_call_btn.contains(x, y) {
-            self.push_action(action_kind::LAUNCH_PHONE, self.config.phone_package.clone());
+            let target_phone = if !self.config.bt_phone_package.is_empty() {
+                self.config.bt_phone_package.clone()
+            } else {
+                self.config.phone_package.clone()
+            };
+            self.push_action(action_kind::LAUNCH_PHONE, target_phone);
             return;
         }
 
@@ -1269,7 +1300,7 @@ impl LauncherEngine {
         }
         y += sw_h + sec_gap + sec_hdr_h;
 
-        // Section 2: 2x2 grid for Page 2 (DSP/EQ) & Page 3 (Navigation) Automation & Apps
+        // Section 2: Row 1 = 2 Auto-Open Switches | Row 2 = 3 Car Stereo Native App Pickers (DSP, Map, BT Phone)
         let row_h = h * 0.098;
         let half_w = (c.w - gap_x) * 0.5;
         items.push(SettingsHitItem {
@@ -1277,18 +1308,23 @@ impl LauncherEngine {
             rect: Rect::new(c.x, y, half_w, row_h),
         });
         items.push(SettingsHitItem {
-            id: settings_id::PICK_DSP_APP,
+            id: settings_id::TOGGLE_AUTO_MAP,
             rect: Rect::new(c.x + half_w + gap_x, y, half_w, row_h),
         });
         y += row_h + gap_y;
 
+        let third_w = (c.w - gap_x * 2.0) / 3.0;
         items.push(SettingsHitItem {
-            id: settings_id::TOGGLE_AUTO_MAP,
-            rect: Rect::new(c.x, y, half_w, row_h),
+            id: settings_id::PICK_DSP_APP,
+            rect: Rect::new(c.x, y, third_w, row_h),
         });
         items.push(SettingsHitItem {
             id: settings_id::PICK_MAP_APP,
-            rect: Rect::new(c.x + half_w + gap_x, y, half_w, row_h),
+            rect: Rect::new(c.x + third_w + gap_x, y, third_w, row_h),
+        });
+        items.push(SettingsHitItem {
+            id: settings_id::PICK_BT_PHONE_APP,
+            rect: Rect::new(c.x + (third_w + gap_x) * 2.0, y, third_w, row_h),
         });
         y += row_h + sec_gap + sec_hdr_h;
 
@@ -1449,6 +1485,16 @@ impl LauncherEngine {
                 }
                 self.overlay = Overlay::None;
             }
+            PickerTarget::BtPhoneApp => {
+                if let Some(app) = self.installed_apps.get(grid_idx).cloned() {
+                    self.config.bt_phone_package = app.package_name.clone();
+                    self.config.bt_phone_label = app.label.clone();
+                    self.config.phone_package = app.package_name;
+                    self.save_config();
+                    self.show_toast(format!("Car BT / Phone App set to {}", app.label));
+                }
+                self.overlay = Overlay::None;
+            }
         }
     }
 
@@ -1513,6 +1559,9 @@ impl LauncherEngine {
             }
             settings_id::PICK_MAP_APP => {
                 self.open_overlay(Overlay::AppPicker(PickerTarget::MapApp));
+            }
+            settings_id::PICK_BT_PHONE_APP => {
+                self.open_overlay(Overlay::AppPicker(PickerTarget::BtPhoneApp));
             }
             settings_id::EDIT_HOME_GRID => {
                 self.overlay = Overlay::None;

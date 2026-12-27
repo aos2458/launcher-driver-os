@@ -66,7 +66,7 @@ public final class LauncherView extends View {
     private int settingsItemCount = 0;
 
     // Cached strings snapshot
-    private final String[] strSnap = new String[30];
+    private final String[] strSnap = new String[32];
     private final String[] homePkgs = new String[7];
     private final String[] homeLabels = new String[7];
     private final String[] page3Pkgs = new String[7];
@@ -299,6 +299,7 @@ public final class LauncherView extends View {
                 parseSlotLine(15 + i < lines.length ? lines[15 + i] : "", homePkgs, homeLabels, i);
                 parseSlotLine(22 + i < lines.length ? lines[22 + i] : "", page3Pkgs, page3Labels, i);
             }
+            bridge.setKnownBtPackages(strSnap[29], strSnap[31]);
             bridge.prewarmIcons(homePkgs);
         }
         if (iState[1] == 1) {
@@ -2596,7 +2597,8 @@ public final class LauncherView extends View {
         else if (overlayCode == 3) title = "Select App - Home Slot " + (iState[2] + 1) + " / 7";
         else if (overlayCode == 4) title = "Select App - Page 3 Slot " + (iState[2] + 1) + " / 7";
         else if (overlayCode == 5) title = "Select Android DSP / Equalizer App";
-        else title = "Select Navigation / Map App";
+        else if (overlayCode == 6) title = "Select Navigation / Map App";
+        else title = "Select Car BT / Phone App";
 
         setRect(rTmp2, 348);
         fillPaint.setShader(null);
@@ -2624,7 +2626,7 @@ public final class LauncherView extends View {
             float titleW = textPaint.measureText(title);
             float bx = rects[352] + titleW + 18f * sc;
             float bh = rTmp2.height() * 0.48f;
-            float bw = bh * 3.85f;
+            float bw = bh * 4.35f;
             rTmp3.set(bx, rTmp2.centerY() - bh * 0.5f, bx + bw, rTmp2.centerY() + bh * 0.5f);
             fillPaint.setColor(0x2638B6FF);
             canvas.drawRoundRect(rTmp3, bh * 0.5f, bh * 0.5f, fillPaint);
@@ -2634,7 +2636,7 @@ public final class LauncherView extends View {
             textPaint.setTextAlign(Paint.Align.CENTER);
             textPaint.setColor(0xFF72D2FF);
             textPaint.setTextSize(bh * 0.50f);
-            canvasDrawCenteredText(canvas, "Driver-os v1.2", rTmp3.centerX(), rTmp3.centerY());
+            canvasDrawCenteredText(canvas, "Car Stereo v1.2", rTmp3.centerX(), rTmp3.centerY());
         }
 
         strokePaint.setColor(0x22FFFFFF);
@@ -2872,10 +2874,21 @@ public final class LauncherView extends View {
             return;
         }
 
-        // 2. App Selector Rows (DSP App & Change Map App) with key-value + chevron
-        if (id == 201 || id == 203) {
-            String key = (id == 201) ? "DSP / EQ App" : "Change Map App";
-            String val = (id == 201) ? strSnap[9] : strSnap[11];
+        // 2. App Selector Rows (DSP App, Map App & Car BT Phone App) with key-value + chevron
+        if (id == 201 || id == 203 || id == 204) {
+            String key;
+            String val;
+            if (id == 201) {
+                key = "DSP / EQ";
+                val = strSnap[9];
+            } else if (id == 203) {
+                key = "Map App";
+                val = strSnap[11];
+            } else {
+                key = "Car BT";
+                val = strSnap[30];
+            }
+            if (val == null || val.isEmpty()) val = "Auto";
 
             fillPaint.setShader(null);
             fillPaint.setColor(0x18FFFFFF);

@@ -525,6 +525,7 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetFrameSt
             Overlay::AppPicker(PickerTarget::Page3Slot(s)) => (4, s as i32),
             Overlay::AppPicker(PickerTarget::DspApp) => (5, -1),
             Overlay::AppPicker(PickerTarget::MapApp) => (6, -1),
+            Overlay::AppPicker(PickerTarget::BtPhoneApp) => (7, -1),
         };
         let (pos_sec, dur_sec) = if e.can_seek_media() {
             (
@@ -643,6 +644,9 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetSetting
 ///  14: bg_image_path
 ///  15..22: home_slots[0..7] ("pkg\tlabel" or "")
 ///  22..29: page3_slots[0..7] ("pkg\tlabel" or "")
+///  29: bt_phone_package
+///  30: bt_phone_label
+///  31: bt_music_package
 #[no_mangle]
 pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetStringsSnapshot(
     env: *mut JNIEnv,
@@ -701,6 +705,16 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetStrings
             }
             out.push('\n');
         }
+        push(&mut out, &e.config.bt_phone_package);
+        push(
+            &mut out,
+            if e.config.bt_phone_label.is_empty() {
+                "Select Car BT App"
+            } else {
+                &e.config.bt_phone_label
+            },
+        );
+        push(&mut out, &e.config.bt_music_package);
         out
     });
     string_to_jstring(env, &s)
@@ -1448,7 +1462,7 @@ mod tests {
             engine.resize(w, h, d);
             let c = engine.layout.modal_content;
             let (items, total_h) = engine.compute_settings_layout();
-            assert_eq!(items.len(), 24, "{}x{}: expected 24 settings controls", w, h);
+            assert_eq!(items.len(), 25, "{}x{}: expected 25 settings controls", w, h);
 
             // Must fill modal_content cleanly (~88%-100% of modal height) with zero giant bottom dead void!
             let fill_ratio = total_h / c.h;
@@ -1466,12 +1480,12 @@ mod tests {
             let bg0 = items.iter().find(|i| i.id == state::settings_id::BG_BLACK).unwrap().rect;
             let sw0 = items.iter().find(|i| i.id == state::settings_id::SWATCH_BASE).unwrap().rect;
             let auto_dsp = items.iter().find(|i| i.id == state::settings_id::TOGGLE_AUTO_DSP).unwrap().rect;
-            let auto_map = items.iter().find(|i| i.id == state::settings_id::TOGGLE_AUTO_MAP).unwrap().rect;
+            let pick_bt = items.iter().find(|i| i.id == state::settings_id::PICK_BT_PHONE_APP).unwrap().rect;
             let edit_home = items.iter().find(|i| i.id == state::settings_id::EDIT_HOME_GRID).unwrap().rect;
 
             assert!(bg0.y - c.y >= c.h * 0.05, "{}x{}: section 1 header gap too tight", w, h);
             assert!(auto_dsp.y - sw0.bottom() >= c.h * 0.075, "{}x{}: section 2 header gap too tight", w, h);
-            assert!(edit_home.y - auto_map.bottom() >= c.h * 0.075, "{}x{}: section 3 header gap too tight", w, h);
+            assert!(edit_home.y - pick_bt.bottom() >= c.h * 0.075, "{}x{}: section 3 header gap too tight", w, h);
             assert!(bg0.h >= c.h * 0.16, "{}x{}: theme card height {} crushed on high-res", w, h, bg0.h);
             assert!(auto_dsp.h >= c.h * 0.085, "{}x{}: action row height {} crushed on high-res", w, h, auto_dsp.h);
 
@@ -1670,5 +1684,76 @@ mod tests {
             engine.overlay,
             state::Overlay::AppPicker(state::PickerTarget::MapApp)
         );
+    }
+
+    #[test]
+    fn test_car_stereo_oem_bt_phone_auto_detect_and_routing() {
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1575.0, 836.0, 2.0);
+        engine.set_installed_apps(vec![
+            dsp_matcher::InstalledApp {
+                package_name: "com.syu.bt".to_string(),
+                label: "Bluetooth".to_string(),
+                is_system: true,
+            },
+            dsp_matcher::InstalledApp {
+                package_name: "com.syu.eq".to_string(),
+                label: "Equalizer".to_string(),
+                is_system: true,
+            },
+            dsp_matcher::InstalledApp {
+                package_name: "com.google.android.apps.maps".to_string(),
+                label: "Maps".to_string(),
+                is_system: false,
+            },
+            dsp_matcher::InstalledApp {
+                package_name: "com.xyauto.bt".to_string(),
+                label: "Car BT Phone".to_string(),
+                is_system: true,
+            },
+        ]);
+        while engine.pop_action().is_some() {}
+
+        // 1. Auto-detects OEM Car Stereo BT Phone app (com.syu.bt)
+        assert_eq!(engine.config.bt_phone_package, "com.syu.bt");
+        assert_eq!(engine.config.bt_phone_label, "Bluetooth");
+
+        // 2. Tapping Bluetooth status card launches the OEM Car Stereo BT Phone app
+        let bt_card = engine.layout.info_bt_card;
+        engine.on_touch(0, bt_card.cx(), bt_card.cy(), 100);
+        engine.on_touch(2, bt_card.cx(), bt_card.cy(), 140);
+        let bt_act = engine.pop_action().expect("Expected OPEN_BLUETOOTH action");
+        assert_eq!(bt_act.kind, state::action_kind::OPEN_BLUETOOTH);
+        assert_eq!(bt_act.arg, "com.syu.bt");
+
+        // 3. Tapping Recent Call / Quick Dial card also routes to OEM Car Stereo BT Phone app
+        let call_card = engine.layout.info_call_card;
+        engine.on_touch(0, call_card.cx(), call_card.cy(), 200);
+        engine.on_touch(2, call_card.cx(), call_card.cy(), 240);
+        let call_act = engine.pop_action().expect("Expected LAUNCH_PHONE action");
+        assert_eq!(call_act.kind, state::action_kind::LAUNCH_PHONE);
+        assert_eq!(call_act.arg, "com.syu.bt");
+
+        // 4. Settings exposes PICK_BT_PHONE_APP -> opens AppPicker(BtPhoneApp)
+        engine.open_overlay(state::Overlay::Settings);
+        let (items, _) = engine.compute_settings_layout();
+        let bt_pick = items
+            .iter()
+            .find(|it| it.id == state::settings_id::PICK_BT_PHONE_APP)
+            .expect("Expected PICK_BT_PHONE_APP in Settings");
+        engine.on_touch(0, bt_pick.rect.cx(), bt_pick.rect.cy(), 300);
+        engine.on_touch(2, bt_pick.rect.cx(), bt_pick.rect.cy(), 340);
+        assert_eq!(
+            engine.overlay,
+            state::Overlay::AppPicker(state::PickerTarget::BtPhoneApp)
+        );
+
+        // 5. Config roundtrip preserves bt_phone_package & bt_phone_label
+        engine.config.bt_phone_package = "com.xyauto.bt".to_string();
+        engine.config.bt_phone_label = "Car BT Phone".to_string();
+        let raw = engine.config.serialize();
+        let loaded = config::LauncherConfig::deserialize(&raw);
+        assert_eq!(loaded.bt_phone_package, "com.xyauto.bt");
+        assert_eq!(loaded.bt_phone_label, "Car BT Phone");
     }
 }

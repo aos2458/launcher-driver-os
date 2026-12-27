@@ -61,7 +61,7 @@ mkdir -p "$BUILD_OUT/res_flat" "$BUILD_OUT/gen" "$BUILD_OUT/classes" "$BUILD_OUT
     --min-sdk-version 25 \
     --target-sdk-version 34 \
     --version-code 12 \
-    --version-name "1.2" \
+    --version-name "1.2-CarStereo" \
     --auto-add-overlay \
     "$BUILD_OUT/res_flat/resources.zip"
 
@@ -107,7 +107,7 @@ if [[ ! -f "$KEYSTORE" ]]; then
         -dname "CN=DriveOS Launcher, OU=Automotive, O=RustCar, L=Bangkok, C=TH" > /dev/null 2>&1
 fi
 
-FINAL_APK="$ROOT_DIR/DriveOS-Launcher-v1.2-android7.1+.apk"
+FINAL_APK="$ROOT_DIR/DriveOS-Launcher-CarStereo-v1.2-android7.1+.apk"
 "$BUILD_TOOLS/apksigner" sign \
     --ks "$KEYSTORE" \
     --ks-key-alias driveos \

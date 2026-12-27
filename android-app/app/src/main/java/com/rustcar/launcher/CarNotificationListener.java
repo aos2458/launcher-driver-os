@@ -47,6 +47,16 @@ public class CarNotificationListener extends NotificationListenerService {
         }
     }
 
+    public static final class OemBtNotifInfo {
+        public final boolean connected;
+        public final String deviceName;
+
+        public OemBtNotifInfo(boolean connected, String deviceName) {
+            this.connected = connected;
+            this.deviceName = deviceName;
+        }
+    }
+
     private static volatile ListenerCallback sCallback;
     private static volatile boolean sConnected = false;
     private static volatile CarNotificationListener sInstance;
@@ -223,6 +233,40 @@ public class CarNotificationListener extends NotificationListenerService {
             Icon icon = n.getLargeIcon();
             if (icon != null && ctx != null) {
                 return iconToBitmap(ctx, icon);
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    /**
+     * Inspects active notifications from the car stereo's OEM Bluetooth Phone app (e.g. com.syu.bt,
+     * com.ts.bt, com.xyauto.bt) to surface connected phone status when stock Android BT APIs return empty.
+     */
+    public static OemBtNotifInfo findOemBluetoothNotification(String btPkg) {
+        CarNotificationListener inst = sInstance;
+        if (inst == null || !sConnected || btPkg == null || btPkg.isEmpty()) return null;
+        try {
+            StatusBarNotification[] list = inst.getActiveNotifications();
+            if (list == null) return null;
+            for (StatusBarNotification sbn : list) {
+                if (sbn == null || !btPkg.equals(sbn.getPackageName())) continue;
+                Notification n = sbn.getNotification();
+                if (n == null || n.extras == null) continue;
+                String title = charSeqToString(n.extras.getCharSequence(Notification.EXTRA_TITLE));
+                String text = charSeqToString(n.extras.getCharSequence(Notification.EXTRA_TEXT));
+                String combined = (title + " " + text).toLowerCase(java.util.Locale.US);
+                if (combined.contains("disconnect") || combined.contains("not connect") || combined.contains("ไม่ได้เชื่อมต่อ")) {
+                    return new OemBtNotifInfo(false, "");
+                }
+                if (combined.contains("connect") || combined.contains("เชื่อมต่อ") || sbn.isOngoing()) {
+                    String dev = !text.isEmpty() ? text : title;
+                    if (dev.toLowerCase(java.util.Locale.US).startsWith("connected:")) {
+                        dev = dev.substring("connected:".length()).trim();
+                    } else if (dev.toLowerCase(java.util.Locale.US).startsWith("connected to ")) {
+                        dev = dev.substring("connected to ".length()).trim();
+                    }
+                    return new OemBtNotifInfo(true, dev);
+                }
             }
         } catch (Throwable ignored) {}
         return null;
