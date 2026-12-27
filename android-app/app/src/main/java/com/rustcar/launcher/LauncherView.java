@@ -1077,14 +1077,17 @@ public final class LauncherView extends View {
         float c3p = c3h * 0.20f;
         float bx = rTmp.left + c3p + c3h * 0.10f;
         float by = rTmp.top + c3h * 0.35f;
-        drawBluetoothGlyph(canvas, bx, by, c3h * 0.20f, btConnected ? 0xFF00ACFD : 0xB82E96D8);
+        drawBluetoothGlyph(canvas, bx, by, c3h * 0.20f, btConnected ? 0xFF00ACFD : 0x6E8AA0B8);
         drawBatteryAndSignal(canvas, bx + c3h * 0.34f, by, c3h * 0.16f, btConnected, iState[12], iState[50]);
 
         float btTextW = Math.max(40f, rTmp.width() - c3p * 2.0f);
         textPaint.setTextAlign(Paint.Align.LEFT);
-        textPaint.setColor(btConnected ? 0xFF0EDCF7 : 0xCC6CC8EA);
+        textPaint.setColor(btConnected ? 0xFF0EDCF7 : 0xA89AB0C4);
         textPaint.setTextSize(c3h * 0.30f);
-        CharSequence ellBt = TextUtils.ellipsize(strSnap[5], textPaint, btTextW, TextUtils.TruncateAt.END);
+        String btLabel = btConnected
+                ? (strSnap[5] == null || strSnap[5].isEmpty() ? "Phone Connected" : strSnap[5])
+                : "No-devices";
+        CharSequence ellBt = TextUtils.ellipsize(btLabel, textPaint, btTextW, TextUtils.TruncateAt.END);
         canvas.drawText(ellBt, 0, ellBt.length(), rTmp.left + c3p, rTmp.bottom - c3h * 0.17f, textPaint);
 
         // Card 3: Recent Call + Red Handset & Left-Arrow Missed-Call Glyph + Square Phone Button
@@ -1767,8 +1770,8 @@ public final class LauncherView extends View {
             textPaint.setTextSize(r * 1.15f);
             timeSb.setLength(0);
             timeSb.append(batPct).append('%');
-            Paint.FontMetrics fm = textPaint.getFontMetrics();
-            float baseY = cy - (fm.ascent + fm.descent) * 0.5f;
+            textPaint.getFontMetrics(fmTmp);
+            float baseY = cy - (fmTmp.ascent + fmTmp.descent) * 0.5f;
             c.drawText(timeSb, 0, timeSb.length(), nextX, baseY, textPaint);
             nextX += textPaint.measureText(timeSb, 0, timeSb.length()) + r * 0.72f;
         } else {

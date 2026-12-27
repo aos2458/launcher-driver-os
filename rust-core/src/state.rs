@@ -222,7 +222,7 @@ impl Default for BluetoothState {
         Self {
             enabled: true,
             connected: false,
-            device_name: "Not Connected".to_string(),
+            device_name: "No-devices".to_string(),
             battery_pct: -1,
             signal_bars: -1,
         }
@@ -1676,16 +1676,13 @@ impl LauncherEngine {
     ) {
         self.bluetooth.enabled = enabled;
         self.bluetooth.connected = enabled && connected;
-        self.bluetooth.device_name = if device_name.is_empty() {
-            if self.bluetooth.enabled {
-                "Not Connected".to_string()
-            } else {
-                "Bluetooth Off".to_string()
-            }
-        } else {
-            device_name
-        };
         if self.bluetooth.connected {
+            let trimmed = device_name.trim();
+            self.bluetooth.device_name = if trimmed.is_empty() {
+                "Phone Connected".to_string()
+            } else {
+                trimmed.to_string()
+            };
             self.bluetooth.battery_pct = if battery_pct < 0 {
                 -1
             } else {
@@ -1697,6 +1694,7 @@ impl LauncherEngine {
                 signal_bars.clamp(0, 4)
             };
         } else {
+            self.bluetooth.device_name = "No-devices".to_string();
             self.bluetooth.battery_pct = -1;
             self.bluetooth.signal_bars = -1;
         }

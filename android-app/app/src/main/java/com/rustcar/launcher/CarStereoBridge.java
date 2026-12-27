@@ -81,6 +81,7 @@ public final class CarStereoBridge {
     public static final class BtSnapshot {
         public boolean connected;
         public String deviceName = "";
+        public String deviceAddress = "";
         public int batteryPct = -1;
         public int signalBars = -1;
         public BluetoothDevice device;
@@ -127,6 +128,8 @@ public final class CarStereoBridge {
     private static final String ACTION_NWD_BT_SERVICE = "com.bt.ACTION_START_SERVICE";
     private static final String DESC_BT_FEATURE = "com.bt.BTFeature";
     private static final String DESC_BT_PIM_CB = "com.bt.BTPIMCallback";
+    private static final int TX_BT_IS_CONNECT_DEVICE = IBinder.FIRST_CALL_TRANSACTION + 5;    // #6
+    private static final int TX_BT_GET_REMOTE_NAME = IBinder.FIRST_CALL_TRANSACTION + 15;     // #16
     private static final int TX_BT_PLAY_CONTROL = IBinder.FIRST_CALL_TRANSACTION + 22;        // #23
     private static final int TX_BT_IS_MUSIC_PLAYING = IBinder.FIRST_CALL_TRANSACTION + 23;    // #24
     private static final int TX_BT_GET_CALL_LOG = IBinder.FIRST_CALL_TRANSACTION + 25;        // #26
@@ -163,19 +166,36 @@ public final class CarStereoBridge {
             ACTION_A2DP_SINK_CONN,
             ACTION_AVRCP_CTRL_TRACK,
             ACTION_AVRCP_CTRL_STATE,
-            // NWD (K2401 / K4811 / K2501 / K2001) Bluetooth Audio & Phone broadcasts
-            "com.bt.ACTION_A2DP_ESTABLISHED",
-            "com.bt.ACTION_A2DP_RELEASE",
+            // NWD (K2401 / K4811 / K2501 / K2001) Bluetooth Audio & Phone broadcasts (verified BTDefine)
+            "com.bt.ACTION_BT_CONNECTION_CHANGE",
+            "com.bt.ACTION_BT_STATE_CHANGE",
+            "com.bt.ACTION_BT_HFP_ESTABLISHED",
+            "com.bt.ACTION_BT_HFP_RELEASE",
             "com.bt.ACTION_HFP_ESTABLISHED",
             "com.bt.ACTION_HFP_RELEASE",
+            "com.bt.ACTION_A2DP_ESTABLISHED",
+            "com.bt.ACTION_A2DP_RELEASE",
+            "com.bt.ACTION_AVRCP_ESTABLISHED",
+            "com.bt.ACTION_AVRCP_RELEASE",
             "com.bt.ACTION_BT_MUSIC_PLAY",
             "com.bt.ACTION_BT_MUSIC_PAUSE",
             "com.bt.ACTION_AVRCP_MUSIC_ID3",
-            "com.bt.ACTION_AVRCP_ESTABLISHED",
             "com.bt.ACTION_BT_INCOMING_NUMBER",
             "com.bt.ACTION_BT_OUTGOING_NUMBER",
             "com.bt.ACTION_BT_INCOMING_NAME",
             "com.bt.ACTION_BT_OUTGOING_NAME",
+            "com.bt.ACTION_BT_BATTERY",
+            "com.bt.ACTION_BT_SIGNAL",
+            "com.bt.ACTION_HFP_BATTERY",
+            "com.bt.ACTION_HFP_SIGNAL",
+            "com.nwd.ACTION_HFP_INFO_SINK",
+            "com.nwd.ACTION_A2DP_INFO_SINK",
+            "com.nwd.ACTION_HFP_STATE_SINK",
+            "com.nwd.ACTION_A2DP_STATE_SINK",
+            "com.nwd.ACTION_BT_SEARCH_DEVICE_SIGNAL",
+            "com.nwd.ACTION_SEND_PHONEINFO_TO_CANBUS",
+            "com.nwd.ACTION_BT_BATTERY",
+            "com.nwd.ACTION_BT_SIGNAL",
             "com.nwd.bt.state",
             "com.nwd.bt.music",
             // FYT / SYU (UIS7862 / UIS8581 / FYT 8227L)
@@ -184,6 +204,8 @@ public final class CarStereoBridge {
             "com.syu.bt.info",
             "com.syu.bt.phone",
             "com.syu.bt.music",
+            "com.syu.bt.battery",
+            "com.syu.bt.signal",
             "com.syu.music.info",
             "com.syu.ms.bt",
             "com.syu.ms.volume",
@@ -202,12 +224,16 @@ public final class CarStereoBridge {
             "com.xyauto.bt.state",
             "com.xyauto.bt.connect",
             "com.xyauto.bt.music",
+            "com.xyauto.bt.battery",
+            "com.xyauto.bt.signal",
             "com.xyauto.music.info",
             "com.xyauto.volume",
             "com.atc.bt.state",
             "com.atc.bt.music",
             "com.autochips.bluetooth.hf.BluetoothHfUtility.action.callStateChange",
             "com.goodocom.gocsdk.btstate",
+            "com.goodocom.gocsdk.battery",
+            "com.goodocom.gocsdk.signal",
             "com.goodocom.gocsdk.musicinfo",
             // Microntek / MTC / HCT / QF / KSW
             "com.microntek.bt.report",
@@ -254,9 +280,11 @@ public final class CarStereoBridge {
     // NWD BTFeature (Bluetooth Audio & Phone) live state
     private volatile IBinder nwdBtBinder;
     private volatile boolean nwdBtBound = false;
+    private volatile boolean nwdBtDevConnected = false;
     private volatile boolean nwdBtA2dpConnected = false;
     private volatile boolean nwdBtHfpConnected = false;
     private volatile boolean nwdCallLogCaptured = false;
+    private volatile String nwdBtBroadcastName = "";
     private volatile String nwdPendingCallNum = "";
     private volatile String nwdPendingCallName = "";
 
@@ -264,6 +292,7 @@ public final class CarStereoBridge {
     private volatile boolean oemBtKnown = false;
     private volatile boolean oemBtConnected = false;
     private volatile String oemBtDeviceName = "";
+    private volatile String oemBtDeviceAddr = "";
     private volatile int oemBtBatteryPct = -1;
     private volatile int oemBtSignalBars = -1;
     private volatile String activeBtPhonePkg = "";
@@ -514,9 +543,56 @@ public final class CarStereoBridge {
                 return;
             }
 
-            // NWD K2401 / K4811 Bluetooth Audio & Phone real-time broadcasts
+            // NWD K2401 / K4811 / K2501 Bluetooth Audio & Phone real-time broadcasts (BTDefine)
+            if ("com.bt.ACTION_BT_CONNECTION_CHANGE".equals(act)) {
+                int ev = intent.getIntExtra("extra_bt_connection_event", -1);
+                if (ev == 0) {
+                    nwdBtDevConnected = false;
+                    nwdBtA2dpConnected = false;
+                    nwdBtHfpConnected = false;
+                    oemBtKnown = true;
+                    clearOemBtDisconnectedState();
+                    clearOemMediaState();
+                    callback.onCarBtTelemetryUpdated();
+                    pushOemBtMediaUpdate();
+                } else if (ev == 1) {
+                    nwdBtDevConnected = true;
+                    oemBtKnown = true;
+                    oemBtConnected = true;
+                    String dn = safeStr(intent.getStringExtra("extra_bt_device_name"));
+                    if (!isPlaceholderBtName(dn)) {
+                        nwdBtBroadcastName = dn;
+                        oemBtDeviceName = dn;
+                    }
+                    String da = normalizeMac(intent.getStringExtra("extra_bt_device_address"));
+                    if (!da.isEmpty()) {
+                        oemBtDeviceAddr = da;
+                    }
+                    refreshNwdStateAsync();
+                } else {
+                    refreshNwdStateAsync();
+                }
+                return;
+            }
+            if ("com.bt.ACTION_BT_STATE_CHANGE".equals(act)) {
+                int btSt = intent.getIntExtra("extra_bt_state", -1);
+                if (btSt == 0 || btSt == 1) {
+                    nwdBtDevConnected = false;
+                    nwdBtA2dpConnected = false;
+                    nwdBtHfpConnected = false;
+                    oemBtKnown = true;
+                    clearOemBtDisconnectedState();
+                    clearOemMediaState();
+                    callback.onCarBtTelemetryUpdated();
+                    pushOemBtMediaUpdate();
+                } else {
+                    refreshNwdStateAsync();
+                }
+                return;
+            }
             if ("com.bt.ACTION_A2DP_ESTABLISHED".equals(act)) {
                 nwdBtA2dpConnected = true;
+                nwdBtDevConnected = true;
                 oemBtKnown = true;
                 oemBtConnected = true;
                 refreshNwdStateAsync();
@@ -524,40 +600,86 @@ public final class CarStereoBridge {
             }
             if ("com.bt.ACTION_A2DP_RELEASE".equals(act)) {
                 nwdBtA2dpConnected = false;
-                oemMediaPlaying = false;
-                oemMediaTitle = "";
-                oemMediaArtist = "";
-                oemMediaAlbum = "";
-                oemMediaDurationMs = 0L;
-                oemMediaPositionMs = 0L;
+                clearOemMediaState();
                 if (!nwdBtHfpConnected) {
-                    oemBtConnected = false;
-                    oemBtBatteryPct = -1;
-                    oemBtSignalBars = -1;
+                    nwdBtDevConnected = false;
+                    clearOemBtDisconnectedState();
                 }
                 callback.onCarBtTelemetryUpdated();
                 pushOemBtMediaUpdate();
+                refreshNwdStateAsync();
                 return;
             }
-            if ("com.bt.ACTION_HFP_ESTABLISHED".equals(act)) {
+            if ("com.bt.ACTION_BT_HFP_ESTABLISHED".equals(act) || "com.bt.ACTION_HFP_ESTABLISHED".equals(act)) {
                 nwdBtHfpConnected = true;
+                nwdBtDevConnected = true;
                 oemBtKnown = true;
                 oemBtConnected = true;
                 refreshNwdStateAsync();
                 return;
             }
-            if ("com.bt.ACTION_HFP_RELEASE".equals(act)) {
+            if ("com.bt.ACTION_BT_HFP_RELEASE".equals(act) || "com.bt.ACTION_HFP_RELEASE".equals(act)) {
                 nwdBtHfpConnected = false;
                 if (!nwdBtA2dpConnected) {
-                    oemBtConnected = false;
-                    oemBtBatteryPct = -1;
-                    oemBtSignalBars = -1;
+                    nwdBtDevConnected = false;
+                    clearOemBtDisconnectedState();
+                }
+                callback.onCarBtTelemetryUpdated();
+                refreshNwdStateAsync();
+                return;
+            }
+            if ("com.bt.ACTION_AVRCP_RELEASE".equals(act)) {
+                clearOemMediaState();
+                pushOemBtMediaUpdate();
+                return;
+            }
+            if ("com.nwd.ACTION_HFP_INFO_SINK".equals(act) || "com.nwd.ACTION_A2DP_INFO_SINK".equals(act)) {
+                String dn = safeStr(intent.getStringExtra("key_hfp_info_name"));
+                if (dn.isEmpty()) dn = safeStr(intent.getStringExtra("key_a2dp_info_name"));
+                String da = normalizeMac(intent.getStringExtra("key_hfp_info_addr"));
+                if (da.isEmpty()) da = normalizeMac(intent.getStringExtra("key_a2dp_info_addr"));
+                if (!isPlaceholderBtName(dn)) {
+                    nwdBtBroadcastName = dn;
+                    if (oemBtConnected) oemBtDeviceName = dn;
+                }
+                if (!da.isEmpty() && oemBtConnected) {
+                    oemBtDeviceAddr = da;
                 }
                 callback.onCarBtTelemetryUpdated();
                 return;
             }
+            if ("com.nwd.ACTION_HFP_STATE_SINK".equals(act) || "com.nwd.ACTION_A2DP_STATE_SINK".equals(act)) {
+                refreshNwdStateAsync();
+                return;
+            }
+            if ("com.nwd.ACTION_SEND_PHONEINFO_TO_CANBUS".equals(act)) {
+                String dn = safeStr(intent.getStringExtra("extra_conn_devicename"));
+                if (!isPlaceholderBtName(dn)) {
+                    nwdBtBroadcastName = dn;
+                    if (oemBtConnected) {
+                        oemBtDeviceName = dn;
+                        callback.onCarBtTelemetryUpdated();
+                    }
+                }
+                return;
+            }
+            if ("com.nwd.ACTION_BT_SEARCH_DEVICE_SIGNAL".equals(act)) {
+                if (oemBtConnected || nwdBtA2dpConnected || nwdBtHfpConnected || nwdBtDevConnected) {
+                    Bundle sigEx = intent.getExtras();
+                    if (sigEx != null) {
+                        int sig = firstIntExtra(sigEx, Integer.MIN_VALUE, "extra_bt_device_signal", "signal", "rssi");
+                        int bars = parseSignalToBars(sig);
+                        if (bars >= 0) {
+                            oemBtSignalBars = bars;
+                            callback.onCarBtTelemetryUpdated();
+                        }
+                    }
+                }
+                return;
+            }
             if ("com.bt.ACTION_BT_MUSIC_PLAY".equals(act)) {
                 nwdBtA2dpConnected = true;
+                nwdBtDevConnected = true;
                 oemBtKnown = true;
                 oemBtConnected = true;
                 oemMediaPlaying = true;
@@ -573,6 +695,7 @@ public final class CarStereoBridge {
             }
             if ("com.bt.ACTION_AVRCP_ESTABLISHED".equals(act)) {
                 nwdBtA2dpConnected = true;
+                nwdBtDevConnected = true;
                 oemBtKnown = true;
                 oemBtConnected = true;
                 nwdBtQueryId3Async();
@@ -581,14 +704,15 @@ public final class CarStereoBridge {
             }
             if ("com.bt.ACTION_AVRCP_MUSIC_ID3".equals(act)) {
                 nwdBtA2dpConnected = true;
+                nwdBtDevConnected = true;
                 oemBtKnown = true;
                 oemBtConnected = true;
                 String t = safeStr(intent.getStringExtra("extra_avrcp_id3_title"));
                 String a = safeStr(intent.getStringExtra("extra_avrcp_id3_artist"));
                 String al = safeStr(intent.getStringExtra("extra_avrcp_id3_album"));
-                if (!t.isEmpty()) oemMediaTitle = t;
-                if (!a.isEmpty()) oemMediaArtist = a;
-                if (!al.isEmpty()) oemMediaAlbum = al;
+                if (!t.isEmpty() && !isPlaceholderBtName(t)) oemMediaTitle = t;
+                if (!a.isEmpty() && !isPlaceholderBtName(a)) oemMediaArtist = a;
+                if (!al.isEmpty() && !isPlaceholderBtName(al)) oemMediaAlbum = al;
                 oemMediaUpdateElapsedMs = SystemClock.elapsedRealtime();
                 pushOemBtMediaUpdate();
                 return;
@@ -623,12 +747,12 @@ public final class CarStereoBridge {
                     oemBtConnected = true;
                     if (dev != null) {
                         String n = safeDevName(dev);
-                        if (!n.isEmpty()) oemBtDeviceName = n;
+                        if (!isPlaceholderBtName(n)) oemBtDeviceName = n;
+                        String ma = normalizeMac(dev.getAddress());
+                        if (!ma.isEmpty()) oemBtDeviceAddr = ma;
                     }
                 } else if (st == BluetoothProfile.STATE_DISCONNECTED) {
-                    oemBtConnected = false;
-                    oemBtBatteryPct = -1;
-                    oemBtSignalBars = -1;
+                    clearOemBtDisconnectedState();
                 }
                 callback.onCarBtTelemetryUpdated();
                 pushOemBtMediaUpdate();
@@ -642,9 +766,20 @@ public final class CarStereoBridge {
                 } else if (bat > 5 && bat <= 100) {
                     oemBtBatteryPct = bat;
                 }
+                int netSt = intent.getIntExtra("android.bluetooth.headsetclient.extra.NETWORK_STATUS", -1);
+                if (netSt == 0) {
+                    oemBtSignalBars = 0;
+                }
                 int sig = intent.getIntExtra("android.bluetooth.headsetclient.extra.NETWORK_SIGNAL_STRENGTH", -1);
                 if (sig >= 0 && sig <= 5) {
                     oemBtSignalBars = mapFiveScaleToFourBars(sig);
+                }
+                BluetoothDevice agDev = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+                if (agDev != null) {
+                    String ma = normalizeMac(agDev.getAddress());
+                    if (!ma.isEmpty()) oemBtDeviceAddr = ma;
+                    String nm = safeDevName(agDev);
+                    if (oemBtDeviceName.isEmpty() && !isPlaceholderBtName(nm)) oemBtDeviceName = nm;
                 }
                 oemBtKnown = true;
                 oemBtConnected = true;
@@ -988,18 +1123,59 @@ public final class CarStereoBridge {
         }
         bgExec.execute(() -> {
             nwdBtRegisterPimCallback(bt, true);
+            boolean devConn = nwdBtCallBool(bt, TX_BT_IS_CONNECT_DEVICE);
             boolean a2dp = nwdBtCallBool(bt, TX_BT_IS_CONNECT_A2DP);
             boolean hfp = nwdBtCallBool(bt, TX_BT_IS_CONNECT_HFP);
             boolean playing = nwdBtCallBool(bt, TX_BT_IS_MUSIC_PLAYING);
-            String devName = nwdBtGetConnectedDeviceName(bt);
+            String[] devInfo = nwdBtGetConnectedDevice(bt);
+            String rawAddr = devInfo[0];
+            String normAddr = normalizeMac(rawAddr);
+            String rawName = devInfo[1];
 
+            boolean anyLink = a2dp || hfp || devConn;
+            if (!a2dp && !hfp && normAddr.isEmpty() && isPlaceholderBtName(rawName)) {
+                anyLink = false;
+            }
+
+            if (!anyLink) {
+                nwdBtDevConnected = false;
+                nwdBtA2dpConnected = false;
+                nwdBtHfpConnected = false;
+                oemBtKnown = true;
+                clearOemBtDisconnectedState();
+                clearOemMediaState();
+                callback.onCarBtTelemetryUpdated();
+                pushOemBtMediaUpdate();
+                return;
+            }
+
+            nwdBtDevConnected = devConn;
             nwdBtA2dpConnected = a2dp;
             nwdBtHfpConnected = hfp;
             oemBtKnown = true;
-            oemBtConnected = a2dp || hfp;
-            if (!devName.isEmpty()) {
-                oemBtDeviceName = devName;
+            oemBtConnected = true;
+            if (!normAddr.isEmpty()) {
+                oemBtDeviceAddr = normAddr;
             }
+
+            String resolvedName = rawName;
+            if (isPlaceholderBtName(resolvedName)) {
+                String remoteName = !rawAddr.isEmpty() ? nwdBtGetRemoteDeviceName(bt, rawAddr) : "";
+                if (remoteName.isEmpty() && !normAddr.isEmpty() && !normAddr.equals(rawAddr)) {
+                    remoteName = nwdBtGetRemoteDeviceName(bt, normAddr);
+                }
+                if (!isPlaceholderBtName(remoteName)) {
+                    resolvedName = remoteName;
+                } else if (!isPlaceholderBtName(nwdBtBroadcastName)) {
+                    resolvedName = nwdBtBroadcastName;
+                } else if (!normAddr.isEmpty() && "nobody".equalsIgnoreCase(rawName) && "nobody".equalsIgnoreCase(remoteName)) {
+                    resolvedName = rawName;
+                } else {
+                    resolvedName = "";
+                }
+            }
+            oemBtDeviceName = resolvedName;
+
             if (a2dp) {
                 oemMediaPlaying = playing;
                 nwdBtCallVoid(bt, TX_BT_QUERY_A2DP_ID3);
@@ -1012,6 +1188,25 @@ public final class CarStereoBridge {
             callback.onCarBtTelemetryUpdated();
             pushOemBtMediaUpdate();
         });
+    }
+
+    private void clearOemBtDisconnectedState() {
+        oemBtConnected = false;
+        oemBtDeviceName = "";
+        oemBtDeviceAddr = "";
+        nwdBtBroadcastName = "";
+        oemBtBatteryPct = -1;
+        oemBtSignalBars = -1;
+        nwdCallLogCaptured = false;
+    }
+
+    private void clearOemMediaState() {
+        oemMediaPlaying = false;
+        oemMediaTitle = "";
+        oemMediaArtist = "";
+        oemMediaAlbum = "";
+        oemMediaDurationMs = 0L;
+        oemMediaPositionMs = 0L;
     }
 
     private void nwdBtQueryId3Async() {
@@ -1177,11 +1372,14 @@ public final class CarStereoBridge {
     public BtSnapshot queryCarStereoBluetooth() {
         BtSnapshot out = new BtSnapshot();
 
-        // 0. Live NWD BTFeature hardware service (K2401 / K4811)
-        if (nwdBtA2dpConnected || nwdBtHfpConnected) {
+        // 0. Live NWD BTFeature hardware service (K2401 / K4811 / K2501)
+        if (nwdBtA2dpConnected || nwdBtHfpConnected || nwdBtDevConnected) {
             out.connected = true;
             if (!oemBtDeviceName.isEmpty()) {
                 out.deviceName = oemBtDeviceName;
+            }
+            if (!oemBtDeviceAddr.isEmpty()) {
+                out.deviceAddress = oemBtDeviceAddr;
             }
         }
 
@@ -1193,7 +1391,12 @@ public final class CarStereoBridge {
                     BluetoothDevice d = devs.get(0);
                     out.device = d;
                     out.connected = true;
-                    if (out.deviceName.isEmpty()) out.deviceName = safeDevName(d);
+                    String ma = normalizeMac(d.getAddress());
+                    if (!ma.isEmpty()) out.deviceAddress = ma;
+                    if (out.deviceName.isEmpty()) {
+                        String n = safeDevName(d);
+                        if (!isPlaceholderBtName(n)) out.deviceName = n;
+                    }
                     readHfpClientAgEvents(hfpClientProxy, d, out);
                 }
             } catch (Throwable ignored) {}
@@ -1207,7 +1410,15 @@ public final class CarStereoBridge {
                     BluetoothDevice d = devs.get(0);
                     out.device = d;
                     out.connected = true;
-                    if (out.deviceName.isEmpty()) out.deviceName = safeDevName(d);
+                    String ma = normalizeMac(d.getAddress());
+                    if (!ma.isEmpty()) out.deviceAddress = ma;
+                    if (out.deviceName.isEmpty()) {
+                        String n = safeDevName(d);
+                        if (!isPlaceholderBtName(n)) out.deviceName = n;
+                    }
+                    if (hfpClientProxy != null) {
+                        readHfpClientAgEvents(hfpClientProxy, d, out);
+                    }
                 }
             } catch (Throwable ignored) {}
         }
@@ -1218,6 +1429,9 @@ public final class CarStereoBridge {
             if (out.deviceName.isEmpty() && !oemBtDeviceName.isEmpty()) {
                 out.deviceName = oemBtDeviceName;
             }
+            if (out.deviceAddress.isEmpty() && !oemBtDeviceAddr.isEmpty()) {
+                out.deviceAddress = oemBtDeviceAddr;
+            }
             if (out.batteryPct < 0 && oemBtBatteryPct >= 0) {
                 out.batteryPct = oemBtBatteryPct;
             }
@@ -1226,19 +1440,58 @@ public final class CarStereoBridge {
             }
         }
 
+        // 3.5 Bridge NWD/OEM MAC address to Android BluetoothDevice for HFP AG events & hidden getBatteryLevel()
+        if (out.connected && out.device == null && !out.deviceAddress.isEmpty() && hasBluetoothPermission()) {
+            try {
+                BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+                if (adapter != null) {
+                    BluetoothDevice remote = adapter.getRemoteDevice(out.deviceAddress);
+                    if (remote != null) {
+                        out.device = remote;
+                        if (hfpClientProxy != null) {
+                            readHfpClientAgEvents(hfpClientProxy, remote, out);
+                        }
+                        if (out.batteryPct < 0) {
+                            int b = readHiddenDeviceBatteryLevel(remote);
+                            if (b >= 0) out.batteryPct = b;
+                        }
+                        if (out.deviceName.isEmpty()) {
+                            String n = safeDevName(remote);
+                            if (!isPlaceholderBtName(n)) out.deviceName = n;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+
         // 4. Probe read-only OEM SystemProperties & Settings.System/Global
-        probeOemSettingsAndProps(out);
+        //    (never override an authoritative live disconnect from NWD BTFeature / OEM broadcast!)
+        if (!(oemBtKnown && !oemBtConnected && !out.connected)) {
+            probeOemSettingsAndProps(out);
+        }
 
         // 5. Fallback: inspect ongoing notification posted by the car stereo's OEM Bluetooth Phone app
-        if (!out.connected && !activeBtPhonePkg.isEmpty()) {
+        if (!activeBtPhonePkg.isEmpty() && !(oemBtKnown && !oemBtConnected && !out.connected)) {
             CarNotificationListener.OemBtNotifInfo info =
                     CarNotificationListener.findOemBluetoothNotification(activeBtPhonePkg);
             if (info != null && info.connected) {
-                out.connected = true;
-                if (!info.deviceName.isEmpty()) {
+                if (!out.connected) {
+                    out.connected = true;
+                }
+                if (out.deviceName.isEmpty() && !isPlaceholderBtName(info.deviceName)) {
                     out.deviceName = info.deviceName;
                 }
+                if (out.batteryPct < 0 && info.batteryPct >= 0) {
+                    out.batteryPct = info.batteryPct;
+                }
             }
+        }
+
+        if (!out.connected) {
+            out.deviceName = "";
+            out.deviceAddress = "";
+            out.batteryPct = -1;
+            out.signalBars = -1;
         }
 
         return out;
@@ -1256,6 +1509,10 @@ public final class CarStereoBridge {
                 } else if (bat > 5 && bat <= 100) {
                     out.batteryPct = bat;
                 }
+                int netSt = b.getInt("android.bluetooth.headsetclient.extra.NETWORK_STATUS", -1);
+                if (netSt == 0 && out.signalBars < 0) {
+                    out.signalBars = 0;
+                }
                 int sig = b.getInt("android.bluetooth.headsetclient.extra.NETWORK_SIGNAL_STRENGTH", -1);
                 if (sig >= 0 && sig <= 5) {
                     out.signalBars = mapFiveScaleToFourBars(sig);
@@ -1265,50 +1522,21 @@ public final class CarStereoBridge {
     }
 
     private void probeOemSettingsAndProps(BtSnapshot out) {
-        String[] connKeys = {"bt_connect_state", "bt_state", "syu_bt_connect", "ts_bt_connect", "xy_bt_connect"};
+        // NOTE: Never include "bt_state" here — on NWD/OEM ROMs it is BT adapter power state (0..3), NOT connected phone!
+        String[] connKeys = {"bt_connect_state", "syu_bt_connect", "ts_bt_connect", "xy_bt_connect"};
         String[] nameKeys = {"bt_device_name", "bt_phone_name", "bt_connect_name", "syu_bt_name", "ts_bt_name"};
-        String[] batKeys = {"bt_battery", "bt_battery_level", "phone_battery"};
-        String[] sigKeys = {"bt_signal", "bt_signal_level", "phone_signal"};
+        String[] batKeys = {"bt_battery", "bt_battery_level", "phone_battery", "nwd_bt_battery", "bt_phone_battery", "syu_bt_battery"};
+        String[] sigKeys = {"bt_signal", "bt_signal_level", "phone_signal", "nwd_bt_signal", "bt_phone_signal", "syu_bt_signal"};
 
-        for (String k : connKeys) {
-            int v = readIntSetting(k, -1);
-            if (v == 1 || v == 2) {
-                out.connected = true;
-                break;
-            }
-        }
-        if (out.deviceName.isEmpty()) {
-            for (String k : nameKeys) {
-                String s = readStringSetting(k);
-                if (!s.isEmpty() && !"null".equalsIgnoreCase(s) && !"none".equalsIgnoreCase(s)) {
-                    out.deviceName = s;
+        if (!out.connected) {
+            for (String k : connKeys) {
+                int v = readIntSetting(k, -1);
+                if (v == 1 || v == 2) {
                     out.connected = true;
                     break;
                 }
             }
         }
-        if (out.connected && out.batteryPct < 0) {
-            for (String k : batKeys) {
-                int v = readIntSetting(k, -1);
-                if (v >= 0 && v <= 5) {
-                    out.batteryPct = Math.min(100, v * 20);
-                    break;
-                } else if (v > 5 && v <= 100) {
-                    out.batteryPct = v;
-                    break;
-                }
-            }
-        }
-        if (out.connected && out.signalBars < 0) {
-            for (String k : sigKeys) {
-                int v = readIntSetting(k, -1);
-                if (v >= 0 && v <= 5) {
-                    out.signalBars = mapFiveScaleToFourBars(v);
-                    break;
-                }
-            }
-        }
-
         if (!out.connected) {
             String pConn = getSystemProperty("sys.bt.connect");
             if (pConn.isEmpty()) pConn = getSystemProperty("persist.syu.bt.connect");
@@ -1316,13 +1544,53 @@ public final class CarStereoBridge {
                 out.connected = true;
             }
         }
-        if (out.deviceName.isEmpty()) {
+        // Only enrich device name, battery & signal when an active connection is confirmed!
+        // Never allow a stale/placeholder Settings string (e.g. "Nobody") to fabricate connected = true.
+        if (out.connected && out.deviceName.isEmpty()) {
+            for (String k : nameKeys) {
+                String s = readStringSetting(k);
+                if (!isPlaceholderBtName(s)) {
+                    out.deviceName = s;
+                    break;
+                }
+            }
+        }
+        if (out.connected && out.deviceName.isEmpty()) {
             String pName = getSystemProperty("sys.bt.name");
             if (pName.isEmpty()) pName = getSystemProperty("persist.syu.bt.name");
             if (pName.isEmpty()) pName = getSystemProperty("sys.fyt.bt.name");
-            if (!pName.isEmpty() && !"null".equalsIgnoreCase(pName)) {
+            if (!isPlaceholderBtName(pName)) {
                 out.deviceName = pName;
-                out.connected = true;
+            }
+        }
+        if (out.connected && out.batteryPct < 0) {
+            for (String k : batKeys) {
+                int v = readIntSetting(k, -1);
+                int pct = parseBatteryToPct(v);
+                if (pct >= 0) {
+                    out.batteryPct = pct;
+                    break;
+                }
+            }
+            if (out.batteryPct < 0) {
+                int pb = parseIntOrDefault(getSystemProperty("sys.bt.battery"), -1);
+                int pct = parseBatteryToPct(pb);
+                if (pct >= 0) out.batteryPct = pct;
+            }
+        }
+        if (out.connected && out.signalBars < 0) {
+            for (String k : sigKeys) {
+                int v = readIntSetting(k, Integer.MIN_VALUE);
+                int bars = parseSignalToBars(v);
+                if (bars >= 0) {
+                    out.signalBars = bars;
+                    break;
+                }
+            }
+            if (out.signalBars < 0) {
+                int ps = parseIntOrDefault(getSystemProperty("sys.bt.signal"), Integer.MIN_VALUE);
+                int bars = parseSignalToBars(ps);
+                if (bars >= 0) out.signalBars = bars;
             }
         }
     }
@@ -1610,7 +1878,7 @@ public final class CarStereoBridge {
         }
     }
 
-    private String nwdBtGetConnectedDeviceName(IBinder binder) {
+    private String[] nwdBtGetConnectedDevice(IBinder binder) {
         Parcel data = Parcel.obtain();
         Parcel reply = Parcel.obtain();
         try {
@@ -1620,8 +1888,27 @@ public final class CarStereoBridge {
                 if (reply.readInt() != 0) {
                     String address = safeStr(reply.readString());
                     String name = safeStr(reply.readString());
-                    return !name.isEmpty() ? name : address;
+                    return new String[]{address, name};
                 }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            data.recycle();
+            reply.recycle();
+        }
+        return new String[]{"", ""};
+    }
+
+    private String nwdBtGetRemoteDeviceName(IBinder binder, String address) {
+        if (binder == null || address == null || address.isEmpty()) return "";
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(DESC_BT_FEATURE);
+            data.writeString(address);
+            if (binder.transact(TX_BT_GET_REMOTE_NAME, data, reply, 0)) {
+                reply.readException();
+                return safeStr(reply.readString());
             }
         } catch (Throwable ignored) {
         } finally {
@@ -1637,56 +1924,56 @@ public final class CarStereoBridge {
 
     private void parseOemBtExtras(Bundle ex) {
         boolean changed = false;
-        String name = firstStringExtra(ex, "device_name", "bt_name", "dev_name", "phone_name", "remote_name", "name");
-        if (!name.isEmpty() && !"null".equalsIgnoreCase(name)) {
+        String name = firstStringExtra(ex, "extra_bt_device_name", "device_name", "bt_name", "dev_name", "phone_name", "remote_name", "name");
+        if (!isPlaceholderBtName(name)) {
             oemBtDeviceName = name;
             changed = true;
+        }
+        String addr = normalizeMac(firstStringExtra(ex, "extra_bt_device_address", "device_address", "bt_addr", "address", "mac"));
+        if (!addr.isEmpty()) {
+            oemBtDeviceAddr = addr;
         }
 
         if (ex.containsKey("connected") || ex.containsKey("bt_connected") || ex.containsKey("is_connected")) {
             boolean c = ex.getBoolean("connected",
                     ex.getBoolean("bt_connected", ex.getBoolean("is_connected", oemBtConnected)));
             oemBtKnown = true;
-            oemBtConnected = c;
             if (!c) {
-                oemBtBatteryPct = -1;
-                oemBtSignalBars = -1;
+                clearOemBtDisconnectedState();
+            } else {
+                oemBtConnected = true;
             }
             changed = true;
         } else {
             int st = firstIntExtra(ex, -1, "connect_state", "bt_state", "state", "status");
             if (st >= 0) {
                 oemBtKnown = true;
-                oemBtConnected = (st >= 1);
-                if (!oemBtConnected) {
-                    oemBtBatteryPct = -1;
-                    oemBtSignalBars = -1;
+                if (st < 1) {
+                    clearOemBtDisconnectedState();
+                } else {
+                    oemBtConnected = true;
                 }
                 changed = true;
             }
         }
 
-        int bat = firstIntExtra(ex, -1, "battery", "battery_level", "bat", "bt_battery", "phone_battery");
-        if (bat >= 0 && bat <= 5) {
-            oemBtBatteryPct = Math.min(100, bat * 20);
-            oemBtKnown = true;
-            oemBtConnected = true;
-            changed = true;
-        } else if (bat > 5 && bat <= 100) {
-            oemBtBatteryPct = bat;
+        int bat = firstIntExtra(ex, -1,
+                "extra_bt_battery", "extra_battery", "battery", "battery_level", "bat", "batt", "battchg", "bt_battery", "phone_battery");
+        int batPct = parseBatteryToPct(bat);
+        if (batPct >= 0) {
+            oemBtBatteryPct = batPct;
             oemBtKnown = true;
             oemBtConnected = true;
             changed = true;
         }
 
-        int sig = firstIntExtra(ex, Integer.MIN_VALUE, "signal", "signal_level", "sig_level", "bt_signal", "phone_signal", "rssi");
-        if (sig >= 0 && sig <= 5) {
-            oemBtSignalBars = mapFiveScaleToFourBars(sig);
-            oemBtKnown = true;
-            oemBtConnected = true;
-            changed = true;
-        } else if (sig < 0 && sig > -120) {
-            oemBtSignalBars = (sig >= -60) ? 4 : (sig >= -72 ? 3 : (sig >= -84 ? 2 : (sig >= -96 ? 1 : 0)));
+        int sig = firstIntExtra(ex, Integer.MIN_VALUE,
+                "extra_bt_signal", "extra_signal", "extra_bt_device_signal",
+                "signal", "signal_level", "sig_level", "sig", "signal_strength", "network_signal",
+                "bt_signal", "phone_signal", "rssi");
+        int sigBars = parseSignalToBars(sig);
+        if (sigBars >= 0) {
+            oemBtSignalBars = sigBars;
             oemBtKnown = true;
             oemBtConnected = true;
             changed = true;
@@ -1928,6 +2215,83 @@ public final class CarStereoBridge {
             return true;
         } catch (Throwable ignored) {
             return false;
+        }
+    }
+
+    public static boolean isPlaceholderBtName(String raw) {
+        if (raw == null) return true;
+        String s = raw.trim();
+        if (s.isEmpty()) return true;
+        String low = s.toLowerCase(Locale.US);
+        return "nobody".equals(low)
+                || "not provided".equals(low)
+                || "null".equals(low)
+                || "none".equals(low)
+                || "unknown".equals(low)
+                || "<unknown>".equals(low)
+                || "no device".equals(low)
+                || "no-device".equals(low)
+                || "no devices".equals(low)
+                || "no-devices".equals(low)
+                || "not connected".equals(low)
+                || "disconnected".equals(low)
+                || "00:00:00:00:00:00".equals(low)
+                || "ff:ff:ff:ff:ff:ff".equals(low)
+                || "000000000000".equals(low)
+                || "ffffffffffff".equals(low);
+    }
+
+    public static String normalizeMac(String raw) {
+        if (raw == null) return "";
+        StringBuilder hex = new StringBuilder(12);
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f')) {
+                hex.append(Character.toUpperCase(c));
+            } else if (c != ':' && c != '-' && c != ' ') {
+                return "";
+            }
+        }
+        if (hex.length() != 12) return "";
+        String flat = hex.toString();
+        if ("000000000000".equals(flat) || "FFFFFFFFFFFF".equals(flat)) return "";
+        return flat.substring(0, 2) + ":" + flat.substring(2, 4) + ":" + flat.substring(4, 6) + ":"
+                + flat.substring(6, 8) + ":" + flat.substring(8, 10) + ":" + flat.substring(10, 12);
+    }
+
+    public static int readHiddenDeviceBatteryLevel(BluetoothDevice dev) {
+        if (dev == null) return -1;
+        try {
+            Method m = dev.getClass().getMethod("getBatteryLevel");
+            Object res = m.invoke(dev);
+            if (res instanceof Integer) {
+                int v = (Integer) res;
+                if (v >= 0 && v <= 100) return v;
+            }
+        } catch (Throwable ignored) {}
+        return -1;
+    }
+
+    private static int parseBatteryToPct(int v) {
+        if (v >= 0 && v <= 5) return Math.min(100, v * 20);
+        if (v > 5 && v <= 100) return v;
+        return -1;
+    }
+
+    private static int parseSignalToBars(int v) {
+        if (v >= 0 && v <= 5) return mapFiveScaleToFourBars(v);
+        if (v < 0 && v > -120) {
+            return (v >= -60) ? 4 : (v >= -72 ? 3 : (v >= -84 ? 2 : (v >= -96 ? 1 : 0)));
+        }
+        return -1;
+    }
+
+    private static int parseIntOrDefault(String s, int def) {
+        if (s == null || s.isEmpty()) return def;
+        try {
+            return Integer.parseInt(s.trim());
+        } catch (Throwable ignored) {
+            return def;
         }
     }
 

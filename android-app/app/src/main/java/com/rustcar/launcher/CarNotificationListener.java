@@ -50,10 +50,12 @@ public class CarNotificationListener extends NotificationListenerService {
     public static final class OemBtNotifInfo {
         public final boolean connected;
         public final String deviceName;
+        public final int batteryPct;
 
-        public OemBtNotifInfo(boolean connected, String deviceName) {
+        public OemBtNotifInfo(boolean connected, String deviceName, int batteryPct) {
             this.connected = connected;
             this.deviceName = deviceName;
+            this.batteryPct = batteryPct;
         }
     }
 
@@ -255,8 +257,10 @@ public class CarNotificationListener extends NotificationListenerService {
                 String title = charSeqToString(n.extras.getCharSequence(Notification.EXTRA_TITLE));
                 String text = charSeqToString(n.extras.getCharSequence(Notification.EXTRA_TEXT));
                 String combined = (title + " " + text).toLowerCase(java.util.Locale.US);
-                if (combined.contains("disconnect") || combined.contains("not connect") || combined.contains("ไม่ได้เชื่อมต่อ")) {
-                    return new OemBtNotifInfo(false, "");
+                if (combined.contains("disconnect") || combined.contains("not connect")
+                        || combined.contains("no device") || combined.contains("no-device")
+                        || combined.contains("nobody") || combined.contains("ไม่ได้เชื่อมต่อ")) {
+                    return new OemBtNotifInfo(false, "", -1);
                 }
                 if (combined.contains("connect") || combined.contains("เชื่อมต่อ") || sbn.isOngoing()) {
                     String dev = !text.isEmpty() ? text : title;
@@ -265,11 +269,34 @@ public class CarNotificationListener extends NotificationListenerService {
                     } else if (dev.toLowerCase(java.util.Locale.US).startsWith("connected to ")) {
                         dev = dev.substring("connected to ".length()).trim();
                     }
-                    return new OemBtNotifInfo(true, dev);
+                    if (CarStereoBridge.isPlaceholderBtName(dev)) {
+                        return new OemBtNotifInfo(false, "", -1);
+                    }
+                    int batPct = extractBatteryPercent(title + " " + text);
+                    return new OemBtNotifInfo(true, dev, batPct);
                 }
             }
         } catch (Throwable ignored) {}
         return null;
+    }
+
+    private static int extractBatteryPercent(String text) {
+        if (text == null || text.isEmpty()) return -1;
+        int pctIdx = text.indexOf('%');
+        while (pctIdx > 0) {
+            int start = pctIdx - 1;
+            while (start >= 0 && text.charAt(start) >= '0' && text.charAt(start) <= '9') {
+                start--;
+            }
+            if (start + 1 < pctIdx) {
+                try {
+                    int val = Integer.parseInt(text.substring(start + 1, pctIdx));
+                    if (val >= 0 && val <= 100) return val;
+                } catch (Throwable ignored) {}
+            }
+            pctIdx = text.indexOf('%', pctIdx + 1);
+        }
+        return -1;
     }
 
     private static Bitmap iconToBitmap(Context ctx, Icon icon) {

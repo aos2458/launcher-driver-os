@@ -1508,8 +1508,9 @@ mod tests {
     #[test]
     fn test_bluetooth_telemetry_real_battery_and_signal_state() {
         let mut engine = LauncherEngine::new(String::new());
-        // Default disconnected -> unknown (-1) for both battery and signal
+        // Default disconnected -> "No-devices" and unknown (-1) for both battery and signal
         assert!(!engine.bluetooth.connected);
+        assert_eq!(engine.bluetooth.device_name, "No-devices");
         assert_eq!(engine.bluetooth.battery_pct, -1);
         assert_eq!(engine.bluetooth.signal_bars, -1);
 
@@ -1530,17 +1531,17 @@ mod tests {
         assert_eq!(engine.bluetooth.battery_pct, -1);
         assert_eq!(engine.bluetooth.signal_bars, -1);
 
-        // Disconnecting clears stale battery & signal back to -1
-        engine.update_bluetooth(true, false, String::new(), 85, 4);
+        // Disconnecting clears stale device name (including NWD "Nobody"), battery & signal -> "No-devices"
+        engine.update_bluetooth(true, false, "Nobody".to_string(), 85, 4);
         assert!(!engine.bluetooth.connected);
-        assert_eq!(engine.bluetooth.device_name, "Not Connected");
+        assert_eq!(engine.bluetooth.device_name, "No-devices");
         assert_eq!(engine.bluetooth.battery_pct, -1);
         assert_eq!(engine.bluetooth.signal_bars, -1);
 
-        // Bluetooth disabled clears connected + telemetry
-        engine.update_bluetooth(false, true, String::new(), 90, 4);
+        // Bluetooth disabled clears connected + telemetry -> "No-devices"
+        engine.update_bluetooth(false, true, "Nobody".to_string(), 90, 4);
         assert!(!engine.bluetooth.connected);
-        assert_eq!(engine.bluetooth.device_name, "Bluetooth Off");
+        assert_eq!(engine.bluetooth.device_name, "No-devices");
         assert_eq!(engine.bluetooth.battery_pct, -1);
         assert_eq!(engine.bluetooth.signal_bars, -1);
     }

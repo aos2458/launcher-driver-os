@@ -2,6 +2,7 @@ package com.rustcar.launcher;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.bluetooth.BluetoothA2dp;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothGatt;
@@ -435,7 +436,7 @@ public final class SystemBridge {
             try {
                 dev = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
             } catch (Throwable ignored) {}
-            String addr = (dev != null && dev.getAddress() != null) ? dev.getAddress() : "";
+            String addr = (dev != null) ? CarStereoBridge.normalizeMac(dev.getAddress()) : "";
 
             if (ACTION_BT_BATTERY_CHANGED.equals(act)) {
                 int lvl = intent.getIntExtra(EXTRA_BT_BATTERY_LEVEL, -1);
@@ -445,9 +446,18 @@ public final class SystemBridge {
                 }
                 refreshBluetoothAsync();
             } else if (BluetoothHeadset.ACTION_VENDOR_SPECIFIC_HEADSET_EVENT.equals(act)) {
+                boolean updated = false;
                 int parsedBat = parseVendorHeadsetBattery(intent);
                 if (parsedBat >= 0 && !addr.isEmpty()) {
                     btBatteryByAddr.put(addr, parsedBat);
+                    updated = true;
+                }
+                int parsedSig = parseVendorHeadsetSignal(intent);
+                if (parsedSig >= 0 && !addr.isEmpty()) {
+                    btHfpSignalByAddr.put(addr, parsedSig);
+                    updated = true;
+                }
+                if (updated) {
                     refreshBluetoothAsync();
                 }
             } else if (ACTION_HFP_CLIENT_AG_EVENT.equals(act)) {
@@ -456,6 +466,9 @@ public final class SystemBridge {
                     int bLvl = intent.getIntExtra(EXTRA_HFP_CLIENT_BATTERY, -1);
                     if (bLvl >= 0 && bLvl <= 5 && !addr.isEmpty()) {
                         btBatteryByAddr.put(addr, bLvl * 20);
+                        updated = true;
+                    } else if (bLvl > 5 && bLvl <= 100 && !addr.isEmpty()) {
+                        btBatteryByAddr.put(addr, bLvl);
                         updated = true;
                     }
                 }
@@ -489,12 +502,21 @@ public final class SystemBridge {
                 closeActiveBtGatt();
                 refreshBluetoothAsync();
             } else if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(act)
-                    || ACTION_HFP_CLIENT_CONN_CHANGED.equals(act)) {
+                    || BluetoothDevice.ACTION_FOUND.equals(act)
+                    || ACTION_HFP_CLIENT_CONN_CHANGED.equals(act)
+                    || BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED.equals(act)
+                    || BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED.equals(act)) {
                 if (intent.hasExtra(BluetoothDevice.EXTRA_RSSI) && !addr.isEmpty()) {
                     short rssi = intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, Short.MIN_VALUE);
                     if (rssi > Short.MIN_VALUE && rssi < 0) {
                         btRssiSignalByAddr.put(addr, mapRssiToBars(rssi));
                     }
+                }
+                int profState = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1);
+                if (profState == BluetoothProfile.STATE_DISCONNECTED && !addr.isEmpty()) {
+                    btBatteryByAddr.remove(addr);
+                    btHfpSignalByAddr.remove(addr);
+                    btRssiSignalByAddr.remove(addr);
                 }
                 refreshBluetoothAsync();
             }
@@ -2106,8 +2128,11 @@ public final class SystemBridge {
             f.addAction(BluetoothHeadset.ACTION_VENDOR_SPECIFIC_HEADSET_EVENT);
             f.addAction(ACTION_HFP_CLIENT_AG_EVENT);
             f.addAction(ACTION_HFP_CLIENT_CONN_CHANGED);
+            f.addAction(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED);
+            f.addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED);
             f.addAction(BluetoothDevice.ACTION_ACL_CONNECTED);
             f.addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED);
+            f.addAction(BluetoothDevice.ACTION_FOUND);
             if (Build.VERSION.SDK_INT >= 33) {
                 appCtx.registerReceiver(btTelemetryReceiver, f, Context.RECEIVER_EXPORTED);
             } else {
@@ -2170,11 +2195,14 @@ public final class SystemBridge {
     @SuppressLint("MissingPermission")
     private void probeBleGattTelemetryIfNeeded(final BluetoothDevice dev) {
         if (dev == null || !isResumed || displayBlackout || !hasBluetoothConnectPermission()) return;
-        final String addr = safeStr(dev.getAddress());
+        final String addr = CarStereoBridge.normalizeMac(dev.getAddress());
         if (addr.isEmpty()) return;
 
-        int type = dev.getType();
-        if (type != BluetoothDevice.DEVICE_TYPE_LE && type != BluetoothDevice.DEVICE_TYPE_DUAL) {
+        BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+        if (adapter == null || !adapter.isEnabled()) return;
+
+        final int type = dev.getType();
+        if (type == BluetoothDevice.DEVICE_TYPE_CLASSIC) {
             return;
         }
         long now = SystemClock.elapsedRealtime();
@@ -2183,7 +2211,7 @@ public final class SystemBridge {
         if (hasBat && hasSig && addr.equals(lastGattProbeAddr) && (now - lastGattProbeMs) < 30000L) {
             return;
         }
-        if (addr.equals(lastGattProbeAddr) && (now - lastGattProbeMs) < 15000L) {
+        if (addr.equals(lastGattProbeAddr) && (now - lastGattProbeMs) < 20000L) {
             return;
         }
         lastGattProbeAddr = addr;
@@ -2193,23 +2221,37 @@ public final class SystemBridge {
             if (!isResumed || displayBlackout || !hasBluetoothConnectPermission()) return;
             closeActiveBtGatt();
             try {
+                final boolean[] doneFlags = new boolean[]{false, false}; // [0]=rssiDone, [1]=batDone
                 BluetoothGattCallback cb = new BluetoothGattCallback() {
+                    private void finishIfReady() {
+                        if (doneFlags[0] && doneFlags[1]) {
+                            closeActiveBtGatt();
+                        }
+                    }
+
                     @Override
                     public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
                         if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
-                            try { gatt.readRemoteRssi(); } catch (Throwable ignored) {}
-                            try { gatt.discoverServices(); } catch (Throwable ignored) {}
-                        } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                            boolean rssiStarted = false;
+                            try { rssiStarted = gatt.readRemoteRssi(); } catch (Throwable ignored) {}
+                            if (!rssiStarted) doneFlags[0] = true;
+                            boolean svcStarted = false;
+                            try { svcStarted = gatt.discoverServices(); } catch (Throwable ignored) {}
+                            if (!svcStarted) doneFlags[1] = true;
+                            finishIfReady();
+                        } else if (newState == BluetoothProfile.STATE_DISCONNECTED || status != BluetoothGatt.GATT_SUCCESS) {
                             closeActiveBtGatt();
                         }
                     }
 
                     @Override
                     public void onReadRemoteRssi(BluetoothGatt gatt, int rssi, int status) {
+                        doneFlags[0] = true;
                         if (status == BluetoothGatt.GATT_SUCCESS && rssi < 0) {
                             btRssiSignalByAddr.put(addr, mapRssiToBars(rssi));
                             refreshBluetoothAsync();
                         }
+                        finishIfReady();
                     }
 
                     @Override
@@ -2225,12 +2267,14 @@ public final class SystemBridge {
                                 }
                             } catch (Throwable ignored) {}
                         }
-                        closeActiveBtGatt();
+                        doneFlags[1] = true;
+                        finishIfReady();
                     }
 
                     @Override
                     @SuppressWarnings("deprecation")
                     public void onCharacteristicRead(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, int status) {
+                        doneFlags[1] = true;
                         if (status == BluetoothGatt.GATT_SUCCESS
                                 && characteristic != null
                                 && UUID_BATTERY_LEVEL_CHAR.equals(characteristic.getUuid())) {
@@ -2243,15 +2287,35 @@ public final class SystemBridge {
                                 }
                             }
                         }
-                        closeActiveBtGatt();
+                        finishIfReady();
                     }
                 };
-                activeBtGatt = dev.connectGatt(appCtx, false, cb, BluetoothDevice.TRANSPORT_LE);
+                int transport = (type == BluetoothDevice.DEVICE_TYPE_UNKNOWN)
+                        ? BluetoothDevice.TRANSPORT_AUTO
+                        : BluetoothDevice.TRANSPORT_LE;
+                activeBtGatt = dev.connectGatt(appCtx, false, cb, transport);
                 mainHandler.postDelayed(closeBtGattTimeoutRunnable, 6000L);
             } catch (Throwable ignored) {
                 closeActiveBtGatt();
             }
         });
+    }
+
+    private static int parseVendorHeadsetSignal(Intent intent) {
+        try {
+            String cmd = safeStr(intent.getStringExtra(BluetoothHeadset.EXTRA_VENDOR_SPECIFIC_HEADSET_EVENT_CMD));
+            Object[] args = (Object[]) intent.getSerializableExtra(BluetoothHeadset.EXTRA_VENDOR_SPECIFIC_HEADSET_EVENT_ARGS);
+            if (args == null || args.length < 2) return -1;
+            if ("+CIEV".equalsIgnoreCase(cmd)) {
+                int ind = toIntArg(args[0], -1);
+                int val = toIntArg(args[1], -1);
+                // Standard HFP CIEV indicator 5 = signal (0..5)
+                if (ind == 5 && val >= 0 && val <= 5) {
+                    return mapHfpSignalToBars(val);
+                }
+            }
+        } catch (Throwable ignored) {}
+        return -1;
     }
 
     private static int parseVendorHeadsetBattery(Intent intent) {
@@ -2282,6 +2346,13 @@ public final class SystemBridge {
                     if (level >= 0 && max > 0) {
                         return Math.max(0, Math.min(100, Math.round((level * 100f) / max)));
                     }
+                }
+            } else if ("+CIEV".equalsIgnoreCase(cmd)) {
+                int ind = toIntArg(args[0], -1);
+                int val = toIntArg(args[1], -1);
+                // Standard HFP CIEV indicator 7 = battchg (0..5)
+                if (ind == 7 && val >= 0 && val <= 5) {
+                    return Math.min(100, val * 20);
                 }
             }
         } catch (Throwable ignored) {}
@@ -2334,25 +2405,19 @@ public final class SystemBridge {
                         || !carStereoBridge.getActiveBtPhonePackage().isEmpty();
                 boolean connected = carBt.connected;
                 String devName = safeStr(carBt.deviceName);
+                String devAddr = CarStereoBridge.normalizeMac(carBt.deviceAddress);
                 BluetoothDevice connectedDev = carBt.device;
                 int batPct = carBt.batteryPct;
                 int sigBars = carBt.signalBars;
 
                 if (!hasPerm && !connected) {
-                    String hint = !carStereoBridge.getActiveBtPhonePackage().isEmpty()
-                            ? "Tap for Car BT"
-                            : "Tap for Bluetooth";
-                    NativeBridge.nativeUpdateBluetooth(true, false, hint, -1, -1);
+                    NativeBridge.nativeUpdateBluetooth(true, false, "No-devices", -1, -1);
                     mainHandler.post(listener::onSystemStateUpdated);
                     return;
                 }
 
                 if (adapter == null && !connected) {
-                    if (!carStereoBridge.getActiveBtPhonePackage().isEmpty()) {
-                        NativeBridge.nativeUpdateBluetooth(true, false, "Tap for Car BT", -1, -1);
-                    } else {
-                        NativeBridge.nativeUpdateBluetooth(false, false, "No Bluetooth", -1, -1);
-                    }
+                    NativeBridge.nativeUpdateBluetooth(enabled, false, "No-devices", -1, -1);
                     mainHandler.post(listener::onSystemStateUpdated);
                     return;
                 }
@@ -2388,7 +2453,11 @@ public final class SystemBridge {
                         Set<BluetoothDevice> bonded = adapter.getBondedDevices();
                         if (bonded != null) {
                             for (BluetoothDevice d : bonded) {
-                                if (isDeviceConnected(d)) {
+                                String bAddr = CarStereoBridge.normalizeMac(d.getAddress());
+                                boolean macMatch = !devAddr.isEmpty() && devAddr.equals(bAddr);
+                                boolean nameMatch = connected && !devName.isEmpty()
+                                        && devName.equalsIgnoreCase(safeStr(d.getName()));
+                                if (isDeviceConnected(d) || macMatch || nameMatch) {
                                     connectedDev = d;
                                     connected = true;
                                     break;
@@ -2396,35 +2465,54 @@ public final class SystemBridge {
                             }
                         }
                     }
+                    if (connected && connectedDev == null && !devAddr.isEmpty()) {
+                        try {
+                            connectedDev = adapter.getRemoteDevice(devAddr);
+                        } catch (Throwable ignored) {}
+                    }
 
-                    if (connectedDev != null && devName.isEmpty()) {
-                        devName = safeStr(connectedDev.getName());
-                        if (devName.isEmpty()) devName = safeStr(connectedDev.getAddress());
+                    if (connected && connectedDev != null && CarStereoBridge.isPlaceholderBtName(devName)) {
+                        String nm = safeStr(connectedDev.getName());
+                        if (!CarStereoBridge.isPlaceholderBtName(nm)) {
+                            devName = nm;
+                        }
                     }
                 }
 
-                if (connected && devName.isEmpty()) {
+                if (!connected) {
+                    NativeBridge.nativeUpdateBluetooth(enabled, false, "No-devices", -1, -1);
+                    mainHandler.post(listener::onSystemStateUpdated);
+                    return;
+                }
+
+                if (devName.isEmpty()) {
                     devName = "Phone Connected";
                 }
 
-                if (enabled && connected && connectedDev != null) {
-                    String addr = safeStr(connectedDev.getAddress());
+                String lookupAddr = (connectedDev != null)
+                        ? CarStereoBridge.normalizeMac(connectedDev.getAddress())
+                        : devAddr;
+                if (!lookupAddr.isEmpty()) {
                     if (batPct < 0) {
-                        Integer cachedBat = btBatteryByAddr.get(addr);
+                        Integer cachedBat = btBatteryByAddr.get(lookupAddr);
                         if (cachedBat != null) batPct = cachedBat;
                     }
                     if (sigBars < 0) {
-                        Integer hfpSig = btHfpSignalByAddr.get(addr);
-                        Integer rssiSig = btRssiSignalByAddr.get(addr);
+                        Integer hfpSig = btHfpSignalByAddr.get(lookupAddr);
+                        Integer rssiSig = btRssiSignalByAddr.get(lookupAddr);
                         if (hfpSig != null) sigBars = hfpSig;
                         else if (rssiSig != null) sigBars = rssiSig;
                     }
-                    if (batPct < 0 || sigBars < 0) {
-                        probeBleGattTelemetryIfNeeded(connectedDev);
-                    }
+                }
+                if (batPct < 0 && connectedDev != null) {
+                    int hiddenBat = CarStereoBridge.readHiddenDeviceBatteryLevel(connectedDev);
+                    if (hiddenBat >= 0) batPct = hiddenBat;
+                }
+                if (enabled && connectedDev != null && (batPct < 0 || sigBars < 0)) {
+                    probeBleGattTelemetryIfNeeded(connectedDev);
                 }
 
-                NativeBridge.nativeUpdateBluetooth(enabled, connected, devName, batPct, sigBars);
+                NativeBridge.nativeUpdateBluetooth(enabled, true, devName, batPct, sigBars);
                 mainHandler.post(listener::onSystemStateUpdated);
             } catch (Throwable ignored) {}
         });
