@@ -10,7 +10,7 @@ BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
 LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-รองรับอัปเดต OTA ผ่าน GitHub ในตัวแอพ (ตรวจ SHA-256 + กุญแจถาวร อัปเดตทับได้ทันที)}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-เวอร์ชัน Android ทั่วไป: อ่านแบต+สัญญาณมือถือจากตัวเครื่องตรง, ไอคอน Wi-Fi, Auto-Open ใน Settings และรองรับ GitHub OTA}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-v1.3.1: แสดงชื่ออุปกรณ์ Bluetooth ที่เชื่อมต่อจริงทันที + แตะการ์ด Bluetooth เปิดหน้าตั้งค่า Bluetooth ของเครื่องได้เลย}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-รองรับอัปเดต OTA ผ่าน GitHub ในตัวแอพ (ตรวจ SHA-256 + อัปเดตทับได้ทันที)}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"
