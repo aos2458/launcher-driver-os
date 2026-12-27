@@ -2,6 +2,7 @@ package com.rustcar.phonebridge;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.bluetooth.BluetoothAdapter;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -137,6 +138,9 @@ public final class TelemetryReader {
 
     /** Fast zero-SQLite refresh for active car keepalives (battery + cellular signal only). */
     public void refreshLightweightNow() {
+        if (!BridgeProtocol.isValidDeviceName(deviceName)) {
+            deviceName = resolvePhoneName();
+        }
         refreshBatteryNow();
         pollSignalNow();
     }
@@ -465,22 +469,67 @@ public final class TelemetryReader {
         }
     }
 
+    @SuppressLint("MissingPermission")
     private String resolvePhoneName() {
+        // 1. User's actual Bluetooth adapter name (when BLUETOOTH_CONNECT is granted)
         try {
-            String n = Settings.Global.getString(appCtx.getContentResolver(), "device_name");
-            if (n != null && !n.trim().isEmpty()) return BridgeProtocol.sanitizeDeviceName(n);
+            boolean hasBt = Build.VERSION.SDK_INT < 31
+                    || appCtx.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
+            if (hasBt) {
+                BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+                if (adapter != null) {
+                    String btName = adapter.getName();
+                    if (BridgeProtocol.isValidDeviceName(btName)) {
+                        return BridgeProtocol.sanitizeDeviceName(btName);
+                    }
+                }
+            }
         } catch (Throwable ignored) {}
+
+        // 2. HONOR / Huawei MagicOS official Device Name ("unified_device_name") + standard Android settings
+        String[] globalKeys = {"unified_device_name", "device_name"};
+        for (String key : globalKeys) {
+            try {
+                String n = Settings.Global.getString(appCtx.getContentResolver(), key);
+                if (BridgeProtocol.isValidDeviceName(n)) {
+                    return BridgeProtocol.sanitizeDeviceName(n);
+                }
+            } catch (Throwable ignored) {}
+        }
         try {
             String n = Settings.Secure.getString(appCtx.getContentResolver(), "bluetooth_name");
-            if (n != null && !n.trim().isEmpty()) return BridgeProtocol.sanitizeDeviceName(n);
+            if (BridgeProtocol.isValidDeviceName(n)) {
+                return BridgeProtocol.sanitizeDeviceName(n);
+            }
         } catch (Throwable ignored) {}
+
+        // 3. OEM marketing name system property (e.g. "HONOR 600 Lite")
+        String[] propKeys = {"ro.config.marketing_name", "persist.sys.device_name", "ro.product.marketname"};
+        for (String pk : propKeys) {
+            String v = readSystemProp(pk);
+            if (BridgeProtocol.isValidDeviceName(v)) {
+                return BridgeProtocol.sanitizeDeviceName(v);
+            }
+        }
+
+        // 4. Guaranteed non-empty Manufacturer + Model fallback
         String model = (Build.MODEL != null && !Build.MODEL.trim().isEmpty()) ? Build.MODEL.trim() : "Android Phone";
         if (Build.MANUFACTURER != null && !Build.MANUFACTURER.trim().isEmpty()) {
             String mfg = Build.MANUFACTURER.trim();
-            if (!model.toLowerCase(java.util.Locale.US).startsWith(mfg.toLowerCase(java.util.Locale.US))) {
+            if (!model.toLowerCase(Locale.US).startsWith(mfg.toLowerCase(Locale.US))) {
                 return BridgeProtocol.sanitizeDeviceName(mfg + " " + model);
             }
         }
         return BridgeProtocol.sanitizeDeviceName(model);
+    }
+
+    private static String readSystemProp(String key) {
+        try {
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            Object val = sp.getMethod("get", String.class, String.class).invoke(null, key, "");
+            return val != null ? val.toString().trim() : "";
+        } catch (Throwable ignored) {
+            return "";
+        }
     }
 }

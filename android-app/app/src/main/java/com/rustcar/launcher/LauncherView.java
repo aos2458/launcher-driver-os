@@ -134,13 +134,9 @@ public final class LauncherView extends View {
             float dt = lastTickMs > 0 ? Math.min(0.05f, Math.max(0.001f, (now - lastTickMs) / 1000f)) : 0.016f;
             lastTickMs = now;
 
-            boolean prevBanner = fState[8] > 0f;
             boolean keepGoing = NativeBridge.nativeTick(dt, now);
             drainRustActions();
             NativeBridge.nativeGetFrameState(fState, iState);
-            if (prevBanner && fState[8] <= 0f) {
-                syncFromRust();
-            }
             invalidate();
 
             if (keepGoing) {
@@ -315,9 +311,6 @@ public final class LauncherView extends View {
             bridge.loadInstalledAppsAsync();
         }
         lastSyncedOverlay = curOverlay;
-        if (fState[8] > 0f && !animScheduled) {
-            kickAnimation();
-        }
     }
 
     private static void parseSlotLine(String line, String[] pkgs, String[] labels, int idx) {

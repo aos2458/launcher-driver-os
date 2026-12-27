@@ -24,8 +24,8 @@ mkdir -p "$BUILD_OUT/res_flat" "$BUILD_OUT/gen" "$BUILD_OUT/classes" "$BUILD_OUT
     --java "$BUILD_OUT/gen" \
     --min-sdk-version 25 \
     --target-sdk-version 34 \
-    --version-code 14 \
-    --version-name "1.2.2-CarStereo" \
+    --version-code 15 \
+    --version-name "1.2.3-CarStereo" \
     --auto-add-overlay \
     "$BUILD_OUT/res_flat/resources.zip"
 

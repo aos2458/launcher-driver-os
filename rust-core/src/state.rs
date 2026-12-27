@@ -347,7 +347,6 @@ pub struct LauncherEngine {
 
     pub volume_pct: i32,
     pub volume_osd_timer: f32,
-    pub bt_connected_banner_timer: f32,
     pub toast_msg: String,
     pub toast_timer: f32,
 
@@ -395,7 +394,6 @@ impl LauncherEngine {
             gps: GpsState::default(),
             volume_pct: 50,
             volume_osd_timer: 0.0,
-            bt_connected_banner_timer: 0.0,
             toast_msg: String::new(),
             toast_timer: 0.0,
             dsp_visit_armed: true,
@@ -578,10 +576,6 @@ impl LauncherEngine {
         }
         if self.volume_osd_timer > 0.0 {
             self.volume_osd_timer = (self.volume_osd_timer - dt).max(0.0);
-            active = true;
-        }
-        if self.bt_connected_banner_timer > 0.0 {
-            self.bt_connected_banner_timer = (self.bt_connected_banner_timer - dt).max(0.0);
             active = true;
         }
 
@@ -1674,7 +1668,7 @@ impl LauncherEngine {
         if !self.bluetooth.connected {
             return "No-devices";
         }
-        if self.bt_connected_banner_timer > 0.0 || self.bluetooth.device_name.is_empty() {
+        if self.bluetooth.device_name.is_empty() {
             return "Phone Connected";
         }
         &self.bluetooth.device_name
@@ -1688,17 +1682,12 @@ impl LauncherEngine {
         battery_pct: i32,
         signal_bars: i32,
     ) {
-        let was_connected = self.bluetooth.connected;
         self.bluetooth.enabled = enabled;
         self.bluetooth.connected = enabled && connected;
         if self.bluetooth.connected {
-            if !was_connected {
-                // Show "Phone Connected" briefly (~1.5s) right on connection, then switch to real device name
-                self.bt_connected_banner_timer = 1.5;
-            }
             let trimmed = device_name.trim();
             let low = trimmed.to_ascii_lowercase();
-            let is_placeholder = trimmed.is_empty()
+            let is_junk = trimmed.is_empty()
                 || low == "nobody"
                 || low == "not provided"
                 || low == "null"
@@ -1707,13 +1696,12 @@ impl LauncherEngine {
                 || low == "no-devices"
                 || low == "no devices"
                 || low == "no device"
-                || low == "disconnected"
-                || low == "phone connected";
-            if !is_placeholder {
-                self.bluetooth.device_name = trimmed.to_string();
-            } else if !was_connected || self.bluetooth.device_name == "No-devices" {
-                self.bluetooth.device_name = String::new();
-            }
+                || low == "disconnected";
+            self.bluetooth.device_name = if is_junk {
+                "Phone Connected".to_string()
+            } else {
+                trimmed.to_string()
+            };
             self.bluetooth.battery_pct = if battery_pct < 0 {
                 -1
             } else {
@@ -1725,7 +1713,6 @@ impl LauncherEngine {
                 signal_bars.clamp(0, 4)
             };
         } else {
-            self.bt_connected_banner_timer = 0.0;
             self.bluetooth.device_name = "No-devices".to_string();
             self.bluetooth.battery_pct = -1;
             self.bluetooth.signal_bars = -1;

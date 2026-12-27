@@ -453,8 +453,11 @@ public final class SystemBridge {
     private final ConcurrentHashMap<String, Integer> btBatteryByAddr = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Integer> btHfpSignalByAddr = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Integer> btRssiSignalByAddr = new ConcurrentHashMap<>();
+    private static final long BT_CONNECTED_BANNER_MS = 1500L;
     private volatile boolean btTelemetryReceiverRegistered = false;
     private volatile boolean lastBtConnected = false;
+    private volatile long btConnectedBannerUntilMs = 0L;
+    private final Runnable btBannerEndRunnable = this::refreshBluetoothAsync;
     private volatile BluetoothProfile btHeadsetProxy;
     private volatile BluetoothProfile btA2dpProxy;
     private volatile BluetoothGatt activeBtGatt;
@@ -900,6 +903,7 @@ public final class SystemBridge {
         mainHandler.removeCallbacks(mediaProgressTicker);
         mainHandler.removeCallbacks(delayedAppsRefreshRunnable);
         mainHandler.removeCallbacks(returnToHomeIfGuardedRunnable);
+        mainHandler.removeCallbacks(btBannerEndRunnable);
         closeActiveBtGatt();
         stopWeatherSync();
         pauseLocationUpdates();
@@ -2511,6 +2515,8 @@ public final class SystemBridge {
 
                 if (!hasPerm && !connected) {
                     lastBtConnected = false;
+                    btConnectedBannerUntilMs = 0L;
+                    mainHandler.removeCallbacks(btBannerEndRunnable);
                     NativeBridge.nativeUpdateBluetooth(true, false, "No-devices", -1, -1);
                     mainHandler.post(listener::onSystemStateUpdated);
                     return;
@@ -2518,6 +2524,8 @@ public final class SystemBridge {
 
                 if (adapter == null && !connected) {
                     lastBtConnected = false;
+                    btConnectedBannerUntilMs = 0L;
+                    mainHandler.removeCallbacks(btBannerEndRunnable);
                     NativeBridge.nativeUpdateBluetooth(enabled, false, "No-devices", -1, -1);
                     mainHandler.post(listener::onSystemStateUpdated);
                     return;
@@ -2582,13 +2590,21 @@ public final class SystemBridge {
 
                 if (!connected) {
                     lastBtConnected = false;
+                    btConnectedBannerUntilMs = 0L;
+                    mainHandler.removeCallbacks(btBannerEndRunnable);
                     NativeBridge.nativeUpdateBluetooth(enabled, false, "No-devices", -1, -1);
                     mainHandler.post(listener::onSystemStateUpdated);
                     return;
                 }
 
+                long nowMono = SystemClock.elapsedRealtime();
                 boolean justConnected = !lastBtConnected;
                 lastBtConnected = true;
+                if (justConnected) {
+                    btConnectedBannerUntilMs = nowMono + BT_CONNECTED_BANNER_MS;
+                    mainHandler.removeCallbacks(btBannerEndRunnable);
+                    mainHandler.postDelayed(btBannerEndRunnable, BT_CONNECTED_BANNER_MS + 80L);
+                }
 
                 String lookupAddr = (connectedDev != null)
                         ? CarStereoBridge.normalizeMac(connectedDev.getAddress())
@@ -2620,14 +2636,16 @@ public final class SystemBridge {
                 } else if (connectedDev != null) {
                     carStereoBridge.tryPhoneBridgeStandardSpp(connectedDev);
                 }
-                if (devName.isEmpty()) {
+                if (CarStereoBridge.isPlaceholderBtName(devName)) {
                     devName = "Phone Connected";
                 }
+                // Show "Phone Connected" briefly for 1.5s on initial connect, then reveal real device name!
+                String displayBtName = (nowMono < btConnectedBannerUntilMs) ? "Phone Connected" : devName;
                 if (enabled && connectedDev != null && (batPct < 0 || sigBars < 0)) {
                     probeBleGattTelemetryIfNeeded(connectedDev);
                 }
 
-                NativeBridge.nativeUpdateBluetooth(enabled, true, devName, batPct, sigBars);
+                NativeBridge.nativeUpdateBluetooth(enabled, true, displayBtName, batPct, sigBars);
                 if (brSnap.fresh
                         && (brSnap.callType == 1 || brSnap.callType == 2)
                         && CarStereoBridge.isValidCallDisplay(brSnap.callDisplay)) {

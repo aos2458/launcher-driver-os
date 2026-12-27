@@ -63,6 +63,33 @@ public final class BridgeProtocol {
         return sb.toString().trim();
     }
 
+    public static boolean isValidDeviceName(String raw) {
+        if (raw == null) return false;
+        String s = sanitizeDeviceName(raw);
+        if (s.isEmpty()) return false;
+        String low = s.toLowerCase(java.util.Locale.US);
+        if ("null".equals(low) || "none".equals(low) || "unknown".equals(low)
+                || "<unknown>".equals(low) || "nobody".equals(low)
+                || "not provided".equals(low) || "phone connected".equals(low)
+                || "android".equals(low) || "no-devices".equals(low)
+                || "no device".equals(low) || "disconnected".equals(low)) {
+            return false;
+        }
+        // Reject raw 12-hex-digit MAC strings like AA:BB:CC:DD:EE:FF
+        int hexCount = 0;
+        boolean macCharsOnly = true;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f')) {
+                hexCount++;
+            } else if (c != ':' && c != '-' && c != ' ') {
+                macCharsOnly = false;
+                break;
+            }
+        }
+        return !(macCharsOnly && hexCount == 12);
+    }
+
     public static boolean isValidCallDisplay(String raw) {
         if (raw == null) return false;
         String s = raw.trim();

@@ -124,7 +124,7 @@ public final class MainActivity extends Activity implements BridgeService.UiList
         titleBox.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("Phone Telemetry Companion  v1.2.2");
+        sub.setText("Phone Telemetry Companion  v1.2.3");
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(13f);
         titleBox.addView(sub);

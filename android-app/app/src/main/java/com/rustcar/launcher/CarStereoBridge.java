@@ -2135,9 +2135,13 @@ public final class CarStereoBridge {
             if (binder.transact(TX_BT_GET_CONNECT_DEV, data, reply, 0)) {
                 reply.readException();
                 if (reply.readInt() != 0) {
-                    String address = safeStr(reply.readString());
-                    String name = safeStr(reply.readString());
-                    return new String[]{address, name};
+                    String first = safeStr(reply.readString());
+                    String second = safeStr(reply.readString());
+                    // Handle both (address, name) and swapped (name, address) Parcelable orders on NWD variants
+                    if (normalizeMac(first).isEmpty() && !normalizeMac(second).isEmpty()) {
+                        return new String[]{second, first};
+                    }
+                    return new String[]{first, second};
                 }
             }
         } catch (Throwable ignored) {
