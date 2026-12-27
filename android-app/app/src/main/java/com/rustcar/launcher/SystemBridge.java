@@ -60,6 +60,7 @@ import android.os.Process;
 import android.os.SystemClock;
 import android.os.UserHandle;
 import android.provider.CallLog;
+import android.provider.ContactsContract;
 import android.provider.Settings;
 import android.util.LruCache;
 import android.view.KeyEvent;
@@ -124,6 +125,7 @@ public final class SystemBridge {
 
     private final AudioManager audioManager;
     private final CarStereoBridge carStereoBridge;
+    private final LocalDeviceTelemetry localTelemetry;
     private final GitHubOtaUpdater otaUpdater;
     private final Runnable otaAutoCheckRunnable = new Runnable() {
         @Override
@@ -764,6 +766,10 @@ public final class SystemBridge {
                     NativeBridge.nativeUpdateOta(st, prog, curVer, latVer, msg);
                     listener.onSystemStateUpdated();
                 }));
+
+        this.localTelemetry = EditionConfig.IS_CAR_STEREO
+                ? null
+                : new LocalDeviceTelemetry(this.appCtx, this::refreshBluetoothAsync);
     }
 
     public void setKnownBtPackages(String btPhonePkg, String btMusicPkg) {
@@ -785,7 +791,11 @@ public final class SystemBridge {
         registerBluetoothTelemetryReceiver();
         registerWifiTrackers();
         initBluetoothProfiles();
-        carStereoBridge.start();
+        if (EditionConfig.IS_CAR_STEREO) {
+            carStereoBridge.start();
+        } else if (localTelemetry != null) {
+            localTelemetry.start(bgExec);
+        }
         ensureSessionsListenerRegistered();
         refreshMediaController();
         refreshBluetoothAsync();
@@ -802,14 +812,20 @@ public final class SystemBridge {
     public void resume() {
         isResumed = true;
         displayBlackout = false;
-        if (checkDeepSleepWakeDelta() || wasAccOrScreenOff) {
-            wasAccOrScreenOff = false;
-            armAccWakeHomeGuard();
+        if (EditionConfig.IS_CAR_STEREO) {
+            if (checkDeepSleepWakeDelta() || wasAccOrScreenOff) {
+                wasAccOrScreenOff = false;
+                armAccWakeHomeGuard();
+            }
         }
         loadInstalledAppsAsync();
-        carStereoBridge.onLauncherResume();
-        carStereoBridge.initCarSinkProfiles();
-        carStereoBridge.refreshNwdStateAsync();
+        if (EditionConfig.IS_CAR_STEREO) {
+            carStereoBridge.onLauncherResume();
+            carStereoBridge.initCarSinkProfiles();
+            carStereoBridge.refreshNwdStateAsync();
+        } else if (localTelemetry != null) {
+            bgExec.execute(localTelemetry::refreshNow);
+        }
         ensureSessionsListenerRegistered();
         refreshMediaController();
         refreshBluetoothAsync();
@@ -838,6 +854,15 @@ public final class SystemBridge {
         otaUpdater.onActivityResumed(activity);
     }
 
+    public void refreshLocalTelemetryNow() {
+        if (localTelemetry != null) {
+            bgExec.execute(() -> {
+                localTelemetry.refreshNow();
+                refreshBluetoothAsync();
+            });
+        }
+    }
+
     public void pause() {
         isResumed = false;
         mainHandler.removeCallbacks(mediaProgressTicker);
@@ -845,8 +870,13 @@ public final class SystemBridge {
         closeActiveBtGatt();
         if (!isDeviceScreenInteractive()) {
             wasAccOrScreenOff = true;
-            carStereoBridge.onLauncherPause();
+            if (EditionConfig.IS_CAR_STEREO) {
+                carStereoBridge.onLauncherPause();
+            }
             onPowerOrScreenOff();
+            return;
+        }
+        if (!EditionConfig.IS_CAR_STEREO) {
             return;
         }
         if (checkDeepSleepWakeDelta() || wasAccOrScreenOff) {
@@ -874,6 +904,7 @@ public final class SystemBridge {
     }
 
     public void armAccWakeHomeGuard() {
+        if (!EditionConfig.IS_CAR_STEREO) return;
         long now = SystemClock.elapsedRealtime();
         lastObservedDeepSleepMs = Math.max(0L, now - SystemClock.uptimeMillis());
         lastAccWakeElapsedMs = now;
@@ -908,11 +939,15 @@ public final class SystemBridge {
         if (blackout) {
             mainHandler.removeCallbacks(mediaProgressTicker);
             closeActiveBtGatt();
-            carStereoBridge.onLauncherPause();
+            if (EditionConfig.IS_CAR_STEREO) {
+                carStereoBridge.onLauncherPause();
+            }
             stopWeatherSync();
             pauseLocationUpdates();
         } else if (isDeviceScreenInteractive()) {
-            carStereoBridge.onLauncherResume();
+            if (EditionConfig.IS_CAR_STEREO) {
+                carStereoBridge.onLauncherResume();
+            }
             weatherSyncAllowed = true;
             startLocationUpdates();
             scheduleNextWeatherSync();
@@ -936,6 +971,9 @@ public final class SystemBridge {
         mainHandler.removeCallbacks(btBannerEndRunnable);
         mainHandler.removeCallbacks(otaAutoCheckRunnable);
         otaUpdater.destroy();
+        if (localTelemetry != null) {
+            localTelemetry.stop();
+        }
         closeActiveBtGatt();
         stopWeatherSync();
         pauseLocationUpdates();
@@ -1371,6 +1409,15 @@ public final class SystemBridge {
 
     public void adjustVolume(boolean up) {
         try {
+            if (!EditionConfig.IS_CAR_STEREO && audioManager != null) {
+                int dir = up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER;
+                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI);
+                int cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                int max = Math.max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                NativeBridge.nativeUpdateVolume(Math.round((cur * 100f) / max));
+                listener.onSystemStateUpdated();
+                return;
+            }
             int pct = carStereoBridge.adjustVolume(up);
             if (pct >= 0) {
                 NativeBridge.nativeUpdateVolume(pct);
@@ -2523,6 +2570,11 @@ public final class SystemBridge {
     public void refreshBluetoothAsync() {
         bgExec.execute(() -> {
             try {
+                if (!EditionConfig.IS_CAR_STEREO) {
+                    refreshStandardAndroidDeviceAndBluetooth();
+                    return;
+                }
+
                 // 1. Query Android Car Stereo Sink Profiles (HEADSET_CLIENT=16, A2DP_SINK=11) +
                 //    OEM Car Stereo Bluetooth Phone app state FIRST (works even on UART/MCU BT head units
                 //    where stock BluetoothAdapter is null or reports disabled!).
@@ -2690,6 +2742,98 @@ public final class SystemBridge {
         });
     }
 
+    /**
+     * Standard Android Edition: Battery % & Cellular Signal bars ALWAYS come directly from
+     * this phone/tablet (`LocalDeviceTelemetry`), while Bluetooth displays the connected BT
+     * audio/handsfree device name (or "No-devices" when disconnected).
+     */
+    @SuppressLint("MissingPermission")
+    private void refreshStandardAndroidDeviceAndBluetooth() {
+        int localBat = (localTelemetry != null) ? localTelemetry.getBatteryPct() : -1;
+        int localSig = (localTelemetry != null) ? localTelemetry.getSignalBars() : -1;
+
+        boolean hasPerm = hasBluetoothConnectPermission();
+        BluetoothAdapter adapter = hasPerm ? BluetoothAdapter.getDefaultAdapter() : null;
+        if (hasPerm) {
+            initBluetoothProfiles();
+        }
+
+        boolean enabled = (adapter != null && adapter.isEnabled());
+        boolean connected = false;
+        BluetoothDevice connectedDev = null;
+        String devName = "";
+
+        if (enabled && adapter != null) {
+            if (btHeadsetProxy != null) {
+                try {
+                    List<BluetoothDevice> devs = btHeadsetProxy.getConnectedDevices();
+                    if (devs != null && !devs.isEmpty()) {
+                        connectedDev = devs.get(0);
+                        connected = true;
+                    }
+                } catch (Throwable ignored) {}
+            }
+            if (connectedDev == null && btA2dpProxy != null) {
+                try {
+                    List<BluetoothDevice> devs = btA2dpProxy.getConnectedDevices();
+                    if (devs != null && !devs.isEmpty()) {
+                        connectedDev = devs.get(0);
+                        connected = true;
+                    }
+                } catch (Throwable ignored) {}
+            }
+            if (!connected) {
+                int hs = adapter.getProfileConnectionState(BluetoothProfile.HEADSET);
+                int a2dp = adapter.getProfileConnectionState(BluetoothProfile.A2DP);
+                if (hs == BluetoothProfile.STATE_CONNECTED || a2dp == BluetoothProfile.STATE_CONNECTED) {
+                    connected = true;
+                }
+            }
+            if (connectedDev == null) {
+                Set<BluetoothDevice> bonded = adapter.getBondedDevices();
+                if (bonded != null) {
+                    for (BluetoothDevice d : bonded) {
+                        if (isDeviceConnected(d)) {
+                            connectedDev = d;
+                            connected = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (connected && connectedDev != null) {
+                String nm = safeStr(connectedDev.getName());
+                if (!CarStereoBridge.isPlaceholderBtName(nm)) {
+                    devName = nm;
+                }
+            }
+        }
+
+        if (!connected) {
+            lastBtConnected = false;
+            btConnectedBannerUntilMs = 0L;
+            mainHandler.removeCallbacks(btBannerEndRunnable);
+            NativeBridge.nativeUpdateBluetooth(enabled, false, "No-devices", localBat, localSig);
+            mainHandler.post(listener::onSystemStateUpdated);
+            return;
+        }
+
+        long nowMono = SystemClock.elapsedRealtime();
+        boolean justConnected = !lastBtConnected;
+        lastBtConnected = true;
+        if (justConnected) {
+            btConnectedBannerUntilMs = nowMono + BT_CONNECTED_BANNER_MS;
+            mainHandler.removeCallbacks(btBannerEndRunnable);
+            mainHandler.postDelayed(btBannerEndRunnable, BT_CONNECTED_BANNER_MS + 80L);
+        }
+        if (CarStereoBridge.isPlaceholderBtName(devName)) {
+            devName = "Phone Connected";
+        }
+        String displayBtName = (nowMono < btConnectedBannerUntilMs) ? "Phone Connected" : devName;
+        NativeBridge.nativeUpdateBluetooth(enabled, true, displayBtName, localBat, localSig);
+        mainHandler.post(listener::onSystemStateUpdated);
+    }
+
     private static boolean isDeviceConnected(BluetoothDevice device) {
         try {
             Method m = device.getClass().getMethod("isConnected");
@@ -2703,18 +2847,20 @@ public final class SystemBridge {
     @SuppressLint("MissingPermission")
     public void refreshLastCallAsync() {
         bgExec.execute(() -> {
-            if (!lastBtConnected) {
+            if (EditionConfig.IS_CAR_STEREO && !lastBtConnected) {
                 NativeBridge.nativeUpdateLastCall("", "", 0);
                 mainHandler.post(listener::onSystemStateUpdated);
                 return;
             }
-            PhoneBridgeReceiver.Snapshot br = carStereoBridge.getPhoneBridgeSnapshot();
-            if (br.fresh
-                    && (br.callType == 1 || br.callType == 2)
-                    && CarStereoBridge.isValidCallDisplay(br.callDisplay)) {
-                NativeBridge.nativeUpdateLastCall(br.callDisplay, br.callDate, br.callType);
-                mainHandler.post(listener::onSystemStateUpdated);
-                return;
+            if (EditionConfig.IS_CAR_STEREO) {
+                PhoneBridgeReceiver.Snapshot br = carStereoBridge.getPhoneBridgeSnapshot();
+                if (br.fresh
+                        && (br.callType == 1 || br.callType == 2)
+                        && CarStereoBridge.isValidCallDisplay(br.callDisplay)) {
+                    NativeBridge.nativeUpdateLastCall(br.callDisplay, br.callDate, br.callType);
+                    mainHandler.post(listener::onSystemStateUpdated);
+                    return;
+                }
             }
             boolean found = false;
             if (appCtx.checkSelfPermission(Manifest.permission.READ_CALL_LOG)
@@ -2736,6 +2882,10 @@ public final class SystemBridge {
                             long dateMs = c.getLong(2);
                             int rawType = c.getInt(3);
                             int mappedType = (rawType == CallLog.Calls.OUTGOING_TYPE) ? 2 : 1;
+                            if ((CarStereoBridge.isPlaceholderBtName(name) || !CarStereoBridge.isValidCallDisplay(name))
+                                    && !num.isEmpty()) {
+                                name = lookupSavedContactName(num);
+                            }
                             String display = (!CarStereoBridge.isPlaceholderBtName(name) && CarStereoBridge.isValidCallDisplay(name))
                                     ? name : num;
                             if (CarStereoBridge.isValidCallDisplay(display)) {
@@ -2754,10 +2904,33 @@ public final class SystemBridge {
                     if (c != null) c.close();
                 }
             }
-            if (!found) {
+            if (!found && EditionConfig.IS_CAR_STEREO) {
                 carStereoBridge.queryOemLastCallFallback();
             }
         });
+    }
+
+    private String lookupSavedContactName(String phoneNumber) {
+        if (phoneNumber == null || phoneNumber.isEmpty()) return "";
+        if (appCtx.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            return "";
+        }
+        Cursor c = null;
+        try {
+            Uri uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(phoneNumber));
+            c = appCtx.getContentResolver().query(
+                    uri,
+                    new String[]{ContactsContract.PhoneLookup.DISPLAY_NAME},
+                    null, null, null);
+            if (c != null && c.moveToFirst()) {
+                String n = safeStr(c.getString(0));
+                if (!n.isEmpty()) return n;
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) c.close();
+        }
+        return "";
     }
 
     // -------------------------------------------------------------------------

@@ -34,6 +34,7 @@ public class CarBootWakeReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
+        if (!EditionConfig.IS_CAR_STEREO) return;
         if (context == null || intent == null || intent.getAction() == null) return;
         final Context appCtx = context.getApplicationContext();
         String act = intent.getAction();

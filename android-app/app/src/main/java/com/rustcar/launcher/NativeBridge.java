@@ -52,6 +52,8 @@ public final class NativeBridge {
 
     public static native void nativeInit(String configDir);
 
+    public static native void nativeSetDeviceTelemetryMode(boolean localDeviceTelemetry);
+
     public static native void nativeResize(float width, float height, float density);
 
     public static native void nativeSetInstalledApps(String serializedTabLines);

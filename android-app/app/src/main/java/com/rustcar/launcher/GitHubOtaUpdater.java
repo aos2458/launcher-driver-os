@@ -51,7 +51,7 @@ public final class GitHubOtaUpdater {
 
     public static final String MANIFEST_URL =
             "https://github.com/aos2458/launcher-driver-os/releases/latest/download/ota.json";
-    private static final String SECTION_KEY = "launcher";
+    private static final String SECTION_KEY = EditionConfig.OTA_SECTION_KEY;
     private static final String PREFS_NAME = "driveos_ota_prefs";
     private static final String KEY_LAST_CHECK_MS = "ota_last_check_ms";
     private static final String KEY_VERIFIED_CODE = "ota_verified_code";
@@ -502,7 +502,7 @@ public final class GitHubOtaUpdater {
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(READ_TIMEOUT_MS);
-            conn.setRequestProperty("User-Agent", "DriveOS-OTA/1.3 (Android)");
+            conn.setRequestProperty("User-Agent", EditionConfig.OTA_USER_AGENT);
             conn.setRequestProperty("Accept", "application/json, application/octet-stream");
             int code = conn.getResponseCode();
             if (code == HttpURLConnection.HTTP_OK) {

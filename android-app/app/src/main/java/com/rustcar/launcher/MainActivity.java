@@ -75,6 +75,7 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
 
         // Initialize Rust core with app's private files directory for atomic config persistence
         NativeBridge.nativeInit(getFilesDir().getAbsolutePath());
+        NativeBridge.nativeSetDeviceTelemetryMode(!EditionConfig.IS_CAR_STEREO);
 
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
@@ -86,8 +87,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
 
         registerSystemReceivers();
         systemBridge.start();
-        if (SystemClock.elapsedRealtime() < 90000L
-                || (getIntent() != null && getIntent().getBooleanExtra(CarBootWakeReceiver.EXTRA_ACC_WAKE, false))) {
+        if (EditionConfig.IS_CAR_STEREO
+                && (SystemClock.elapsedRealtime() < 90000L
+                || (getIntent() != null && getIntent().getBooleanExtra(CarBootWakeReceiver.EXTRA_ACC_WAKE, false)))) {
             systemBridge.armAccWakeHomeGuard();
         }
         requestOptionalPermissionsIfNeeded();
@@ -97,7 +99,7 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (systemBridge != null && intent != null
+        if (EditionConfig.IS_CAR_STEREO && systemBridge != null && intent != null
                 && intent.getBooleanExtra(CarBootWakeReceiver.EXTRA_ACC_WAKE, false)) {
             systemBridge.armAccWakeHomeGuard();
         }
@@ -226,6 +228,14 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         if (checkSelfPermission(Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED) {
             needed.add(Manifest.permission.READ_CALL_LOG);
         }
+        if (!EditionConfig.IS_CAR_STEREO) {
+            if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.READ_PHONE_STATE);
+            }
+            if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.READ_CONTACTS);
+            }
+        }
         if (!needed.isEmpty()) {
             try {
                 requestPermissions(needed.toArray(new String[0]), REQ_PERMISSIONS);
@@ -238,6 +248,7 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_PERMISSIONS && systemBridge != null) {
             systemBridge.startLocationUpdates();
+            systemBridge.refreshLocalTelemetryNow();
             systemBridge.refreshBluetoothAsync();
             systemBridge.refreshLastCallAsync();
         }

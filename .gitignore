@@ -3,6 +3,7 @@ rust-core/target/
 
 # Android SDK & Gradle build outputs
 build/
+build-*/
 android-app/.gradle/
 android-app/build/
 android-app/app/build/

@@ -1,12 +1,38 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+EDITION="${1:-car-stereo}"
+case "$EDITION" in
+    car-stereo)
+        IS_CAR_STEREO="true"
+        OTA_SECTION_KEY="launcher"
+        EDITION_BADGE_PREFIX="Car Stereo v"
+        OTA_USER_AGENT="DriveOS-OTA/1.3 (Android; CarStereo)"
+        VERSION_CODE=17
+        VERSION_NAME="1.3.0-CarStereo"
+        APK_FILENAME="DriveOS-Launcher-CarStereo-v1.3-android7.1+.apk"
+        ;;
+    standard)
+        IS_CAR_STEREO="false"
+        OTA_SECTION_KEY="standard"
+        EDITION_BADGE_PREFIX="Standard v"
+        OTA_USER_AGENT="DriveOS-OTA/1.3 (Android; Standard)"
+        VERSION_CODE=17
+        VERSION_NAME="1.3.0-Standard"
+        APK_FILENAME="DriveOS-Launcher-Standard-v1.3-android7.1+.apk"
+        ;;
+    *)
+        echo "Usage: $0 [car-stereo|standard]"
+        exit 1
+        ;;
+esac
+
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 RUST_DIR="$ROOT_DIR/rust-core"
 ANDROID_DIR="$ROOT_DIR/android-app"
 APP_MAIN="$ANDROID_DIR/app/src/main"
 JNI_LIBS="$APP_MAIN/jniLibs"
-BUILD_OUT="$ROOT_DIR/build"
+BUILD_OUT="$ROOT_DIR/build-$EDITION"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"
 NDK_DIR="${ANDROID_NDK_HOME:-$(ls -d "$ANDROID_SDK"/ndk/* 2>/dev/null | sort -V | tail -n 1)}"
@@ -14,40 +40,61 @@ TOOLCHAIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
 BUILD_TOOLS="$ANDROID_SDK/build-tools/35.0.0"
 PLATFORM_JAR="$ANDROID_SDK/platforms/android-35/android.jar"
 
-if [[ ! -d "$TOOLCHAIN" ]]; then
-    echo "ERROR: Android NDK LLVM toolchain not found at $TOOLCHAIN"
-    exit 1
+if [[ "${SKIP_RUST_BUILD:-0}" != "1" ]]; then
+    if [[ ! -d "$TOOLCHAIN" ]]; then
+        echo "ERROR: Android NDK LLVM toolchain not found at $TOOLCHAIN"
+        exit 1
+    fi
+
+    echo "==> Using Android NDK: $NDK_DIR"
+    mkdir -p "$JNI_LIBS/armeabi-v7a" "$JNI_LIBS/arm64-v8a" "$JNI_LIBS/x86" "$JNI_LIBS/x86_64"
+
+    # Cross-compile Rust core library for all 4 Android ABIs (Android 7.1 API 25+ with 16KB page alignment for Android 15/16!)
+    build_abi() {
+        local rust_target="$1"
+        local abi="$2"
+        local clang_linker="$3"
+        local target_env
+        target_env="$(echo "$rust_target" | tr '[:lower:]-' '[:upper:]_')"
+
+        echo "==> Building Rust native core for $abi ($rust_target)..."
+        env \
+            "CARGO_TARGET_${target_env}_LINKER=$TOOLCHAIN/$clang_linker" \
+            "CARGO_TARGET_${target_env}_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384" \
+            cargo build --manifest-path "$RUST_DIR/Cargo.toml" --release --target "$rust_target"
+
+        cp "$RUST_DIR/target/$rust_target/release/libcarlauncher.so" "$JNI_LIBS/$abi/libcarlauncher.so"
+        ls -lh "$JNI_LIBS/$abi/libcarlauncher.so"
+    }
+
+    build_abi "armv7-linux-androideabi" "armeabi-v7a" "armv7a-linux-androideabi25-clang"
+    build_abi "aarch64-linux-android"   "arm64-v8a"   "aarch64-linux-android25-clang"
+    build_abi "i686-linux-android"      "x86"         "i686-linux-android25-clang"
+    build_abi "x86_64-linux-android"    "x86_64"      "x86_64-linux-android25-clang"
+else
+    echo "==> Reusing prebuilt 4-ABI Rust libraries for edition: $EDITION"
+    for abi in armeabi-v7a arm64-v8a x86 x86_64; do
+        test -f "$JNI_LIBS/$abi/libcarlauncher.so"
+    done
 fi
 
-echo "==> Using Android NDK: $NDK_DIR"
-mkdir -p "$JNI_LIBS/armeabi-v7a" "$JNI_LIBS/arm64-v8a" "$JNI_LIBS/x86" "$JNI_LIBS/x86_64"
-
-# Cross-compile Rust core library for all 4 Android ABIs (Android 7.1 API 25+ with 16KB page alignment for Android 15/16!)
-build_abi() {
-    local rust_target="$1"
-    local abi="$2"
-    local clang_linker="$3"
-    local target_env
-    target_env="$(echo "$rust_target" | tr '[:lower:]-' '[:upper:]_')"
-
-    echo "==> Building Rust native core for $abi ($rust_target)..."
-    env \
-        "CARGO_TARGET_${target_env}_LINKER=$TOOLCHAIN/$clang_linker" \
-        "CARGO_TARGET_${target_env}_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384" \
-        cargo build --manifest-path "$RUST_DIR/Cargo.toml" --release --target "$rust_target"
-
-    cp "$RUST_DIR/target/$rust_target/release/libcarlauncher.so" "$JNI_LIBS/$abi/libcarlauncher.so"
-    ls -lh "$JNI_LIBS/$abi/libcarlauncher.so"
-}
-
-build_abi "armv7-linux-androideabi" "armeabi-v7a" "armv7a-linux-androideabi25-clang"
-build_abi "aarch64-linux-android"   "arm64-v8a"   "aarch64-linux-android25-clang"
-build_abi "i686-linux-android"      "x86"         "i686-linux-android25-clang"
-build_abi "x86_64-linux-android"    "x86_64"      "x86_64-linux-android25-clang"
-
-echo "==> Packaging APK with official Android SDK Build Tools (zero bloat, minSdk 25 -> targetSdk 34)..."
+echo "==> Packaging $APK_FILENAME ($VERSION_NAME, code $VERSION_CODE, minSdk 25 -> targetSdk 34)..."
 rm -rf "$BUILD_OUT"
-mkdir -p "$BUILD_OUT/res_flat" "$BUILD_OUT/gen" "$BUILD_OUT/classes" "$BUILD_OUT/dex" "$BUILD_OUT/stage"
+mkdir -p "$BUILD_OUT/res_flat" "$BUILD_OUT/gen/com/rustcar/launcher" "$BUILD_OUT/classes" "$BUILD_OUT/dex" "$BUILD_OUT/stage"
+
+# 0. Generate compile-time EditionConfig.java (zero source mutation, identical to Android BuildConfig)
+cat > "$BUILD_OUT/gen/com/rustcar/launcher/EditionConfig.java" <<EOF
+package com.rustcar.launcher;
+
+public final class EditionConfig {
+    public static final boolean IS_CAR_STEREO = ${IS_CAR_STEREO};
+    public static final String OTA_SECTION_KEY = "${OTA_SECTION_KEY}";
+    public static final String EDITION_BADGE_PREFIX = "${EDITION_BADGE_PREFIX}";
+    public static final String OTA_USER_AGENT = "${OTA_USER_AGENT}";
+
+    private EditionConfig() {}
+}
+EOF
 
 # 1. Compile Android XML resources
 "$BUILD_TOOLS/aapt2" compile --dir "$APP_MAIN/res" -o "$BUILD_OUT/res_flat/resources.zip"
@@ -60,8 +107,8 @@ mkdir -p "$BUILD_OUT/res_flat" "$BUILD_OUT/gen" "$BUILD_OUT/classes" "$BUILD_OUT
     --java "$BUILD_OUT/gen" \
     --min-sdk-version 25 \
     --target-sdk-version 34 \
-    --version-code 17 \
-    --version-name "1.3.0-CarStereo" \
+    --version-code "$VERSION_CODE" \
+    --version-name "$VERSION_NAME" \
     --auto-add-overlay \
     "$BUILD_OUT/res_flat/resources.zip"
 
@@ -123,7 +170,7 @@ if ! keytool -list -keystore "$KEYSTORE" -storepass "$KS_PASS" -alias "$KEY_ALIA
     fi
 fi
 
-FINAL_APK="$ROOT_DIR/DriveOS-Launcher-CarStereo-v1.3-android7.1+.apk"
+FINAL_APK="$ROOT_DIR/$APK_FILENAME"
 "$BUILD_TOOLS/apksigner" sign \
     --ks "$KEYSTORE" \
     --ks-key-alias "$KEY_ALIAS" \
@@ -135,9 +182,9 @@ FINAL_APK="$ROOT_DIR/DriveOS-Launcher-CarStereo-v1.3-android7.1+.apk"
     --out "$FINAL_APK" \
     "$BUILD_OUT/aligned.apk"
 
-echo "==> Verifying APK signature and alignment..."
+echo "==> Verifying APK signature and alignment ($EDITION)..."
 "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$FINAL_APK"
 "$BUILD_TOOLS/zipalign" -c -P 16 4 "$FINAL_APK" && echo "16KB page alignment: VERIFIED OK"
 
-echo "==> Build complete!"
+echo "==> Build complete: $FINAL_APK"
 ls -lh "$FINAL_APK"

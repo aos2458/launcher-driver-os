@@ -58,6 +58,15 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeInit(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeSetDeviceTelemetryMode(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    local_device_telemetry: jboolean,
+) {
+    with_engine(|e| e.set_device_telemetry_mode(local_device_telemetry != JNI_FALSE));
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeResize(
     _env: *mut JNIEnv,
     _class: jclass,
@@ -2040,5 +2049,37 @@ mod tests {
             "Downloading...".to_string(),
         );
         assert_eq!(engine.ota.progress, 100);
+    }
+
+    #[test]
+    fn test_standard_edition_local_device_battery_signal_and_call_when_bt_off() {
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1280.0, 720.0, 1.5);
+        engine.set_device_telemetry_mode(true);
+
+        // Even with BT completely disconnected, Standard Edition keeps local phone battery % & cellular signal bars
+        engine.update_bluetooth(true, false, String::new(), 84, 3);
+        assert!(!engine.bluetooth.connected);
+        assert_eq!(engine.display_bt_name(), "No-devices");
+        assert_eq!(engine.bluetooth.battery_pct, 84);
+        assert_eq!(engine.bluetooth.signal_bars, 3);
+
+        // And local device recent call displays even when BT is off
+        engine.update_last_call("0812345678".to_string(), "27/12 18:10".to_string(), 1);
+        assert_eq!(engine.last_call.number, "0812345678");
+        assert_eq!(engine.last_call.call_type, 1);
+
+        // Connecting BT shows real BT device name while retaining local device battery & signal
+        engine.update_bluetooth(true, true, "Car Audio BT".to_string(), 83, 4);
+        assert_eq!(engine.display_bt_name(), "Car Audio BT");
+        assert_eq!(engine.bluetooth.battery_pct, 83);
+        assert_eq!(engine.bluetooth.signal_bars, 4);
+
+        // Disconnecting BT reverts BT label to "No-devices" WITHOUT wiping local battery/signal/call
+        engine.update_bluetooth(true, false, String::new(), 82, 4);
+        assert_eq!(engine.display_bt_name(), "No-devices");
+        assert_eq!(engine.bluetooth.battery_pct, 82);
+        assert_eq!(engine.bluetooth.signal_bars, 4);
+        assert_eq!(engine.last_call.number, "0812345678");
     }
 }

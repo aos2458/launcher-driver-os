@@ -88,7 +88,8 @@ jobs:
         run: |
           sed -i 's/\r$//' build_apk.sh build_phone_bridge_apk.sh scripts/generate_ota_manifest.sh
           chmod +x build_apk.sh build_phone_bridge_apk.sh scripts/generate_ota_manifest.sh
-          ./build_apk.sh
+          ./build_apk.sh car-stereo
+          SKIP_RUST_BUILD=1 ./build_apk.sh standard
           ./build_phone_bridge_apk.sh
           ./scripts/generate_ota_manifest.sh
 
@@ -96,11 +97,18 @@ jobs:
         if: always()
         run: rm -f "${RUNNER_TEMP}/driveos-release.keystore"
 
-      - name: Upload signed Launcher APK artifact
+      - name: Upload signed Car Stereo Launcher APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: DriveOS-Launcher-CarStereo-APK
           path: DriveOS-Launcher-CarStereo-v1.3-android7.1+.apk
+          if-no-files-found: error
+
+      - name: Upload signed Standard Android Launcher APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DriveOS-Launcher-Standard-APK
+          path: DriveOS-Launcher-Standard-v1.3-android7.1+.apk
           if-no-files-found: error
 
       - name: Upload signed Phone Bridge APK artifact

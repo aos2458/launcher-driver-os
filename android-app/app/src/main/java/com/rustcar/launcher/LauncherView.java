@@ -1072,11 +1072,12 @@ public final class LauncherView extends View {
         drawSmokedGlass(canvas, rTmp, rad, tileGlassGrad, 0x32FFFFFF);
 
         boolean btConnected = iState[11] == 1;
+        boolean showBatSig = !EditionConfig.IS_CAR_STEREO || btConnected;
         float c3p = c3h * 0.20f;
         float bx = rTmp.left + c3p + c3h * 0.10f;
         float by = rTmp.top + c3h * 0.35f;
         drawBluetoothGlyph(canvas, bx, by, c3h * 0.20f, btConnected ? 0xFF00ACFD : 0x6E8AA0B8);
-        drawBatteryAndSignal(canvas, bx + c3h * 0.34f, by, c3h * 0.16f, btConnected, iState[12], iState[50]);
+        drawBatteryAndSignal(canvas, bx + c3h * 0.34f, by, c3h * 0.16f, showBatSig, iState[12], iState[50]);
 
         float btTextW = Math.max(40f, rTmp.width() - c3p * 2.0f);
         textPaint.setTextAlign(Paint.Align.LEFT);
@@ -1095,7 +1096,8 @@ public final class LauncherView extends View {
         setRect(rTmp2, 128);
         drawSquarePhoneButton(canvas, rTmp2);
 
-        if (btConnected
+        boolean showCall = !EditionConfig.IS_CAR_STEREO || btConnected;
+        if (showCall
                 && (iState[13] == 1 || iState[13] == 2)
                 && CarStereoBridge.isValidCallDisplay(strSnap[6])) {
             float c4p = c3p;
@@ -2655,7 +2657,7 @@ public final class LauncherView extends View {
             float bx = rects[352] + titleW + 18f * sc;
             float bh = rTmp2.height() * 0.48f;
             otaSb.setLength(0);
-            otaSb.append("Car Stereo v");
+            otaSb.append(EditionConfig.EDITION_BADGE_PREFIX);
             if (strSnap[32] != null && !strSnap[32].isEmpty()) {
                 otaSb.append(strSnap[32]);
             } else {
@@ -2922,7 +2924,7 @@ public final class LauncherView extends View {
                 key = "Map App";
                 val = strSnap[11];
             } else {
-                key = "Car BT";
+                key = EditionConfig.IS_CAR_STEREO ? "Car BT" : "Phone App";
                 val = strSnap[30];
             }
             if (val == null || val.isEmpty()) val = "Auto";

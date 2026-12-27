@@ -378,6 +378,7 @@ pub struct LauncherEngine {
     pub last_call: CallState,
     pub gps: GpsState,
     pub ota: OtaState,
+    pub local_device_telemetry: bool,
 
     pub volume_pct: i32,
     pub volume_osd_timer: f32,
@@ -427,6 +428,7 @@ impl LauncherEngine {
             last_call: CallState::default(),
             gps: GpsState::default(),
             ota: OtaState::default(),
+            local_device_telemetry: false,
             volume_pct: 50,
             volume_osd_timer: 0.0,
             toast_msg: String::new(),
@@ -1710,6 +1712,10 @@ impl LauncherEngine {
         self.push_action(action_kind::APPLY_EQ, arg);
     }
 
+    pub fn set_device_telemetry_mode(&mut self, local_device: bool) {
+        self.local_device_telemetry = local_device;
+    }
+
     pub fn display_bt_name(&self) -> &str {
         if !self.bluetooth.connected {
             return "No-devices";
@@ -1760,9 +1766,23 @@ impl LauncherEngine {
             };
         } else {
             self.bluetooth.device_name = "No-devices".to_string();
-            self.bluetooth.battery_pct = -1;
-            self.bluetooth.signal_bars = -1;
-            self.last_call = CallState::default();
+            if self.local_device_telemetry {
+                // Standard Android Edition: Battery % & Cellular Signal come directly from this device even when BT is off
+                self.bluetooth.battery_pct = if battery_pct < 0 {
+                    -1
+                } else {
+                    battery_pct.clamp(0, 100)
+                };
+                self.bluetooth.signal_bars = if signal_bars < 0 {
+                    -1
+                } else {
+                    signal_bars.clamp(0, 4)
+                };
+            } else {
+                self.bluetooth.battery_pct = -1;
+                self.bluetooth.signal_bars = -1;
+                self.last_call = CallState::default();
+            }
         }
     }
 
@@ -1816,7 +1836,7 @@ impl LauncherEngine {
 
     pub fn update_last_call(&mut self, number: String, date_str: String, call_type: i32) {
         let trimmed = number.trim();
-        if !self.bluetooth.connected || trimmed.is_empty() {
+        if (!self.local_device_telemetry && !self.bluetooth.connected) || trimmed.is_empty() {
             self.last_call = CallState::default();
             return;
         }
