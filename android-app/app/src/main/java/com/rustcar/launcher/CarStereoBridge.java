@@ -860,6 +860,23 @@ public final class CarStereoBridge {
         return platform;
     }
 
+    public boolean isNwdPlatform() {
+        return platform == Platform.NWD
+                || nwdSettingBinder != null
+                || nwdBtBinder != null
+                || readNwdMcuVolumeSetting() >= 0;
+    }
+
+    /** Sends NWD's native hardware HOME key broadcast (extra_key_value = 20) via com.nwd.kernel. */
+    public void sendNwdHomeKey() {
+        try {
+            Intent i = new Intent("com.nwd.action.ACTION_KEY_VALUE");
+            i.putExtra("extra_key_value", (byte) 20);
+            i.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+            appCtx.sendBroadcast(i);
+        } catch (Throwable ignored) {}
+    }
+
     public void setKnownBtPackages(String btPhonePkg, String btMusicPkg) {
         if (btPhonePkg != null && !btPhonePkg.isEmpty()) {
             this.activeBtPhonePkg = btPhonePkg;

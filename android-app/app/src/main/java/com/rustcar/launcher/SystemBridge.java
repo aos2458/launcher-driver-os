@@ -16,6 +16,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.LauncherActivityInfo;
 import android.content.pm.LauncherApps;
@@ -276,8 +277,13 @@ public final class SystemBridge {
     private volatile boolean weatherSyncAllowed = true;
     private volatile boolean displayBlackout = false;
     private volatile boolean powerReceiverRegistered = false;
+    private static final long ACC_WAKE_GUARD_WINDOW_MS = 16_000L;
+    private static final long ACC_WAKE_GUARD_TICK_MS = 700L;
+    private static final int ACC_WAKE_MAX_ATTEMPTS = 12;
     private volatile boolean wasAccOrScreenOff = false;
     private volatile long accWakeGuardUntilMs = 0L;
+    private volatile long lastAccWakeElapsedMs = 0L;
+    private volatile long lastObservedDeepSleepMs = -1L;
     private volatile int accWakeReturnAttempts = 0;
     private volatile HttpURLConnection activeWeatherConn;
     private volatile long lastWeatherFetchMs = 0L;
@@ -286,11 +292,19 @@ public final class SystemBridge {
     private final Runnable returnToHomeIfGuardedRunnable = new Runnable() {
         @Override
         public void run() {
-            if (isResumed || displayBlackout) return;
+            if (displayBlackout) return;
             long now = SystemClock.elapsedRealtime();
-            if (now >= accWakeGuardUntilMs || accWakeReturnAttempts >= 4) return;
-            accWakeReturnAttempts++;
-            bringLauncherHome();
+            if (now >= accWakeGuardUntilMs || accWakeReturnAttempts >= ACC_WAKE_MAX_ATTEMPTS) {
+                return;
+            }
+            if (!isResumed) {
+                accWakeReturnAttempts++;
+                bringLauncherHome();
+            }
+            if (now + ACC_WAKE_GUARD_TICK_MS < accWakeGuardUntilMs
+                    && accWakeReturnAttempts < ACC_WAKE_MAX_ATTEMPTS) {
+                mainHandler.postDelayed(this, ACC_WAKE_GUARD_TICK_MS);
+            }
         }
     };
 
@@ -311,18 +325,20 @@ public final class SystemBridge {
         public void onReceive(Context context, Intent intent) {
             if (intent == null || intent.getAction() == null) return;
             String act = intent.getAction();
-            if ("com.nwd.action.ACTION_MCU_STATE_CHANGE".equals(act)) {
-                int st = -1;
-                Bundle ex = intent.getExtras();
-                if (ex != null && ex.containsKey("extra_mcu_state")) {
-                    Object o = ex.get("extra_mcu_state");
-                    if (o instanceof Number) st = ((Number) o).intValue();
-                }
-                if (st == 0) {
+            String low = act.toLowerCase(Locale.US);
+
+            if (CarBootWakeReceiver.ACTION_NWD_MCU_STATE.equals(act)) {
+                int st = CarBootWakeReceiver.readNwdMcuState(intent);
+                if (st < 0) return;
+                SharedPreferences prefs = appCtx.getSharedPreferences(CarBootWakeReceiver.PREFS, Context.MODE_PRIVATE);
+                int prev = prefs.getInt(CarBootWakeReceiver.KEY_MCU_STATE, 1);
+                prefs.edit().putInt(CarBootWakeReceiver.KEY_MCU_STATE, st).apply();
+                // NWD K2401/K2501/K4811 MCU states: 0 = ACC off (power down), 3 = ACC off (standby/sleep), 1 = ACC on!
+                if (st == 0 || st == 3) {
                     wasAccOrScreenOff = true;
                     onPowerOrScreenOff();
                 } else if (st == 1) {
-                    boolean fromOff = wasAccOrScreenOff;
+                    boolean fromOff = wasAccOrScreenOff || prev == 0 || prev == 3 || checkDeepSleepWakeDelta();
                     wasAccOrScreenOff = false;
                     onPowerOrScreenOn();
                     if (fromOff) {
@@ -331,22 +347,61 @@ public final class SystemBridge {
                 }
                 return;
             }
-            if ("com.nwd.ACTION_BACKGROUND_MEDIA_PLAY".equals(act)) {
-                // NWD waking BT Music / Radio after ACC ON -> keep DriveOS Home in foreground!
+
+            if (CarBootWakeReceiver.ACTION_NWD_AUTO_WAKE_STATE.equals(act)
+                    || CarBootWakeReceiver.ACTION_NWD_SYS_AUTO_WAKEUP.equals(act)
+                    || CarBootWakeReceiver.ACTION_NWD_OS_WAKE_UP.equals(act)
+                    || CarBootWakeReceiver.ACTION_NWD_INIT_FINISH.equals(act)) {
+                wasAccOrScreenOff = false;
+                appCtx.getSharedPreferences(CarBootWakeReceiver.PREFS, Context.MODE_PRIVATE)
+                        .edit().putInt(CarBootWakeReceiver.KEY_MCU_STATE, 1).apply();
+                onPowerOrScreenOn();
                 armAccWakeHomeGuard();
                 return;
             }
-            if (Intent.ACTION_SCREEN_OFF.equals(act)
+
+            if (CarBootWakeReceiver.ACTION_NWD_BG_MEDIA.equals(act)) {
+                // NWD KernelService auto-resuming BT Music (15) / MP3 (2) / Radio (8) after wake/boot
+                long now = SystemClock.elapsedRealtime();
+                if (isResumed || wasAccOrScreenOff || now < 120_000L
+                        || (lastAccWakeElapsedMs > 0L && (now - lastAccWakeElapsedMs) < 45_000L)) {
+                    extendAccWakeHomeGuard(8_000L);
+                }
+                return;
+            }
+
+            if ("com.nwd.action.ACTION_APP_IN_OUT".equals(act)) {
+                // During the post-ACC-wake window, if stock BT Music (app_id=15) steals focus, snap back fast!
+                long now = SystemClock.elapsedRealtime();
+                int appId = CarBootWakeReceiver.readNumberExtra(intent.getExtras(), "extra_app_id", -1);
+                if (appId == 15 && now < accWakeGuardUntilMs) {
+                    mainHandler.removeCallbacks(returnToHomeIfGuardedRunnable);
+                    mainHandler.postDelayed(returnToHomeIfGuardedRunnable, 200L);
+                }
+                return;
+            }
+
+            if ("com.nwd.ACTION_OS_SLEEP".equals(act)
+                    || "com.nwd.action.ACTION_MCU_POWER_OFF".equals(act)
+                    || Intent.ACTION_SCREEN_OFF.equals(act)
                     || Intent.ACTION_SHUTDOWN.equals(act)
                     || act.endsWith("QUICKBOOT_POWEROFF")
-                    || act.toLowerCase(Locale.US).contains("acc_off")
-                    || act.toLowerCase(Locale.US).contains("acc.off")) {
+                    || low.contains("acc_off")
+                    || low.contains("acc.off")
+                    || low.endsWith(".accoff")) {
                 wasAccOrScreenOff = true;
                 onPowerOrScreenOff();
             } else if (Intent.ACTION_SCREEN_ON.equals(act)
-                    || act.toLowerCase(Locale.US).contains("acc_on")
-                    || act.toLowerCase(Locale.US).contains("acc.on")) {
-                boolean fromOff = wasAccOrScreenOff;
+                    || Intent.ACTION_USER_PRESENT.equals(act)
+                    || "android.intent.action.QUICKBOOT_POWERON".equals(act)
+                    || "com.htc.intent.action.QUICKBOOT_POWERON".equals(act)
+                    || "android.intent.action.ACTION_BOOT_IPO".equals(act)
+                    || "autochips.intent.action.QB_POWERON".equals(act)
+                    || low.contains("acc_on")
+                    || low.contains("acc.on")
+                    || low.endsWith(".accon")) {
+                boolean explicitAccOn = !Intent.ACTION_SCREEN_ON.equals(act) && !Intent.ACTION_USER_PRESENT.equals(act);
+                boolean fromOff = wasAccOrScreenOff || explicitAccOn || checkDeepSleepWakeDelta();
                 wasAccOrScreenOff = false;
                 onPowerOrScreenOn();
                 if (fromOff) {
@@ -709,6 +764,10 @@ public final class SystemBridge {
     public void resume() {
         isResumed = true;
         displayBlackout = false;
+        if (checkDeepSleepWakeDelta() || wasAccOrScreenOff) {
+            wasAccOrScreenOff = false;
+            armAccWakeHomeGuard();
+        }
         loadInstalledAppsAsync();
         carStereoBridge.onLauncherResume();
         carStereoBridge.initCarSinkProfiles();
@@ -738,42 +797,60 @@ public final class SystemBridge {
             wasAccOrScreenOff = true;
             carStereoBridge.onLauncherPause();
             onPowerOrScreenOff();
-        } else if (SystemClock.elapsedRealtime() < accWakeGuardUntilMs && accWakeReturnAttempts < 4) {
-            // An OEM app (such as com.nwd.bt.music) stole focus right after ACC ON -> return cleanly to Home!
-            mainHandler.removeCallbacks(returnToHomeIfGuardedRunnable);
-            mainHandler.postDelayed(returnToHomeIfGuardedRunnable, 260L);
+            return;
         }
+        if (checkDeepSleepWakeDelta() || wasAccOrScreenOff) {
+            // Head unit just woke from ACC OFF / deep sleep and immediately pushed BT Music on top of DriveOS!
+            wasAccOrScreenOff = false;
+            armAccWakeHomeGuard();
+            return;
+        }
+        if (SystemClock.elapsedRealtime() < accWakeGuardUntilMs && accWakeReturnAttempts < ACC_WAKE_MAX_ATTEMPTS) {
+            // An OEM app (such as com.nwd.bt.music) stole focus right after ACC ON -> snap back fast!
+            mainHandler.removeCallbacks(returnToHomeIfGuardedRunnable);
+            mainHandler.postDelayed(returnToHomeIfGuardedRunnable, 200L);
+        }
+    }
+
+    /**
+     * Detects Linux/Android deep sleep (ACC OFF standby) via elapsedRealtime() - uptimeMillis() jump,
+     * catching wakes even on OEM head units that drop or rename ACC broadcasts.
+     */
+    private boolean checkDeepSleepWakeDelta() {
+        long sleepNow = Math.max(0L, SystemClock.elapsedRealtime() - SystemClock.uptimeMillis());
+        long prev = lastObservedDeepSleepMs;
+        lastObservedDeepSleepMs = sleepNow;
+        return prev >= 0L && (sleepNow - prev) >= 3_000L;
     }
 
     public void armAccWakeHomeGuard() {
         long now = SystemClock.elapsedRealtime();
-        accWakeGuardUntilMs = now + 6500L;
+        lastObservedDeepSleepMs = Math.max(0L, now - SystemClock.uptimeMillis());
+        lastAccWakeElapsedMs = now;
+        accWakeGuardUntilMs = Math.max(accWakeGuardUntilMs, now + ACC_WAKE_GUARD_WINDOW_MS);
         accWakeReturnAttempts = 0;
         mainHandler.removeCallbacks(returnToHomeIfGuardedRunnable);
-        if (!isResumed) {
-            mainHandler.postDelayed(returnToHomeIfGuardedRunnable, 300L);
-        }
-        mainHandler.postDelayed(returnToHomeIfGuardedRunnable, 1300L);
-        mainHandler.postDelayed(returnToHomeIfGuardedRunnable, 2800L);
-        mainHandler.postDelayed(returnToHomeIfGuardedRunnable, 4500L);
+        mainHandler.postDelayed(returnToHomeIfGuardedRunnable, isResumed ? 450L : 200L);
+    }
+
+    private void extendAccWakeHomeGuard(long extraMs) {
+        long now = SystemClock.elapsedRealtime();
+        lastAccWakeElapsedMs = now;
+        accWakeGuardUntilMs = Math.max(accWakeGuardUntilMs, now + extraMs);
+        accWakeReturnAttempts = Math.min(accWakeReturnAttempts, ACC_WAKE_MAX_ATTEMPTS - 4);
+        mainHandler.removeCallbacks(returnToHomeIfGuardedRunnable);
+        mainHandler.postDelayed(returnToHomeIfGuardedRunnable, isResumed ? 400L : 200L);
     }
 
     public void clearAccWakeGuard() {
         accWakeGuardUntilMs = 0L;
+        wasAccOrScreenOff = false;
+        lastObservedDeepSleepMs = Math.max(0L, SystemClock.elapsedRealtime() - SystemClock.uptimeMillis());
         mainHandler.removeCallbacks(returnToHomeIfGuardedRunnable);
     }
 
     private void bringLauncherHome() {
-        try {
-            Intent home = new Intent(appCtx, MainActivity.class);
-            home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                    | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    | Intent.FLAG_ACTIVITY_CLEAR_TOP
-                    | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-            appCtx.startActivity(home);
-        } catch (Throwable ignored) {
-            CarAccessibilityService.openHome();
-        }
+        CarBootWakeReceiver.bringDriveOsHome(appCtx, carStereoBridge.isNwdPlatform());
     }
 
     public void onDisplayBlackoutChanged(boolean blackout) {
@@ -2754,17 +2831,37 @@ public final class SystemBridge {
 
     private void registerPowerAndAccReceiver() {
         if (powerReceiverRegistered) return;
+        lastObservedDeepSleepMs = Math.max(0L, SystemClock.elapsedRealtime() - SystemClock.uptimeMillis());
         try {
             IntentFilter f = new IntentFilter();
             f.addAction(Intent.ACTION_SCREEN_OFF);
             f.addAction(Intent.ACTION_SCREEN_ON);
+            f.addAction(Intent.ACTION_USER_PRESENT);
             f.addAction(Intent.ACTION_SHUTDOWN);
             f.addAction("android.intent.action.QUICKBOOT_POWEROFF");
-            // Common OEM Android Car Head Unit ACC ON / ACC OFF broadcasts (including NWD K2401/K4811)
-            f.addAction("com.nwd.action.ACTION_MCU_STATE_CHANGE");
-            f.addAction("com.nwd.ACTION_BACKGROUND_MEDIA_PLAY");
+            f.addAction("android.intent.action.QUICKBOOT_POWERON");
+            f.addAction("com.htc.intent.action.QUICKBOOT_POWERON");
+            f.addAction("android.intent.action.ACTION_BOOT_IPO");
+            f.addAction("autochips.intent.action.QB_POWERON");
+            // NWD K2401 / K2501 / K4811 exact MCU & Wake/Sleep broadcasts
+            f.addAction(CarBootWakeReceiver.ACTION_NWD_MCU_STATE);
+            f.addAction(CarBootWakeReceiver.ACTION_NWD_AUTO_WAKE_STATE);
+            f.addAction(CarBootWakeReceiver.ACTION_NWD_SYS_AUTO_WAKEUP);
+            f.addAction(CarBootWakeReceiver.ACTION_NWD_OS_WAKE_UP);
+            f.addAction(CarBootWakeReceiver.ACTION_NWD_INIT_FINISH);
+            f.addAction(CarBootWakeReceiver.ACTION_NWD_BG_MEDIA);
+            f.addAction("com.nwd.ACTION_OS_SLEEP");
+            f.addAction("com.nwd.action.ACTION_MCU_POWER_OFF");
+            f.addAction("com.nwd.action.ACTION_APP_IN_OUT");
+            // Other Android Car Head Unit ACC ON / ACC OFF broadcasts
             f.addAction("android.intent.action.ACC_OFF");
             f.addAction("android.intent.action.ACC_ON");
+            f.addAction("com.fyt.boot.ACCON");
+            f.addAction("com.fyt.boot.ACCOFF");
+            f.addAction("com.qf.action.ACC_ON");
+            f.addAction("com.qf.action.ACC_OFF");
+            f.addAction("com.carboy.action.ACC_ON");
+            f.addAction("com.carboy.action.ACC_OFF");
             f.addAction("com.syu.ms.acc_off");
             f.addAction("com.syu.ms.acc_on");
             f.addAction("com.car.acc.off");
