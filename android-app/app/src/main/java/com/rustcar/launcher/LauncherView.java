@@ -3355,7 +3355,8 @@ public final class LauncherView extends View {
             // Section headings positioned accurately above first card of each section
             if (activeTab == 0) {
                 if (id == 100) {
-                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Appearance & Wallpaper");
+                    float hdr1Cy = (content.top + rTmp2.top - Math.max(5f, ch * 0.012f)) * 0.5f;
+                    drawSettingsSectionHeader(canvas, content.left, hdr1Cy + secFontSz * 0.34f, secFontSz, "Appearance & Wallpaper");
                 } else if (id == 200) {
                     drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Automation & Apps");
                 } else if (id == 300) {
@@ -3438,7 +3439,7 @@ public final class LauncherView extends View {
         if (strSnap[32] != null && !strSnap[32].isEmpty()) {
             otaSb.append(strSnap[32]);
         } else {
-            otaSb.append("1.3.4.h5");
+            otaSb.append("1.3.4.h6");
         }
         float bh = Math.max(26f, cardH * 0.105f);
         textPaint.setTypeface(tfBold);
@@ -3739,7 +3740,7 @@ public final class LauncherView extends View {
             return;
         }
 
-        // 2. Compact Gallery Pill on General tab header OR full action card on Display tab
+        // 2. Large Tap-Friendly Gallery Pill on General tab header OR full action card on Display tab
         if (id == 106 && activeTab == 0) {
             boolean galleryActive = (iState[5] == 6);
             float pillRad = r.height() * 0.5f;
@@ -3747,20 +3748,27 @@ public final class LauncherView extends View {
             c.drawRoundRect(r, pillRad, pillRad, fillPaint);
             fillPaint.setShader(null);
             strokePaint.setShader(null);
-            strokePaint.setColor(galleryActive ? 0xCC5CE0FF : 0x42FFFFFF);
-            strokePaint.setStrokeWidth(Math.max(1.0f, (galleryActive ? 1.35f : 1.05f) * sc));
+            strokePaint.setColor(galleryActive ? 0xE05CE0FF : 0x7264C8FF);
+            strokePaint.setStrokeWidth(Math.max(1.15f, (galleryActive ? 1.55f : 1.25f) * sc));
             c.drawRoundRect(r, pillRad, pillRad, strokePaint);
 
-            String lbl = galleryActive ? "Gallery ✓" : "+ Gallery";
-            float gIconSz = Math.max(12f, r.height() * 0.52f);
-            float gGap = Math.max(5f, r.height() * 0.16f);
+            final String lbl = galleryActive ? "Gallery ✓" : "+ Gallery";
+            float gIconSz = Math.max(16f, Math.min(r.height() * 0.54f, 30f * sc));
+            float gGap = Math.max(7f, r.height() * 0.20f);
+            float maxContentW = Math.max(40f, r.width() - Math.max(18f, r.height() * 0.55f));
+            float gTxtSz = Math.max(12.5f, Math.min(r.height() * 0.44f, 21f * sc));
             textPaint.setTypeface(tfBold);
-            textPaint.setTextSize(Math.max(10.5f, Math.min(r.height() * 0.44f, 15.5f * sc)));
+            textPaint.setTextSize(gTxtSz);
             float lblW = textPaint.measureText(lbl);
+            while (gTxtSz > 10.5f && (gIconSz + gGap + lblW) > maxContentW) {
+                gTxtSz -= 0.5f;
+                textPaint.setTextSize(gTxtSz);
+                lblW = textPaint.measureText(lbl);
+            }
             float startX = r.centerX() - (gIconSz + gGap + lblW) * 0.5f;
             drawGalleryPhotoIcon(c, startX + gIconSz * 0.5f, r.centerY(), gIconSz);
             textPaint.setTextAlign(Paint.Align.LEFT);
-            textPaint.setColor(galleryActive ? 0xFFFFFFFF : 0xFFE8F0FA);
+            textPaint.setColor(galleryActive ? 0xFFFFFFFF : 0xFFF0F6FF);
             canvasDrawCenteredText(c, lbl, startX + gIconSz + gGap, r.centerY());
             textPaint.setTypeface(tfRegular);
             return;

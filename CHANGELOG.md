@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.3.4.h6 — Hotfix: Larger Tap-Friendly Gallery Wallpaper Buttons (2026-12-28)
+- **Bigger `+ Gallery` Pill on `General` Tab (~3.5x Touch Area):** Doubled the height (`33px` on `600p`, `40px` on `720p`, `62px` on `1080p`, `70px` on `1200p`) and widened the `+ Gallery` button to `~25%` of pane width with larger photo icon, bold auto-fitted text, brighter cyan-glass rim, and optically centered `Appearance & Wallpaper` header — zero scroll and zero overlap across all resolutions.
+- **Taller `Custom Gallery Wallpaper` Card on `Display` Tab:** Increased the full-width Gallery card height (`row_h * 1.42`) for effortless single-thumb tapping (`1.3.4.h6-CarStereo` & `1.3.4.h6-Standard`, `versionCode 27`).
+
 ## v1.3.4.h5 — Hotfix: Fix Reset All Dialog UI & Add Author Credits in About (2026-12-27)
 - **Fixed Factory-Reset Dialog Button Misalignment (`rTmp4` Clobber Bug):** Resolved the UI bug in `LauncherView.drawResetConfirmDialog` where `drawRefreshCircleIcon` overwrote the shared `rTmp4` scratch rectangle before computing `btnY`, causing the `Cancel` and `Reset` buttons to render overlapping the top warning icon instead of aligning with the lower action band and Rust touch hitboxes.
 - **Proportional Modal Scaling & Background-Scroll Lock:** Updated `reset_dialog_rect()` / `reset_dialog_buttons()` (Rust + Java 1:1 mirror) to scale proportionally across all resolutions (`1024x600` to `2400x1080`) with auto-fitted description text, smooth anti-aliased scrim, background scroll blocking while the modal is open, and automatic state cleanup when leaving Settings.

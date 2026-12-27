@@ -1832,6 +1832,56 @@ mod tests {
     }
 
     #[test]
+    fn test_gallery_button_touch_target_sized_for_easy_tapping() {
+        for &(w, h, d) in &[
+            (1024.0_f32, 600.0_f32, 1.0_f32),
+            (1280.0, 720.0, 1.5),
+            (1920.0, 720.0, 1.5),
+            (1920.0, 1080.0, 2.0),
+            (2000.0, 1200.0, 2.0),
+            (2400.0, 1080.0, 2.5),
+        ] {
+            let mut engine = LauncherEngine::new(String::new());
+            engine.resize(w, h, d);
+            engine.open_overlay(state::Overlay::Settings);
+            let c = engine.settings_content_rect();
+
+            // Tab 0 (General): quick Gallery pill must be generous & effortless to tap on touchscreens
+            engine.settings_tab = 0;
+            let (gen_items, _) = engine.compute_settings_layout();
+            let gal0 = gen_items
+                .iter()
+                .find(|i| i.id == state::settings_id::BG_GALLERY)
+                .expect("Expected BG_GALLERY on General tab")
+                .rect;
+            assert!(
+                gal0.h >= 32.0 && gal0.h >= c.h * 0.075,
+                "{}x{}: General tab Gallery button too short (h={}, c.h={})",
+                w, h, gal0.h, c.h
+            );
+            assert!(
+                gal0.w >= 150.0 && gal0.w >= gal0.h * 3.4,
+                "{}x{}: General tab Gallery button too narrow (w={}, h={})",
+                w, h, gal0.w, gal0.h
+            );
+
+            // Tab 1 (Display): full-width Custom Gallery Wallpaper card must be tall & comfortable to tap
+            engine.settings_tab = 1;
+            let (disp_items, _) = engine.compute_settings_layout();
+            let gal1 = disp_items
+                .iter()
+                .find(|i| i.id == state::settings_id::BG_GALLERY)
+                .expect("Expected BG_GALLERY on Display tab")
+                .rect;
+            assert!(
+                gal1.h >= c.h * 0.115 && (gal1.w - c.w).abs() < 0.5,
+                "{}x{}: Display tab Gallery card should be tall full-width (w={}, h={}, c.h={})",
+                w, h, gal1.w, gal1.h, c.h
+            );
+        }
+    }
+
+    #[test]
     fn test_bluetooth_telemetry_real_battery_and_signal_state() {
         let mut engine = LauncherEngine::new(String::new());
         // Default disconnected -> "No-devices" and unknown (-1) for both battery and signal
