@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.2-car-stereo — Android Car Stereo Edition (2026-12-27)
+
+### Android Car Stereo Hardware Bridge (`CarStereoBridge`)
+- **MCU + AudioManager Volume Engine:** Fixed Volume `+`/`-` not changing sound on aftermarket Android car stereos by calling `adjustSuggestedStreamVolume(..., FLAG_SHOW_UI)` -> `adjustStreamVolume`/`setStreamVolume(..., FLAG_SHOW_UI)` with non-double-stepping MCU fallback (`Instrumentation` / `input keyevent` + detected-platform-only OEM MCU broadcast for FYT/SYU, Topway TS, XYAuto, Microntek/HCT, and KSW) plus live SWC/knob sync via `VOLUME_CHANGED_ACTION` and `Settings.System` observer.
+- **Car Stereo Location & Weather Sync:** Fixed 50-minute lockout after offline cold boot (`lastWeatherFetchMs` now updates only after HTTP 200 success, with a 12s retry guard and instant auto-sync via `ConnectivityManager.NetworkCallback` when Wi-Fi/4G connects); added IP-Geolocation fallback (`get.geojs.io` -> `ip-api.com`) for indoors/non-GMS units, HTTP reverse-geocode fallback (`api.bigdatacloud.net`) when `Geocoder` is missing, and transparent HTTPS->HTTP TLS fallback (`usesCleartextTraffic="true"`) for Android 7.1-9 CA stores.
+- **Native Car Stereo Bluetooth Phone, Telemetry, Call Log & BT Music:** Auto-detects 26+ OEM head-unit BT Phone & BT Music apps (`com.syu.bt`, `com.ts.bt`, `com.tw.bt`, `com.xyauto.bt`, `com.autochips.bluetooth`, `com.microntek.bluetooth`, `com.goodocom.gocsdk`, `com.hct.bt`, etc.) and adds a **Car BT** selector in **Settings -> Automation & Apps**. Queries Car Head-Unit Sink profiles (`HEADSET_CLIENT=16` with reflective `getCurrentAgEvents` phone battery & cellular signal bars, `A2DP_SINK=11`, `AVRCP_CONTROLLER=12`), OEM BT/Music broadcasts, `Settings.System/Global`, `SystemProperties`, OEM BT notifications, and OEM call-log ContentProviders; routes BT card, Quick Dial, and Phone dock taps directly to the head unit's native Car BT Phone app.
+
+### UI & Polish (Included since initial v1.2)
+- **Live Top-Left Wi-Fi Signal Indicator:** Real-time head-unit Wi-Fi signal icon in the top-left corner that opens Wi-Fi Settings on tap.
+- **Classic 2010-2018 Weather Widget:** Redesigned with static zero-CPU dimensional glossy 3D weather icons on 100% transparent smoked glass and full auto-fit typography so long weather descriptions and city names never clip.
+- **Media & EQ Polish:** Auto-fit media title/artist/album text, unified single **Save** button for `Custom 1`/`Custom 2` EQ presets, redesigned Settings overlay matching the current smoked-glass UI, and moved **Change Map App** off Page 3 into Settings so **Launch Map** spans full width.
+- **Tests & CI:** Expanded Rust core unit test suite to `21/21` passing tests; CI builds signed 4-ABI 16 KB page-aligned `DriveOS-Launcher-CarStereo-v1.2-android7.1+.apk` (`versionName 1.2-CarStereo`).
+
 ## v1.2 (2026-12-26)
 
 ### UI & Layout
