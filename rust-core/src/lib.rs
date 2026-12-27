@@ -490,6 +490,7 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetLayoutR
         push_rect(&mut v, l.eq_save_custom1_btn);
         push_rect(&mut v, l.eq_save_custom2_btn);
         push_rect(&mut v, l.wifi_status_btn);
+        push_rect(&mut v, e.settings_content_rect());
         v
     });
     write_float_array(env, out_arr, &buf)
@@ -637,6 +638,9 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetFrameSt
             // Standard Edition Over-Volume ceiling [60..62]
             e.effective_volume_max_pct(),
             e.config.over_volume_max_pct,
+            // Redesigned 7-tab Settings state [62..64]
+            e.settings_tab as i32,
+            if e.reset_all_confirm_timer > 0.0 { 1 } else { 0 },
         ];
         (f, i)
     });
@@ -910,6 +914,15 @@ mod tests {
         // Should have visible blue channel luminosity
         let max_b = rgba.chunks_exact(4).map(|p| p[2]).max().unwrap_or(0);
         assert!(max_b > 80);
+
+        bg_render::render_bg_rgba8888(&mut rgba, 64, 32, 64 * 4, BgMode::Galaxy, 0);
+        let max_r_gal = rgba.chunks_exact(4).map(|p| p[0]).max().unwrap_or(0);
+        let max_b_gal = rgba.chunks_exact(4).map(|p| p[2]).max().unwrap_or(0);
+        assert!(max_r_gal > 80 && max_b_gal > 120, "Galaxy wallpaper should emit violet-magenta energy");
+
+        let mut rgb565 = vec![0u8; 64 * 32 * 2];
+        bg_render::render_bg_rgb565(&mut rgb565, 64, 32, 64 * 2, BgMode::Galaxy, 0);
+        assert!(rgb565.iter().any(|&b| b != 0), "Galaxy RGB565 must render non-black pixels");
     }
 
     #[test]
@@ -1509,59 +1522,175 @@ mod tests {
 
     #[test]
     fn test_settings_layout_proportional_and_non_overlapping() {
-        for &(w, h, d) in &[
-            (1024.0_f32, 600.0_f32, 1.0_f32),
-            (1280.0, 720.0, 1.5),
-            (1575.0, 836.0, 2.0),
-            (1920.0, 1080.0, 2.0),
-            (2000.0, 1200.0, 2.0),
-            (2400.0, 1080.0, 2.5),
-        ] {
-            let mut engine = LauncherEngine::new(String::new());
-            engine.resize(w, h, d);
-            let c = engine.layout.modal_content;
-            let (items, total_h) = engine.compute_settings_layout();
-            assert_eq!(items.len(), 26, "{}x{}: expected 26 settings controls", w, h);
+        for &local_telem in &[false, true] {
+            for &(w, h, d) in &[
+                (1024.0_f32, 600.0_f32, 1.0_f32),
+                (1280.0, 720.0, 1.5),
+                (1586.0, 992.0, 2.0),
+                (1920.0, 1080.0, 2.0),
+                (2000.0, 1200.0, 2.0),
+                (2400.0, 1080.0, 2.5),
+            ] {
+                let mut engine = LauncherEngine::new(String::new());
+                engine.set_device_telemetry_mode(local_telem);
+                engine.resize(w, h, d);
+                engine.open_overlay(state::Overlay::Settings);
+                let shell = engine.settings_shell_rect();
+                let c = engine.settings_content_rect();
 
-            // Must fill modal_content cleanly (~88%-100% of modal height) with zero giant bottom dead void!
-            let fill_ratio = total_h / c.h;
-            assert!(
-                (0.88..=1.02).contains(&fill_ratio),
-                "{}x{}: settings fill_ratio={} should fill modal cleanly (total_h={}, c.h={})",
-                w,
-                h,
-                fill_ratio,
-                total_h,
-                c.h
-            );
+                // Verify Tab 0 (General): 7 rail tabs + 1 Reset All + 28 General controls = 36 items
+                let (items, total_h) = engine.compute_settings_layout();
+                assert_eq!(items.len(), 36, "{}x{} (std={}): expected 36 settings controls", w, h, local_telem);
 
-            // Generous clearance above Section 1, Section 2, and Section 3 for section headers (zero overlap!)
-            let bg0 = items.iter().find(|i| i.id == state::settings_id::BG_BLACK).unwrap().rect;
-            let sw0 = items.iter().find(|i| i.id == state::settings_id::SWATCH_BASE).unwrap().rect;
-            let auto_dsp = items.iter().find(|i| i.id == state::settings_id::TOGGLE_AUTO_DSP).unwrap().rect;
-            let pick_bt = items.iter().find(|i| i.id == state::settings_id::PICK_BT_PHONE_APP).unwrap().rect;
-            let edit_home = items.iter().find(|i| i.id == state::settings_id::EDIT_HOME_GRID).unwrap().rect;
+                // Must fit cleanly inside content area (~90%-101%) with ZERO scroll needed!
+                let fill_ratio = total_h / c.h;
+                assert!(
+                    (0.90..=1.01).contains(&fill_ratio),
+                    "{}x{}: settings fill_ratio={} should fit cleanly (total_h={}, c.h={})",
+                    w,
+                    h,
+                    fill_ratio,
+                    total_h,
+                    c.h
+                );
 
-            assert!(bg0.y - c.y >= c.h * 0.05, "{}x{}: section 1 header gap too tight", w, h);
-            assert!(auto_dsp.y - sw0.bottom() >= c.h * 0.075, "{}x{}: section 2 header gap too tight", w, h);
-            assert!(edit_home.y - pick_bt.bottom() >= c.h * 0.075, "{}x{}: section 3 header gap too tight", w, h);
-            assert!(bg0.h >= c.h * 0.16, "{}x{}: theme card height {} crushed on high-res", w, h, bg0.h);
-            assert!(auto_dsp.h >= c.h * 0.085, "{}x{}: action row height {} crushed on high-res", w, h, auto_dsp.h);
+                // Check all 6 wallpaper cards including Galaxy (105) + 6 swatches + Wavelet (206) + Reset All (312)
+                assert!(items.iter().any(|i| i.id == state::settings_id::BG_GALAXY));
+                assert!(items.iter().any(|i| i.id == state::settings_id::LAUNCH_WAVELET_EQ));
+                assert!(items.iter().any(|i| i.id == state::settings_id::RESET_ALL));
+                if local_telem {
+                    assert!(items.iter().any(|i| i.id == state::settings_id::CYCLE_OVER_VOLUME));
+                } else {
+                    assert!(items.iter().any(|i| i.id == state::settings_id::OPEN_PAGE2_EQ));
+                }
 
-            // Pairwise zero-overlap check across all 24 controls
-            for i in 0..items.len() {
-                let a = items[i].rect;
-                assert!(a.x >= c.x - 0.5 && a.right() <= c.right() + 0.5);
-                for j in (i + 1)..items.len() {
-                    let b = items[j].rect;
-                    let overlap = a.x < b.right() - 0.5
-                        && a.right() > b.x + 0.5
-                        && a.y < b.bottom() - 0.5
-                        && a.bottom() > b.y + 0.5;
-                    assert!(!overlap, "{}x{}: settings items {} and {} overlap", w, h, items[i].id, items[j].id);
+                // Pairwise zero-overlap check across ALL 7 category tabs!
+                for tab in 0..state::settings_id::TAB_COUNT {
+                    engine.settings_tab = tab;
+                    let (tab_items, tab_h) = engine.compute_settings_layout();
+                    assert!(
+                        tab_h <= c.h * 1.02,
+                        "{}x{} tab {}: tab_h={} exceeds viewport c.h={}",
+                        w,
+                        h,
+                        tab,
+                        tab_h,
+                        c.h
+                    );
+                    for i in 0..tab_items.len() {
+                        let a = tab_items[i].rect;
+                        assert!(
+                            a.x >= shell.x - 0.5 && a.right() <= shell.right() + 0.5
+                                && a.y >= shell.y - 0.5 && a.bottom() <= shell.bottom() + 2.0,
+                            "{}x{} tab {}: item {} outside settings shell",
+                            w,
+                            h,
+                            tab,
+                            tab_items[i].id
+                        );
+                        for j in (i + 1)..tab_items.len() {
+                            let b = tab_items[j].rect;
+                            let overlap = a.x < b.right() - 0.5
+                                && a.right() > b.x + 0.5
+                                && a.y < b.bottom() - 0.5
+                                && a.bottom() > b.y + 0.5;
+                            assert!(
+                                !overlap,
+                                "{}x{} tab {}: settings items {} and {} overlap",
+                                w,
+                                h,
+                                tab,
+                                tab_items[i].id,
+                                tab_items[j].id
+                            );
+                        }
+                    }
                 }
             }
         }
+    }
+
+    #[test]
+    fn test_settings_tabs_galaxy_wavelet_and_two_tap_reset_all() {
+        let mut engine = LauncherEngine::new(String::new());
+        engine.set_device_telemetry_mode(true);
+        engine.resize(1586.0, 992.0, 2.0);
+        engine.set_installed_apps(vec![
+            dsp_matcher::InstalledApp {
+                package_name: "com.pittvandewitt.wavelet".to_string(),
+                label: "Wavelet".to_string(),
+                is_system: false,
+            },
+            dsp_matcher::InstalledApp {
+                package_name: "com.google.android.apps.maps".to_string(),
+                label: "Maps".to_string(),
+                is_system: false,
+            },
+        ]);
+        engine.open_overlay(state::Overlay::Settings);
+        while engine.pop_action().is_some() {}
+
+        // 1. Tap Galaxy wallpaper card (105) -> sets BgMode::Galaxy & emits REBUILD_BG
+        let (items, _) = engine.compute_settings_layout();
+        let gal = items.iter().find(|i| i.id == state::settings_id::BG_GALAXY).unwrap().rect;
+        engine.on_touch(0, gal.cx(), gal.cy(), 100);
+        engine.on_touch(2, gal.cx(), gal.cy(), 140);
+        assert_eq!(engine.config.bg_mode, BgMode::Galaxy);
+        assert_eq!(engine.pop_action().unwrap().kind, state::action_kind::REBUILD_BG);
+
+        // 2. Config roundtrip preserves BgMode::Galaxy
+        let loaded = LauncherConfig::deserialize(&engine.config.serialize());
+        assert_eq!(loaded.bg_mode, BgMode::Galaxy);
+
+        // 3. Switch left rail tab to Display (401) -> exposes BG_GALLERY (106)
+        let disp_tab = items.iter().find(|i| i.id == state::settings_id::TAB_BASE + 1).unwrap().rect;
+        engine.on_touch(0, disp_tab.cx(), disp_tab.cy(), 200);
+        engine.on_touch(2, disp_tab.cx(), disp_tab.cy(), 240);
+        assert_eq!(engine.settings_tab, 1);
+        let (disp_items, _) = engine.compute_settings_layout();
+        assert!(disp_items.iter().any(|i| i.id == state::settings_id::BG_GALLERY));
+
+        // 4. Switch back to General (400), tap Wavelet (206) -> launches Wavelet directly
+        let gen_tab = items.iter().find(|i| i.id == state::settings_id::TAB_BASE).unwrap().rect;
+        engine.on_touch(0, gen_tab.cx(), gen_tab.cy(), 300);
+        engine.on_touch(2, gen_tab.cx(), gen_tab.cy(), 340);
+        assert_eq!(engine.settings_tab, 0);
+        let wav = items.iter().find(|i| i.id == state::settings_id::LAUNCH_WAVELET_EQ).unwrap().rect;
+        engine.on_touch(0, wav.cx(), wav.cy(), 400);
+        engine.on_touch(2, wav.cx(), wav.cy(), 440);
+        let w_act = engine.pop_action().expect("Expected Wavelet LAUNCH_PACKAGE");
+        assert_eq!(w_act.kind, state::action_kind::LAUNCH_PACKAGE);
+        assert_eq!(w_act.arg, "com.pittvandewitt.wavelet");
+
+        // 5. Re-open Settings, mutate settings, verify 2-tap Reset All safety confirmation
+        engine.open_overlay(state::Overlay::Settings);
+        engine.config.bg_mode = BgMode::Galaxy;
+        engine.config.auto_launch_dsp = true;
+        engine.config.use_24h = false;
+        while engine.pop_action().is_some() {}
+
+        let reset = items.iter().find(|i| i.id == state::settings_id::RESET_ALL).unwrap().rect;
+        // First tap arms confirmation without resetting yet
+        engine.on_touch(0, reset.cx(), reset.cy(), 500);
+        engine.on_touch(2, reset.cx(), reset.cy(), 540);
+        assert!(engine.reset_all_confirm_timer > 3.0);
+        assert_eq!(engine.config.bg_mode, BgMode::Galaxy);
+        assert!(engine.config.auto_launch_dsp);
+
+        // Second tap within 3.5s executes complete reset
+        engine.on_touch(0, reset.cx(), reset.cy(), 600);
+        engine.on_touch(2, reset.cx(), reset.cy(), 640);
+        assert_eq!(engine.reset_all_confirm_timer, 0.0);
+        assert_eq!(engine.config.bg_mode, BgMode::PureBlack);
+        assert!(!engine.config.auto_launch_dsp);
+        assert!(engine.config.use_24h);
+
+        // 6. Tapping bottom page dot 1 while Settings is open closes Settings & snaps to Page 2
+        let dot1 = engine.layout.page_dots[1];
+        engine.on_touch(0, dot1.cx(), dot1.cy(), 700);
+        engine.on_touch(2, dot1.cx(), dot1.cy(), 740);
+        assert_eq!(engine.overlay, state::Overlay::None);
+        assert_eq!(engine.pager.target_page, 1);
     }
 
     #[test]
@@ -2015,9 +2144,10 @@ mod tests {
             .iter()
             .find(|it| it.id == state::settings_id::OTA_UPDATE)
             .expect("OTA_UPDATE tile must exist in Settings layout");
-        assert!(ota_item.rect.w > engine.layout.modal_content.w * 0.95);
+        let sc_rect = engine.settings_content_rect();
+        assert!(ota_item.rect.w > sc_rect.w * 0.95);
         assert!(ota_item.rect.h >= 40.0);
-        assert!(total_h >= ota_item.rect.bottom() - engine.layout.modal_content.y);
+        assert!(total_h >= ota_item.rect.bottom() - sc_rect.y - 0.5);
 
         // Verify zero overlap with any other Settings tile
         for other in &items {
@@ -2116,10 +2246,10 @@ mod tests {
         assert_eq!(a_init.kind, state::action_kind::SET_OVER_VOLUME_MAX);
         assert_eq!(a_init.arg, "300");
 
-        // Standard Settings includes CYCLE_OVER_VOLUME tile (27 items) with zero overlaps
+        // Standard Settings includes CYCLE_OVER_VOLUME tile (36 items total incl. 7 rail tabs & Reset All)
         engine.open_overlay(state::Overlay::Settings);
         let (items, _) = engine.compute_settings_layout();
-        assert_eq!(items.len(), 27);
+        assert_eq!(items.len(), 36);
         let ov = items
             .iter()
             .find(|i| i.id == state::settings_id::CYCLE_OVER_VOLUME)

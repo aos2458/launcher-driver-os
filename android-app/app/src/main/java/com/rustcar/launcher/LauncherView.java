@@ -3,16 +3,21 @@ package com.rustcar.launcher;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.BlurMaskFilter;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.DashPathEffect;
 import android.graphics.LinearGradient;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
+import android.os.Build;
 import android.os.SystemClock;
 import android.text.TextPaint;
 import android.text.TextUtils;
@@ -52,6 +57,18 @@ public final class LauncherView extends View {
     private static final String[] SOLID_SWATCH_LABELS = {
             "OLED Black", "Midnight", "Gunmetal", "Burgundy", "Forest", "Indigo"
     };
+    private static final String[] SETTINGS_TAB_LABELS = {
+            "General", "Display", "Audio", "Bluetooth", "Car", "System", "About"
+    };
+    private static final String[] SETTINGS_TAB_SUBTITLES = {
+            "Customize your driving experience",
+            "Wallpapers, theme tints & format",
+            "DSP routing, equalizer & boost",
+            "Phone bridge, Bluetooth & Wi-Fi",
+            "Driving automation & home dock",
+            "Updates, permissions & defaults",
+            "System details & software version"
+    };
     private static final String[] COMPASS_DIRS = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
 
     private final SystemBridge bridge;
@@ -59,10 +76,10 @@ public final class LauncherView extends View {
     private final float density;
 
     // Pre-allocated JNI transfer buffers (0 allocations per frame)
-    private final float[] rects = new float[460];
+    private final float[] rects = new float[464];
     private final float[] fState = new float[16];
-    private final int[] iState = new int[62];
-    private final float[] settingsItems = new float[160];
+    private final int[] iState = new int[64];
+    private final float[] settingsItems = new float[240];
     private int settingsItemCount = 0;
 
     // Cached strings snapshot
@@ -81,9 +98,13 @@ public final class LauncherView extends View {
     private final Typeface tfLight;
     private final Typeface tfRegular;
     private final Typeface tfBold;
+    private final Typeface tfItalic;
+    private final Typeface tfBoldItalic;
     private final RectF rTmp = new RectF();
     private final RectF rTmp2 = new RectF();
     private final RectF rTmp3 = new RectF();
+    private final RectF rTmp4 = new RectF();
+    private final Matrix shaderMtx = new Matrix();
     private final Path pathTmp = new Path();
     private final Path eqCurvePath = new Path();
     private final StringBuilder timeSb = new StringBuilder(10);
@@ -119,6 +140,32 @@ public final class LauncherView extends View {
     private LinearGradient cloudStormGrad;
     private LinearGradient boltGlossGrad;
     private LinearGradient frostGlossGrad;
+
+    // Pre-baked Sapphire Glass Settings UI shaders & 6 procedural wallpaper preview bitmaps (0 allocs per frame)
+    private final Bitmap[] wpPreviewBmps = new Bitmap[6];
+    private LinearGradient settingsShellGrad;
+    private RadialGradient settingsTopBloomGrad;
+    private RadialGradient settingsShellTopGlowGrad;
+    private RadialGradient settingsShellLeftGlowGrad;
+    private RadialGradient settingsShellBotRightGlowGrad;
+    private LinearGradient settingsTopFlareLineGrad;
+    private LinearGradient settingsLeftRimTopGrad;
+    private LinearGradient settingsLeftRimBotGrad;
+    private LinearGradient settingsActiveTabGrad;
+    private LinearGradient settingsResetBtnGrad;
+    private LinearGradient settingsResetConfirmGrad;
+    private LinearGradient settingsCardGrad;
+    private LinearGradient settingsSwatchSelGrad;
+    private LinearGradient settingsOverVolGrad;
+    private LinearGradient settingsAmberPillGrad;
+    private LinearGradient settingsDangerGrad;
+    private LinearGradient settingsOtaBarGrad;
+    private LinearGradient settingsCheckBtnGrad;
+    private LinearGradient settingsBlueBadgeGrad;
+    private LinearGradient settingsBlueBadgeBrightGrad;
+    private LinearGradient settingsSwitchOnGrad;
+    private LinearGradient settingsSlashGrad;
+    private LinearGradient settingsHeaderDivGrad;
 
     // Viewport-proportional scale unit (h / 720f) so strokes/radii/text scale identically at any resolution
     private float sc = 1f;
@@ -157,6 +204,10 @@ public final class LauncherView extends View {
         tfLight = Typeface.create("sans-serif-light", Typeface.NORMAL);
         tfRegular = Typeface.create("sans-serif", Typeface.NORMAL);
         tfBold = Typeface.create("sans-serif", Typeface.BOLD);
+        tfItalic = Typeface.create("sans-serif", Typeface.ITALIC);
+        tfBoldItalic = Typeface.create("sans-serif", Typeface.BOLD_ITALIC);
+
+        initUnitSettingsShaders();
 
         strokePaint.setStyle(Paint.Style.STROKE);
         dashPaint.setStyle(Paint.Style.STROKE);
@@ -276,6 +327,217 @@ public final class LauncherView extends View {
         frostGlossGrad = new LinearGradient(
                 wCx - wR * 0.70f, wCy - wR * 0.80f, wCx + wR * 0.70f, wCy + wR * 0.80f,
                 new int[]{0xFFFFFFFF, 0xFFA2E6FF, 0xFF289CE0}, triStops, Shader.TileMode.CLAMP);
+
+        buildSettingsShellShadersAndPreviews();
+    }
+
+    private void initUnitSettingsShaders() {
+        // Unit [0..1] shaders positioned dynamically via shaderMtx (0 heap allocations per frame!)
+        settingsActiveTabGrad = new LinearGradient(
+                0f, 0f, 1f, 1f,
+                new int[]{0xC81C74E4, 0xD80A388C, 0xE2052058},
+                new float[]{0f, 0.56f, 1f}, Shader.TileMode.CLAMP);
+        settingsResetBtnGrad = new LinearGradient(
+                0f, 0f, 0f, 1f,
+                0xE6183056, 0xF20C1830, Shader.TileMode.CLAMP);
+        settingsResetConfirmGrad = new LinearGradient(
+                0f, 0f, 0f, 1f,
+                0xEE7A1E2E, 0xF54C101B, Shader.TileMode.CLAMP);
+        settingsCardGrad = new LinearGradient(
+                0f, 0f, 0f, 1f,
+                0xE2181D29, 0xF00F131D, Shader.TileMode.CLAMP);
+        settingsSwatchSelGrad = new LinearGradient(
+                0f, 0f, 0f, 1f,
+                0xEB142034, 0xF50D1626, Shader.TileMode.CLAMP);
+        settingsOverVolGrad = new LinearGradient(
+                0f, 0f, 1f, 0f,
+                0xE82E2112, 0xF022190F, Shader.TileMode.CLAMP);
+        settingsAmberPillGrad = new LinearGradient(
+                0f, 0f, 0f, 1f,
+                0xFFB68A2C, 0xFF86621A, Shader.TileMode.CLAMP);
+        settingsDangerGrad = new LinearGradient(
+                0f, 0f, 1f, 0f,
+                0xE6301017, 0xF0220C12, Shader.TileMode.CLAMP);
+        settingsOtaBarGrad = new LinearGradient(
+                0f, 0f, 1f, 0f,
+                new int[]{0xEB101A2C, 0xE60C1626, 0xF20E2442},
+                new float[]{0f, 0.64f, 1f}, Shader.TileMode.CLAMP);
+        settingsCheckBtnGrad = new LinearGradient(
+                0f, 0f, 0f, 1f,
+                new int[]{0xFF2A92F5, 0xFF166CD2, 0xFF0F53AE},
+                new float[]{0f, 0.56f, 1f}, Shader.TileMode.CLAMP);
+        settingsBlueBadgeGrad = new LinearGradient(
+                0f, 0f, 0f, 1f,
+                0xFF1B6DC4, 0xFF114B8E, Shader.TileMode.CLAMP);
+        settingsBlueBadgeBrightGrad = new LinearGradient(
+                0f, 0f, 0f, 1f,
+                0xFF2182E2, 0xFF145CB4, Shader.TileMode.CLAMP);
+        settingsSwitchOnGrad = new LinearGradient(
+                0f, 0f, 1f, 0f,
+                0xFF007EF5, 0xFF14A8FF, Shader.TileMode.CLAMP);
+        settingsSlashGrad = new LinearGradient(
+                0f, 0f, 0f, 1f,
+                0xFF5CE0FF, 0xFF0D92FF, Shader.TileMode.CLAMP);
+        settingsHeaderDivGrad = new LinearGradient(
+                0f, 0f, 1f, 0f,
+                new int[]{0x44486C9E, 0x704EB2FF, 0x44486C9E},
+                new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP);
+    }
+
+    private void buildSettingsShellShadersAndPreviews() {
+        float sx = rects[52], sy = rects[53], sw = Math.max(200f, rects[54]), sh = Math.max(200f, rects[55]);
+        settingsShellGrad = new LinearGradient(
+                sx, sy, sx, sy + sh,
+                new int[]{0xF7050B18, 0xFA030712, 0xFC02050D},
+                new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP);
+
+        float flareCx = sx + sw * 0.46f;
+        settingsTopBloomGrad = new RadialGradient(
+                0f, 0f, 1f,
+                new int[]{0xEAE1FEFF, 0x8538CCFF, 0x2A107EF0, 0x0A083C8C, 0x00000000},
+                new float[]{0f, 0.22f, 0.52f, 0.76f, 1f}, Shader.TileMode.CLAMP);
+        settingsTopFlareLineGrad = new LinearGradient(
+                flareCx - sw * 0.14f, sy, flareCx + sw * 0.14f, sy,
+                new int[]{0x002294FF, 0x402294FF, 0xEB58DEFF, 0xFFF2FFFF, 0xEB58DEFF, 0x402294FF, 0x002294FF},
+                new float[]{0f, 0.16f, 0.42f, 0.50f, 0.58f, 0.84f, 1f}, Shader.TileMode.CLAMP);
+        settingsShellTopGlowGrad = new RadialGradient(
+                flareCx, sy, Math.max(60f, sw * 0.34f),
+                new int[]{0x3C1C86E8, 0x1A08285A, 0x00000000},
+                new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP);
+        settingsShellLeftGlowGrad = new RadialGradient(
+                sx + sw * 0.03f, sy + sh * 0.14f, Math.max(60f, sh * 0.32f),
+                new int[]{0x421076EE, 0x16083C8C, 0x00000000},
+                new float[]{0f, 0.54f, 1f}, Shader.TileMode.CLAMP);
+        settingsShellBotRightGlowGrad = new RadialGradient(
+                sx + sw * 0.90f, sy + sh * 0.92f, Math.max(60f, sh * 0.30f),
+                new int[]{0x341056B2, 0x00000000},
+                new float[]{0f, 1f}, Shader.TileMode.CLAMP);
+        settingsLeftRimTopGrad = new LinearGradient(
+                sx, sy + sh * 0.02f, sx, sy + sh * 0.34f,
+                new int[]{0xD87ADAFF, 0x9C2CA2FF, 0x002CA2FF},
+                new float[]{0f, 0.42f, 1f}, Shader.TileMode.CLAMP);
+        settingsLeftRimBotGrad = new LinearGradient(
+                sx, sy + sh * 0.98f, sx, sy + sh * 0.72f,
+                new int[]{0xAE4EB6FF, 0x522084E8, 0x002084E8},
+                new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP);
+
+        // Build 6 procedural wallpaper preview bitmaps once (reused at 60 FPS with 0 per-frame allocs)
+        if (wpPreviewBmps[0] == null || wpPreviewBmps[0].isRecycled()) {
+            wpPreviewBmps[0] = makeSilkPreviewBitmap(0xFF01040B, 0xFF020E24, 0xFF01040B, 0xFF0B78F0, 0xFF24B8FF, 0xFF9EF2FF);
+            wpPreviewBmps[1] = makeSilkPreviewBitmap(0xFF02081C, 0xFF051846, 0xFF020618, 0xFF155BE6, 0xFF2E94FF, 0xFF92D8FF);
+            wpPreviewBmps[2] = makeCarbonPreviewBitmap();
+            wpPreviewBmps[3] = makeSilkPreviewBitmap(0xFF140206, 0xFF30050F, 0xFF0E0104, 0xFFB8122C, 0xFFF02B48, 0xFFFF96A8);
+            wpPreviewBmps[4] = makeSilkPreviewBitmap(0xFF011212, 0xFF032927, 0xFF010E0E, 0xFF0CA08E, 0xFF24DEC6, 0xFFA2FFF2);
+            wpPreviewBmps[5] = makeSilkPreviewBitmap(0xFF0E0318, 0xFF200738, 0xFF0A0214, 0xFF8F1EE4, 0xFFCE46FF, 0xFFF4B0FF);
+        }
+    }
+
+    private static Bitmap makeSilkPreviewBitmap(int bg0, int bg1, int bg2, int mid, int bright, int hot) {
+        final int w = 220, h = 106;
+        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565);
+        Canvas c = new Canvas(bmp);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        p.setShader(new LinearGradient(0f, 0f, w, h, new int[]{bg0, bg1, bg2}, new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
+        c.drawRect(0f, 0f, w, h, p);
+
+        p.setShader(new RadialGradient(w * 0.24f, h * 0.88f, w * 0.65f,
+                new int[]{(mid & 0x00FFFFFF) | 0x8C000000, 0x00000000}, null, Shader.TileMode.CLAMP));
+        c.drawRect(0f, 0f, w, h, p);
+
+        p.setShader(new RadialGradient(w * 0.78f, h * 0.18f, w * 0.52f,
+                new int[]{(bright & 0x00FFFFFF) | 0x6E000000, 0x00000000}, null, Shader.TileMode.CLAMP));
+        c.drawRect(0f, 0f, w, h, p);
+
+        p.setShader(null);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SCREEN));
+
+        Path ribbon = new Path();
+        // Wide luminous aurora veil
+        ribbon.reset();
+        ribbon.moveTo(-20f, h * 1.08f);
+        ribbon.cubicTo(w * 0.22f, h * 0.90f, w * 0.54f, h * 0.56f, w * 0.98f, -h * 0.12f);
+        p.setColor((mid & 0x00FFFFFF) | 0x44000000);
+        p.setStrokeWidth(36f);
+        p.setMaskFilter(new BlurMaskFilter(11f, BlurMaskFilter.Blur.NORMAL));
+        c.drawPath(ribbon, p);
+
+        ribbon.reset();
+        ribbon.moveTo(-14f, h * 0.96f);
+        ribbon.cubicTo(w * 0.26f, h * 0.76f, w * 0.56f, h * 0.30f, w * 1.06f, -h * 0.02f);
+        p.setColor((bright & 0x00FFFFFF) | 0x52000000);
+        p.setStrokeWidth(22f);
+        p.setMaskFilter(new BlurMaskFilter(8f, BlurMaskFilter.Blur.NORMAL));
+        c.drawPath(ribbon, p);
+
+        // Crisp glowing diagonal silk strands
+        ribbon.reset();
+        ribbon.moveTo(-12f, h * 1.02f);
+        ribbon.cubicTo(w * 0.25f, h * 0.83f, w * 0.53f, h * 0.48f, w * 0.94f, -h * 0.10f);
+        p.setColor((bright & 0x00FFFFFF) | 0x90000000);
+        p.setStrokeWidth(7.5f);
+        p.setMaskFilter(new BlurMaskFilter(2.8f, BlurMaskFilter.Blur.NORMAL));
+        c.drawPath(ribbon, p);
+
+        p.setColor((hot & 0x00FFFFFF) | 0xDC000000);
+        p.setStrokeWidth(2.6f);
+        p.setMaskFilter(new BlurMaskFilter(0.9f, BlurMaskFilter.Blur.NORMAL));
+        c.drawPath(ribbon, p);
+
+        p.setColor(0xEBFFFFFF);
+        p.setStrokeWidth(1.1f);
+        p.setMaskFilter(null);
+        c.drawPath(ribbon, p);
+
+        // Secondary weaving filament
+        ribbon.reset();
+        ribbon.moveTo(w * 0.05f, h * 1.12f);
+        ribbon.cubicTo(w * 0.37f, h * 0.70f, w * 0.67f, h * 0.36f, w * 1.04f, -h * 0.04f);
+        p.setColor((bright & 0x00FFFFFF) | 0x76000000);
+        p.setStrokeWidth(5.5f);
+        p.setMaskFilter(new BlurMaskFilter(2.2f, BlurMaskFilter.Blur.NORMAL));
+        c.drawPath(ribbon, p);
+
+        p.setColor((hot & 0x00FFFFFF) | 0xB8000000);
+        p.setStrokeWidth(1.6f);
+        p.setMaskFilter(null);
+        c.drawPath(ribbon, p);
+
+        // Dark OLED corner vignette for crisp edge contrast
+        p.setXfermode(null);
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(new RadialGradient(0f, 0f, w * 0.52f, 0xAD000000, 0x00000000, Shader.TileMode.CLAMP));
+        c.drawRect(0f, 0f, w, h, p);
+        p.setShader(new RadialGradient(w, h, w * 0.50f, 0xB8000000, 0x00000000, Shader.TileMode.CLAMP));
+        c.drawRect(0f, 0f, w, h, p);
+        return bmp;
+    }
+
+    private static Bitmap makeCarbonPreviewBitmap() {
+        final int w = 220, h = 106;
+        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565);
+        Canvas c = new Canvas(bmp);
+        c.drawColor(0xFF090B0F);
+        Paint p = new Paint();
+        final int step = 3;
+        for (int y = 0; y < h; y += step) {
+            int iy = y / step;
+            for (int x = 0; x < w; x += step) {
+                int ix = x / step;
+                int phase = (ix + iy) & 3;
+                int shade = (phase == 0) ? 36 : (phase == 1 ? 25 : (phase == 2 ? 11 : 18));
+                p.setColor(Color.rgb(shade, shade + 1, shade + 4));
+                c.drawRect(x, y, x + step - 0.3f, y + step - 0.3f, p);
+            }
+        }
+        p.setShader(new LinearGradient(
+                0f, h, w, 0f,
+                new int[]{0x7A000000, 0x08FFFFFF, 0x2EC8D7EB, 0x06FFFFFF, 0x8F000000},
+                new float[]{0f, 0.35f, 0.50f, 0.66f, 1f}, Shader.TileMode.CLAMP));
+        c.drawRect(0f, 0f, w, h, p);
+        return bmp;
     }
 
     @Override
@@ -413,6 +675,12 @@ public final class LauncherView extends View {
             brandLogoBitmap.recycle();
             brandLogoBitmap = null;
         }
+        for (int i = 0; i < wpPreviewBmps.length; i++) {
+            if (wpPreviewBmps[i] != null) {
+                wpPreviewBmps[i].recycle();
+                wpPreviewBmps[i] = null;
+            }
+        }
         albumArtBitmap = null;
     }
 
@@ -466,33 +734,38 @@ public final class LauncherView extends View {
         // 2. 5-Button Icon-Only Left Capacitive Rail
         drawLeftRail(canvas);
 
-        // 3. Top Header Bar (Pioneer logo left + Date/Clock flush far-right)
+        // 3. Top Header Bar (Driver-os logo left + Date/Clock flush far-right)
         drawTopBar(canvas);
 
-        // 4. Swipable 3-Page Viewport
-        float pvX = rects[52], pvY = rects[53], pvW = rects[54], pvH = rects[55];
-        float scrollX = fState[0];
+        int overlay = iState[1];
 
-        canvas.save();
-        canvas.clipRect(pvX - 4f, pvY - 4f, pvX + pvW + 4f, pvY + pvH + 4f);
-        for (int page = 0; page < 3; page++) {
-            float offset = (page - scrollX) * (pvW + 24f * sc);
-            if (Math.abs(offset) > pvW + 40f * sc) continue;
+        // 4. Swipable 3-Page Viewport (skipped when full-viewport Settings cockpit is open to avoid overdraw)
+        if (overlay != 1) {
+            float pvX = rects[52], pvY = rects[53], pvW = rects[54], pvH = rects[55];
+            float scrollX = fState[0];
+
             canvas.save();
-            canvas.translate(offset, 0f);
-            if (page == 0) drawPage1Home(canvas);
-            else if (page == 1) drawPage2EqDsp(canvas);
-            else drawPage3MapApps(canvas);
+            canvas.clipRect(pvX - 4f, pvY - 4f, pvX + pvW + 4f, pvY + pvH + 4f);
+            for (int page = 0; page < 3; page++) {
+                float offset = (page - scrollX) * (pvW + 24f * sc);
+                if (Math.abs(offset) > pvW + 40f * sc) continue;
+                canvas.save();
+                canvas.translate(offset, 0f);
+                if (page == 0) drawPage1Home(canvas);
+                else if (page == 1) drawPage2EqDsp(canvas);
+                else drawPage3MapApps(canvas);
+                canvas.restore();
+            }
             canvas.restore();
         }
-        canvas.restore();
 
         // 5. Bottom Pagination Bar (3 Dots left, < 1/3 > right)
         drawBottomBar(canvas);
 
-        // 6. Active Modal Overlay (Settings / All Apps / App Picker)
-        int overlay = iState[1];
-        if (overlay != 0) {
+        // 6. Active Overlay: Redesigned Sapphire Glass Settings Cockpit OR App Drawer / App Picker Modal
+        if (overlay == 1) {
+            drawSettingsCockpit(canvas);
+        } else if (overlay != 0) {
             drawOverlay(canvas, overlay);
         }
 
@@ -2610,7 +2883,1486 @@ public final class LauncherView extends View {
     }
 
     // -------------------------------------------------------------------------
-    // Overlays: Settings, All Apps Drawer, App Picker
+    // Redesigned Sapphire Smoked-Glass Settings Cockpit (v1.3.4)
+    // -------------------------------------------------------------------------
+
+    private void applyUnitShader(Shader grad, RectF r) {
+        shaderMtx.setScale(Math.max(1f, r.width()), Math.max(1f, r.height()));
+        shaderMtx.postTranslate(r.left, r.top);
+        grad.setLocalMatrix(shaderMtx);
+        fillPaint.setShader(grad);
+    }
+
+    private void drawSlantedSlashes(Canvas c, float x, float cy, float h, float barW, float gap) {
+        float skew = h * 0.30f;
+        float top = cy - h * 0.5f;
+        float bot = cy + h * 0.5f;
+        rTmp4.set(x, top, x + barW * 2f + gap + skew, bot);
+        applyUnitShader(settingsSlashGrad, rTmp4);
+        for (int k = 0; k < 2; k++) {
+            float bx = x + k * (barW + gap);
+            pathTmp.reset();
+            pathTmp.moveTo(bx + skew, top);
+            pathTmp.lineTo(bx + skew + barW, top);
+            pathTmp.lineTo(bx + barW, bot);
+            pathTmp.lineTo(bx, bot);
+            pathTmp.close();
+            c.drawPath(pathTmp, fillPaint);
+        }
+        fillPaint.setShader(null);
+    }
+
+    private void drawChevronRight(Canvas c, float cx, float cy, float halfH, int color, float sw) {
+        float halfW = halfH * 0.56f;
+        strokePaint.setShader(null);
+        strokePaint.setColor(color);
+        strokePaint.setStrokeWidth(sw);
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        strokePaint.setStrokeJoin(Paint.Join.ROUND);
+        pathTmp.reset();
+        pathTmp.moveTo(cx - halfW * 0.55f, cy - halfH);
+        pathTmp.lineTo(cx + halfW * 0.65f, cy);
+        pathTmp.lineTo(cx - halfW * 0.55f, cy + halfH);
+        c.drawPath(pathTmp, strokePaint);
+    }
+
+    private void drawCheckMark(Canvas c, float cx, float cy, float size, int color, float sw) {
+        strokePaint.setShader(null);
+        strokePaint.setColor(color);
+        strokePaint.setStrokeWidth(sw);
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        strokePaint.setStrokeJoin(Paint.Join.ROUND);
+        pathTmp.reset();
+        pathTmp.moveTo(cx - size * 0.42f, cy + size * 0.04f);
+        pathTmp.lineTo(cx - size * 0.08f, cy + size * 0.38f);
+        pathTmp.lineTo(cx + size * 0.46f, cy - size * 0.34f);
+        c.drawPath(pathTmp, strokePaint);
+    }
+
+    private void drawSettingsCockpit(Canvas canvas) {
+        setRect(rTmp, 52); // page_viewport = exact cockpit Settings container
+        if (rTmp.width() < 120f || rTmp.height() < 120f) return;
+
+        float sx = rTmp.left, sy = rTmp.top, sw = rTmp.width(), sh = rTmp.height();
+        float shellRad = Math.max(15f * sc, sh * 0.034f);
+        float railW = Math.max(sh * 0.24f, Math.min(sw * 0.22f, sw * 0.1723f));
+        int activeTab = Math.max(0, Math.min(SETTINGS_TAB_LABELS.length - 1, iState[62]));
+        boolean resetConfirm = (iState[63] == 1);
+
+        // 1. Subtle outer blue aura around shell rim
+        strokePaint.setShader(null);
+        strokePaint.setColor(0x1C0078FF);
+        strokePaint.setStrokeWidth(Math.max(4f, 6.5f * sc));
+        canvas.drawRoundRect(rTmp, shellRad, shellRad, strokePaint);
+
+        // 2. Clipped Sapphire Smoked-Glass Container body + ambient corner glows
+        canvas.save();
+        pathTmp.reset();
+        pathTmp.addRoundRect(rTmp, shellRad, shellRad, Path.Direction.CW);
+        canvas.clipPath(pathTmp);
+
+        if (settingsShellGrad != null) {
+            fillPaint.setShader(settingsShellGrad);
+            canvas.drawRect(rTmp, fillPaint);
+        } else {
+            fillPaint.setShader(null);
+            fillPaint.setColor(0xFA030712);
+            canvas.drawRect(rTmp, fillPaint);
+        }
+
+        if (settingsShellTopGlowGrad != null) {
+            fillPaint.setShader(settingsShellTopGlowGrad);
+            canvas.drawRect(rTmp, fillPaint);
+        }
+        if (settingsShellLeftGlowGrad != null) {
+            fillPaint.setShader(settingsShellLeftGlowGrad);
+            canvas.drawRect(rTmp, fillPaint);
+        }
+        if (settingsShellBotRightGlowGrad != null) {
+            fillPaint.setShader(settingsShellBotRightGlowGrad);
+            canvas.drawRect(rTmp, fillPaint);
+        }
+        fillPaint.setShader(null);
+
+        // Vertical hairline divider separating Left Category Rail and Right Content Pane
+        strokePaint.setShader(null);
+        strokePaint.setColor(0x424C6692);
+        strokePaint.setStrokeWidth(Math.max(1f, 1.1f * sc));
+        canvas.drawLine(sx + railW, sy, sx + railW, sy + sh, strokePaint);
+
+        // Glowing left-edge vertical rim accents (top-left & bottom-left)
+        if (settingsLeftRimTopGrad != null) {
+            fillPaint.setShader(settingsLeftRimTopGrad);
+            canvas.drawRect(sx, sy + shellRad * 0.45f, sx + Math.max(1.8f, 2.2f * sc), sy + sh * 0.34f, fillPaint);
+        }
+        if (settingsLeftRimBotGrad != null) {
+            fillPaint.setShader(settingsLeftRimBotGrad);
+            canvas.drawRect(sx, sy + sh * 0.72f, sx + Math.max(1.8f, 2.2f * sc), sy + sh - shellRad * 0.45f, fillPaint);
+        }
+        fillPaint.setShader(null);
+        canvas.restore();
+
+        // 3. Crisp outer sapphire-cyan glass border
+        strokePaint.setShader(null);
+        strokePaint.setColor(0x8E4C7EC0);
+        strokePaint.setStrokeWidth(Math.max(1.3f, 1.55f * sc));
+        canvas.drawRoundRect(rTmp, shellRad, shellRad, strokePaint);
+
+        // 4. Unclipped Top-Center Optical Cyan-White Lens Flare directly on top border edge
+        float flareCx = sx + sw * 0.46f;
+        if (settingsTopBloomGrad != null) {
+            float bloomRx = sw * 0.145f;
+            float bloomRy = Math.max(18f, sh * 0.056f);
+            shaderMtx.setScale(bloomRx, bloomRy);
+            shaderMtx.postTranslate(flareCx, sy);
+            settingsTopBloomGrad.setLocalMatrix(shaderMtx);
+            fillPaint.setShader(settingsTopBloomGrad);
+            canvas.drawOval(flareCx - bloomRx, sy - bloomRy, flareCx + bloomRx, sy + bloomRy, fillPaint);
+            fillPaint.setShader(null);
+        }
+        if (settingsTopFlareLineGrad != null) {
+            fillPaint.setShader(settingsTopFlareLineGrad);
+            float lineHalfH = Math.max(1.2f, 1.7f * sc);
+            canvas.drawRect(flareCx - sw * 0.14f, sy - lineHalfH * 0.6f, flareCx + sw * 0.14f, sy + lineHalfH, fillPaint);
+            fillPaint.setShader(null);
+        }
+
+        // 5. Right Pane Inner Header (// Settings + Italic Subtitle + Header Divider)
+        setRect(rTmp3, 456); // Rust exact settings_content_rect
+        float contentLeft = rTmp3.left;
+        float contentRight = rTmp3.right;
+        float hdrTop = sy + Math.max(8f, sh * 0.017f);
+        float hdrH = Math.max(34f, sh * 0.072f);
+        float hdrCy = hdrTop + hdrH * 0.46f;
+        float divY = hdrTop + hdrH + sh * 0.002f;
+
+        float slashH = Math.max(15f, hdrH * 0.48f);
+        float slashW = Math.max(3.2f, slashH * 0.21f);
+        float slashGap = Math.max(2f, slashW * 0.58f);
+        drawSlantedSlashes(canvas, contentLeft, hdrCy, slashH, slashW, slashGap);
+
+        float titleX = contentLeft + slashW * 2f + slashGap + slashH * 0.30f + Math.max(8f, hdrH * 0.18f);
+        String hdrTitle = (activeTab == 0) ? "Settings" : SETTINGS_TAB_LABELS[activeTab];
+        String hdrSub = SETTINGS_TAB_SUBTITLES[activeTab];
+
+        textPaint.setTypeface(tfBoldItalic);
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setColor(0xFFF7FAFF);
+        float titleSz = Math.max(18f, Math.min(hdrH * 0.66f, 38f * sc));
+        textPaint.setTextSize(titleSz);
+        textPaint.getFontMetrics(fmTmp);
+        float titleBaseY = hdrCy - (fmTmp.ascent + fmTmp.descent) * 0.5f;
+        canvas.drawText(hdrTitle, titleX, titleBaseY, textPaint);
+        float titleW = textPaint.measureText(hdrTitle);
+
+        float subX = titleX + titleW + Math.max(12f, hdrH * 0.28f);
+        float resetReserve = (contentRight - contentLeft) * 0.20f;
+        float subAvail = (contentRight - resetReserve) - subX;
+        if (subAvail > 60f) {
+            textPaint.setTypeface(tfItalic);
+            textPaint.setColor(0xFF8B98AB);
+            textPaint.setTextSize(Math.max(11f, Math.min(hdrH * 0.31f, 18f * sc)));
+            CharSequence ellSub = TextUtils.ellipsize(hdrSub, textPaint, subAvail, TextUtils.TruncateAt.END);
+            canvas.drawText(ellSub, 0, ellSub.length(), subX, titleBaseY - titleSz * 0.06f, textPaint);
+        }
+        textPaint.setTypeface(tfRegular);
+
+        // Subtle luminous horizontal header divider
+        rTmp4.set(contentLeft, divY, contentRight, divY + Math.max(1f, 1.2f * sc));
+        applyUnitShader(settingsHeaderDivGrad, rTmp4);
+        canvas.drawRect(rTmp4, fillPaint);
+        fillPaint.setShader(null);
+
+        // 6. Fixed Chrome Items: 7 Left Category Tabs (400..406) & Top-Right Reset All Pill (312)
+        for (int i = 0; i < settingsItemCount; i++) {
+            int id = Math.round(settingsItems[i * 5]);
+            rTmp2.set(
+                    settingsItems[i * 5 + 1],
+                    settingsItems[i * 5 + 2],
+                    settingsItems[i * 5 + 1] + settingsItems[i * 5 + 3],
+                    settingsItems[i * 5 + 2] + settingsItems[i * 5 + 4]);
+            if (id >= 400 && id < 407) {
+                drawSettingsTabItem(canvas, rTmp2, id - 400, (id - 400) == activeTab);
+            } else if (id == 312) {
+                drawResetAllPill(canvas, rTmp2, resetConfirm);
+            }
+        }
+
+        // 7. Scrollable Active Category Content Pane
+        setRect(rTmp, 456);
+        canvas.save();
+        canvas.clipRect(rTmp.left - 4f, rTmp.top - 4f, rTmp.right + 4f, rTmp.bottom + 4f);
+        canvas.translate(0f, -fState[1]);
+        drawSettingsTabContent(canvas, rTmp, activeTab);
+        canvas.restore();
+    }
+
+    private void drawSettingsTabItem(Canvas c, RectF r, int tabIdx, boolean active) {
+        float rad = Math.max(9f * sc, r.height() * 0.18f);
+        if (active) {
+            // Soft outer blue glow + rich sapphire active pill + bright cyan-blue border
+            strokePaint.setShader(null);
+            strokePaint.setColor(0x300A8CFF);
+            strokePaint.setStrokeWidth(Math.max(4f, 6f * sc));
+            c.drawRoundRect(r, rad, rad, strokePaint);
+
+            applyUnitShader(settingsActiveTabGrad, r);
+            c.drawRoundRect(r, rad, rad, fillPaint);
+            fillPaint.setShader(null);
+
+            strokePaint.setColor(0xEA4EBEFF);
+            strokePaint.setStrokeWidth(Math.max(1.3f, 1.6f * sc));
+            c.drawRoundRect(r, rad, rad, strokePaint);
+
+            // Subtle top inner glass specular gleam
+            strokePaint.setColor(0x66AFEBFF);
+            strokePaint.setStrokeWidth(Math.max(1f, 1.1f * sc));
+            c.drawLine(r.left + rad * 0.7f, r.top + 1.2f, r.right - rad * 0.7f, r.top + 1.2f, strokePaint);
+        }
+
+        float iconSz = Math.max(16f, Math.min(r.height() * 0.39f, r.width() * 0.16f));
+        float iconCx = r.left + Math.max(14f, r.width() * 0.145f) + iconSz * 0.35f;
+        float cy = r.centerY();
+        drawSettingsTabIcon(c, tabIdx, iconCx, cy, iconSz, active ? 0xFFFFFFFF : 0xE6E0E8F4);
+
+        float chevSpace = active ? Math.max(18f, r.width() * 0.14f) : Math.max(8f, r.width() * 0.05f);
+        if (active) {
+            drawChevronRight(c, r.right - Math.max(14f, r.width() * 0.095f), cy,
+                    Math.max(5.5f, r.height() * 0.115f), 0xFF6CD0FF, Math.max(1.8f, 2.2f * sc));
+        }
+
+        float txtLeft = iconCx + iconSz * 0.55f + Math.max(10f, r.width() * 0.065f);
+        float txtAvail = Math.max(30f, r.right - chevSpace - txtLeft);
+        textPaint.setTypeface(active ? tfBold : tfRegular);
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setColor(active ? 0xFFFFFFFF : 0xE0DDE5F0);
+        float txtSz = Math.max(12f, Math.min(r.height() * 0.275f, 21f * sc));
+        textPaint.setTextSize(txtSz);
+        CharSequence ell = TextUtils.ellipsize(SETTINGS_TAB_LABELS[tabIdx], textPaint, txtAvail, TextUtils.TruncateAt.END);
+        canvasDrawCenteredText(c, ell.toString(), txtLeft, cy);
+        textPaint.setTypeface(tfRegular);
+    }
+
+    private void drawSettingsTabIcon(Canvas c, int tabIdx, float cx, float cy, float sz, int color) {
+        float r = sz * 0.48f;
+        float sw = Math.max(1.5f, sz * 0.082f);
+        strokePaint.setShader(null);
+        strokePaint.setColor(color);
+        strokePaint.setStrokeWidth(sw);
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        strokePaint.setStrokeJoin(Paint.Join.ROUND);
+        fillPaint.setShader(null);
+        fillPaint.setColor(color);
+
+        switch (tabIdx) {
+            case 0: { // General: 8-tooth gear outline
+                c.drawCircle(cx, cy, r * 0.42f, strokePaint);
+                c.drawCircle(cx, cy, r * 0.78f, strokePaint);
+                for (int k = 0; k < 8; k++) {
+                    double ang = k * Math.PI * 0.25;
+                    float cos = (float) Math.cos(ang);
+                    float sin = (float) Math.sin(ang);
+                    c.drawLine(cx + cos * r * 0.78f, cy + sin * r * 0.78f,
+                            cx + cos * r * 1.06f, cy + sin * r * 1.06f, strokePaint);
+                }
+                break;
+            }
+            case 1: { // Display: Monitor outline + stand
+                rTmp4.set(cx - r * 0.96f, cy - r * 0.76f, cx + r * 0.96f, cy + r * 0.42f);
+                c.drawRoundRect(rTmp4, r * 0.18f, r * 0.18f, strokePaint);
+                c.drawLine(cx, cy + r * 0.42f, cx, cy + r * 0.80f, strokePaint);
+                c.drawLine(cx - r * 0.44f, cy + r * 0.80f, cx + r * 0.44f, cy + r * 0.80f, strokePaint);
+                break;
+            }
+            case 2: { // Audio: Speaker cone + 2 waves
+                pathTmp.reset();
+                pathTmp.moveTo(cx - r * 0.86f, cy - r * 0.30f);
+                pathTmp.lineTo(cx - r * 0.38f, cy - r * 0.30f);
+                pathTmp.lineTo(cx + r * 0.16f, cy - r * 0.78f);
+                pathTmp.lineTo(cx + r * 0.16f, cy + r * 0.78f);
+                pathTmp.lineTo(cx - r * 0.38f, cy + r * 0.30f);
+                pathTmp.lineTo(cx - r * 0.86f, cy + r * 0.30f);
+                pathTmp.close();
+                c.drawPath(pathTmp, strokePaint);
+                rTmp4.set(cx - r * 0.08f, cy - r * 0.44f, cx + r * 0.62f, cy + r * 0.44f);
+                c.drawArc(rTmp4, -48f, 96f, false, strokePaint);
+                rTmp4.set(cx - r * 0.20f, cy - r * 0.76f, cx + r * 0.96f, cy + r * 0.76f);
+                c.drawArc(rTmp4, -52f, 104f, false, strokePaint);
+                break;
+            }
+            case 3: { // Bluetooth: Circle outline with bold "BT" inside
+                c.drawCircle(cx, cy, r * 0.96f, strokePaint);
+                textPaint.setTypeface(tfBold);
+                textPaint.setTextAlign(Paint.Align.CENTER);
+                textPaint.setColor(color);
+                textPaint.setTextSize(sz * 0.42f);
+                canvasDrawCenteredText(c, "BT", cx, cy);
+                textPaint.setTypeface(tfRegular);
+                break;
+            }
+            case 4: { // Car: Front car silhouette with roof, body, headlights, wheels
+                pathTmp.reset();
+                pathTmp.moveTo(cx - r * 0.72f, cy - r * 0.06f);
+                pathTmp.lineTo(cx - r * 0.48f, cy - r * 0.66f);
+                pathTmp.lineTo(cx + r * 0.48f, cy - r * 0.66f);
+                pathTmp.lineTo(cx + r * 0.72f, cy - r * 0.06f);
+                c.drawPath(pathTmp, strokePaint);
+                rTmp4.set(cx - r * 0.92f, cy - r * 0.10f, cx + r * 0.92f, cy + r * 0.56f);
+                c.drawRoundRect(rTmp4, r * 0.22f, r * 0.22f, fillPaint);
+                fillPaint.setColor(0xFF050B18);
+                c.drawCircle(cx - r * 0.52f, cy + r * 0.22f, r * 0.16f, fillPaint);
+                c.drawCircle(cx + r * 0.52f, cy + r * 0.22f, r * 0.16f, fillPaint);
+                fillPaint.setColor(color);
+                rTmp4.set(cx - r * 0.78f, cy + r * 0.52f, cx - r * 0.42f, cy + r * 0.84f);
+                c.drawRoundRect(rTmp4, r * 0.08f, r * 0.08f, fillPaint);
+                rTmp4.set(cx + r * 0.42f, cy + r * 0.52f, cx + r * 0.78f, cy + r * 0.84f);
+                c.drawRoundRect(rTmp4, r * 0.08f, r * 0.08f, fillPaint);
+                break;
+            }
+            case 5: { // System: CPU chip with inner square + 12 pins
+                rTmp4.set(cx - r * 0.56f, cy - r * 0.56f, cx + r * 0.56f, cy + r * 0.56f);
+                c.drawRoundRect(rTmp4, r * 0.14f, r * 0.14f, strokePaint);
+                rTmp4.set(cx - r * 0.24f, cy - r * 0.24f, cx + r * 0.24f, cy + r * 0.24f);
+                c.drawRoundRect(rTmp4, r * 0.06f, r * 0.06f, fillPaint);
+                for (int p = -1; p <= 1; p++) {
+                    float off = p * r * 0.34f;
+                    c.drawLine(cx + off, cy - r * 0.92f, cx + off, cy - r * 0.56f, strokePaint);
+                    c.drawLine(cx + off, cy + r * 0.56f, cx + off, cy + r * 0.92f, strokePaint);
+                    c.drawLine(cx - r * 0.92f, cy + off, cx - r * 0.56f, cy + off, strokePaint);
+                    c.drawLine(cx + r * 0.56f, cy + off, cx + r * 0.92f, cy + off, strokePaint);
+                }
+                break;
+            }
+            default: { // About: Info (i) circle
+                c.drawCircle(cx, cy, r * 0.94f, strokePaint);
+                c.drawCircle(cx, cy - r * 0.38f, Math.max(1.3f, sw * 0.65f), fillPaint);
+                c.drawLine(cx, cy - r * 0.06f, cx, cy + r * 0.48f, strokePaint);
+                break;
+            }
+        }
+    }
+
+    private void drawResetAllPill(Canvas c, RectF r, boolean confirmMode) {
+        float rad = r.height() * 0.5f;
+        applyUnitShader(confirmMode ? settingsResetConfirmGrad : settingsResetBtnGrad, r);
+        c.drawRoundRect(r, rad, rad, fillPaint);
+        fillPaint.setShader(null);
+
+        strokePaint.setShader(null);
+        strokePaint.setColor(confirmMode ? 0xCCFF5A6E : 0x946098E8);
+        strokePaint.setStrokeWidth(Math.max(1.1f, 1.25f * sc));
+        c.drawRoundRect(r, rad, rad, strokePaint);
+
+        String lbl = confirmMode ? "Confirm?" : "Reset All";
+        float txtSz = Math.max(11.5f, Math.min(r.height() * 0.42f, 19f * sc));
+        textPaint.setTypeface(tfBold);
+        textPaint.setTextSize(txtSz);
+        float lblW = textPaint.measureText(lbl);
+        float iconR = r.height() * 0.22f;
+        float gap = Math.max(6f, r.height() * 0.20f);
+        float totalW = iconR * 2f + gap + lblW;
+        float startX = r.centerX() - totalW * 0.5f;
+
+        drawRefreshCircleIcon(c, startX + iconR, r.centerY(), iconR,
+                confirmMode ? 0xFFFF8A96 : 0xFF3AC0FF, Math.max(1.8f, r.height() * 0.055f));
+
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setColor(confirmMode ? 0xFFFFE6E9 : 0xFFEFF5FC);
+        canvasDrawCenteredText(c, lbl, startX + iconR * 2f + gap, r.centerY());
+        textPaint.setTypeface(tfRegular);
+    }
+
+    private void drawRefreshCircleIcon(Canvas c, float cx, float cy, float r, int color, float sw) {
+        strokePaint.setShader(null);
+        strokePaint.setColor(color);
+        strokePaint.setStrokeWidth(sw);
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        strokePaint.setStrokeJoin(Paint.Join.ROUND);
+        rTmp4.set(cx - r, cy - r, cx + r, cy + r);
+        c.drawArc(rTmp4, -38f, 305f, false, strokePaint);
+        // Crisp arrowhead at top-right of open circle
+        float ax = cx + r * 0.78f;
+        float ay = cy - r * 0.62f;
+        pathTmp.reset();
+        pathTmp.moveTo(ax, ay - r * 0.44f);
+        pathTmp.lineTo(ax, ay + r * 0.04f);
+        pathTmp.lineTo(ax - r * 0.48f, ay + r * 0.04f);
+        c.drawPath(pathTmp, strokePaint);
+    }
+
+    private void drawSettingsSectionHeader(Canvas c, float x, float baseY, float fontSz, String title) {
+        float slashH = fontSz * 0.84f;
+        float slashW = Math.max(2.6f, slashH * 0.22f);
+        float slashGap = Math.max(1.8f, slashW * 0.62f);
+        float cy = baseY - fontSz * 0.34f;
+        drawSlantedSlashes(c, x, cy, slashH, slashW, slashGap);
+
+        float tx = x + slashW * 2f + slashGap + slashH * 0.30f + Math.max(6f, fontSz * 0.36f);
+        textPaint.setTypeface(tfBoldItalic);
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setColor(0xFFEEF4FC);
+        textPaint.setTextSize(fontSz);
+        c.drawText(title, tx, baseY, textPaint);
+        textPaint.setTypeface(tfRegular);
+    }
+
+    private void drawSettingsTabContent(Canvas canvas, RectF content, int activeTab) {
+        int bgMode = iState[5];
+        int solidColor = iState[6];
+        float ch = Math.max(240f, content.height());
+        float secFontSz = Math.max(12f, Math.min(ch * 0.0285f, 20f * sc));
+        float secBaseOff = Math.max(6f, ch * 0.015f);
+
+        if (activeTab == 6) {
+            drawAboutHeroCard(canvas, content);
+        }
+
+        for (int i = 0; i < settingsItemCount; i++) {
+            int id = Math.round(settingsItems[i * 5]);
+            if ((id >= 400 && id < 407) || id == 312) continue;
+
+            rTmp2.set(
+                    settingsItems[i * 5 + 1],
+                    settingsItems[i * 5 + 2],
+                    settingsItems[i * 5 + 1] + settingsItems[i * 5 + 3],
+                    settingsItems[i * 5 + 2] + settingsItems[i * 5 + 4]);
+
+            // Section headings positioned accurately above first card of each section
+            if (activeTab == 0) {
+                if (id == 100) {
+                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Appearance & Wallpaper");
+                } else if (id == 200) {
+                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Automation & Apps");
+                } else if (id == 300) {
+                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Display & System");
+                }
+            } else if (activeTab == 1) {
+                if (id == 100) {
+                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Appearance & Wallpaper");
+                } else if (id == 302) {
+                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Format & Home Dock");
+                }
+            } else if (activeTab == 2) {
+                if (id == 200) {
+                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "DSP & Equalizer");
+                } else if (id == 205 || id == 306) {
+                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz,
+                            (id == 205) ? "Universal Over-Volume Boost" : "Android Sound Settings");
+                }
+            } else if (activeTab == 3 && id == 309) {
+                drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Bluetooth, Phone & Wi-Fi");
+            } else if (activeTab == 4) {
+                if (id == 200) {
+                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Page Automation & Navigation");
+                } else if (id == 300) {
+                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Cockpit Dock & Launcher");
+                }
+            } else if (activeTab == 5) {
+                if (id == 308) {
+                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "GitHub Over-The-Air Update");
+                } else if (id == 304) {
+                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Permissions & System");
+                }
+            }
+
+            if (id >= 100 && id <= 105) {
+                drawBgThemeTile(canvas, rTmp2, id, bgMode);
+            } else if (id >= 120 && id < 126) {
+                drawTintSwatchChip(canvas, rTmp2, id - 120, bgMode, solidColor);
+            } else {
+                drawSettingsActionButton(canvas, rTmp2, id, activeTab);
+            }
+        }
+    }
+
+    private void drawAboutHeroCard(Canvas c, RectF content) {
+        float h = content.height();
+        rTmp4.set(content.left, content.top + h * 0.03f, content.right, content.bottom - h * 0.165f);
+        float rad = Math.max(12f * sc, rTmp4.height() * 0.045f);
+        applyUnitShader(settingsCardGrad, rTmp4);
+        c.drawRoundRect(rTmp4, rad, rad, fillPaint);
+        fillPaint.setShader(null);
+        strokePaint.setShader(null);
+        strokePaint.setColor(0x5C4E7AB2);
+        strokePaint.setStrokeWidth(Math.max(1.1f, 1.25f * sc));
+        c.drawRoundRect(rTmp4, rad, rad, strokePaint);
+
+        float cx = rTmp4.centerX();
+        float curY = rTmp4.top + rTmp4.height() * 0.10f;
+        if (brandLogoBitmap != null && !brandLogoBitmap.isRecycled()) {
+            float logoH = Math.min(rTmp4.height() * 0.28f, 96f * sc);
+            float logoW = logoH * ((float) brandLogoBitmap.getWidth() / Math.max(1, brandLogoBitmap.getHeight()));
+            rTmp3.set(cx - logoW * 0.5f, curY, cx + logoW * 0.5f, curY + logoH);
+            c.drawBitmap(brandLogoBitmap, null, rTmp3, bmpPaint);
+            curY = rTmp3.bottom + rTmp4.height() * 0.06f;
+        } else {
+            curY += rTmp4.height() * 0.16f;
+        }
+
+        // Edition + Installed Version pill badge
+        otaSb.setLength(0);
+        otaSb.append(EditionConfig.EDITION_BADGE_PREFIX);
+        if (strSnap[32] != null && !strSnap[32].isEmpty()) {
+            otaSb.append(strSnap[32]);
+        } else {
+            otaSb.append("1.3.4");
+        }
+        float bh = Math.max(28f, rTmp4.height() * 0.115f);
+        textPaint.setTypeface(tfBold);
+        textPaint.setTextSize(bh * 0.52f);
+        float bw = Math.max(bh * 4.8f, textPaint.measureText(otaSb, 0, otaSb.length()) + bh * 1.1f);
+        rTmp3.set(cx - bw * 0.5f, curY, cx + bw * 0.5f, curY + bh);
+        applyUnitShader(settingsBlueBadgeBrightGrad, rTmp3);
+        c.drawRoundRect(rTmp3, bh * 0.5f, bh * 0.5f, fillPaint);
+        fillPaint.setShader(null);
+        strokePaint.setColor(0xA670C4FF);
+        strokePaint.setStrokeWidth(Math.max(1f, 1.1f * sc));
+        c.drawRoundRect(rTmp3, bh * 0.5f, bh * 0.5f, strokePaint);
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        textPaint.setColor(0xFFFFFFFF);
+        textPaint.getFontMetrics(fmTmp);
+        float vBaseY = rTmp3.centerY() - (fmTmp.ascent + fmTmp.descent) * 0.5f;
+        c.drawText(otaSb, 0, otaSb.length(), rTmp3.centerX(), vBaseY, textPaint);
+
+        curY = rTmp3.bottom + rTmp4.height() * 0.11f;
+        textPaint.setTypeface(tfRegular);
+        textPaint.setColor(0xFFD8E4F2);
+        textPaint.setTextSize(Math.max(13f, Math.min(rTmp4.height() * 0.056f, 20f * sc)));
+        canvasDrawCenteredText(c, "Rust Native Core Engine · 13-Band Graphic EQ · GitHub OTA", cx, curY);
+
+        curY += rTmp4.height() * 0.105f;
+        textPaint.setColor(0xFF8AA0BC);
+        textPaint.setTextSize(Math.max(12f, Math.min(rTmp4.height() * 0.048f, 17f * sc)));
+        String envLine = (EditionConfig.IS_CAR_STEREO ? "Android Car Stereo Head Unit Edition" : "Standard Android Edition (Over-Volume Ready)")
+                + "  ·  Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")";
+        canvasDrawCenteredText(c, envLine, cx, curY);
+    }
+
+    private void drawBgThemeTile(Canvas c, RectF r, int id, int activeMode) {
+        int mode, bmpIdx;
+        String label;
+        switch (id) {
+            case 100: mode = 0; bmpIdx = 0; label = "Pure Black"; break;
+            case 101: mode = 1; bmpIdx = 1; label = "Pioneer Glass"; break;
+            case 102: mode = 2; bmpIdx = 2; label = "Carbon"; break;
+            case 103: mode = 3; bmpIdx = 3; label = "Crimson"; break;
+            case 104: mode = 4; bmpIdx = 4; label = "Emerald"; break;
+            default:  mode = 7; bmpIdx = 5; label = "Galaxy"; break;
+        }
+        boolean selected = (activeMode == mode);
+        float rad = Math.max(9f * sc, r.height() * 0.11f);
+
+        // Subtle dark smoked outer card frame
+        fillPaint.setShader(null);
+        fillPaint.setColor(selected ? 0xA80C203A : 0x900E1420);
+        c.drawRoundRect(r, rad, rad, fillPaint);
+        strokePaint.setShader(null);
+        strokePaint.setColor(selected ? 0x4D34B2F5 : 0x2E485C80);
+        strokePaint.setStrokeWidth(Math.max(1f, 1.0f * sc));
+        c.drawRoundRect(r, rad, rad, strokePaint);
+
+        // Upper rounded wallpaper thumbnail artwork (71% of card height)
+        float pad = Math.max(3f, r.height() * 0.036f);
+        float prevBot = r.top + r.height() * 0.745f;
+        rTmp3.set(r.left + pad, r.top + pad, r.right - pad, prevBot);
+        float pRad = Math.max(7f * sc, rad * 0.78f);
+
+        if (selected) {
+            // Outer neon cyan glow hugging selected thumbnail
+            strokePaint.setColor(0x5222D6FF);
+            strokePaint.setStrokeWidth(Math.max(4.5f, 6.2f * sc));
+            c.drawRoundRect(rTmp3, pRad, pRad, strokePaint);
+        }
+
+        Bitmap preview = wpPreviewBmps[bmpIdx];
+        if (preview != null && !preview.isRecycled()) {
+            c.save();
+            pathTmp.reset();
+            pathTmp.addRoundRect(rTmp3, pRad, pRad, Path.Direction.CW);
+            c.clipPath(pathTmp);
+            c.drawBitmap(preview, null, rTmp3, bmpPaint);
+            c.restore();
+        } else {
+            fillPaint.setColor(0xFF040914);
+            c.drawRoundRect(rTmp3, pRad, pRad, fillPaint);
+        }
+
+        // Crisp luminous cyan border on selected thumbnail, subtle glass rim on unselected
+        strokePaint.setColor(selected ? 0xFF7CF2FF : 0x5C728AB0);
+        strokePaint.setStrokeWidth(Math.max(1.1f, (selected ? 2.4f : 1.05f) * sc));
+        c.drawRoundRect(rTmp3, pRad, pRad, strokePaint);
+
+        // Top-right glowing blue circle checkmark badge on selected wallpaper
+        if (selected) {
+            float cr = Math.max(7f, rTmp3.height() * 0.145f);
+            float cx = rTmp3.right - cr - Math.max(4f, pad * 1.4f);
+            float cy = rTmp3.top + cr + Math.max(4f, pad * 1.4f);
+            fillPaint.setShader(null);
+            fillPaint.setColor(0xFF1D94F2);
+            c.drawCircle(cx, cy, cr, fillPaint);
+            strokePaint.setColor(0xE6D4F8FF);
+            strokePaint.setStrokeWidth(Math.max(1.1f, 1.3f * sc));
+            c.drawCircle(cx, cy, cr, strokePaint);
+            drawCheckMark(c, cx, cy, cr * 1.15f, 0xFFFFFFFF, Math.max(1.6f, cr * 0.22f));
+        }
+
+        // Crisp centered wallpaper title below preview
+        textPaint.setTypeface(selected ? tfBold : tfRegular);
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        textPaint.setColor(selected ? 0xFFFFFFFF : 0xFFE4EBF5);
+        float maxSz = Math.max(10.5f, Math.min(r.height() * 0.145f, r.width() * 0.115f));
+        textPaint.setTextSize(maxSz);
+        CharSequence ell = TextUtils.ellipsize(label, textPaint, Math.max(24f, r.width() - pad * 2f), TextUtils.TruncateAt.END);
+        canvasDrawCenteredText(c, ell.toString(), r.centerX(), (prevBot + r.bottom) * 0.5f);
+        textPaint.setTypeface(tfRegular);
+    }
+
+    private void drawTintSwatchChip(Canvas c, RectF r, int swIdx, int bgMode, int solidColor) {
+        int cVal = SOLID_SWATCHES[swIdx];
+        boolean sel = (bgMode == 5 && solidColor == cVal) || (bgMode == 0 && swIdx == 0);
+        float rad = Math.max(8f * sc, r.height() * 0.26f);
+
+        applyUnitShader(sel ? settingsSwatchSelGrad : settingsCardGrad, r);
+        c.drawRoundRect(r, rad, rad, fillPaint);
+        fillPaint.setShader(null);
+
+        strokePaint.setShader(null);
+        strokePaint.setColor(sel ? 0x943498F0 : 0x57526282);
+        strokePaint.setStrokeWidth(Math.max(1.05f, (sel ? 1.35f : 1.05f) * sc));
+        c.drawRoundRect(r, rad, rad, strokePaint);
+
+        // Left swatch circle (checked glowing blue circle when selected; solid dark tint dot otherwise)
+        float dotR = r.height() * 0.285f;
+        float dotCx = r.left + Math.max(10f, r.height() * 0.30f) + dotR;
+        float dotCy = r.centerY();
+
+        if (sel) {
+            fillPaint.setColor(0xFF188AE8);
+            c.drawCircle(dotCx, dotCy, dotR, fillPaint);
+            strokePaint.setColor(0xFF7AE2FF);
+            strokePaint.setStrokeWidth(Math.max(1.2f, 1.4f * sc));
+            c.drawCircle(dotCx, dotCy, dotR, strokePaint);
+            drawCheckMark(c, dotCx, dotCy, dotR * 1.12f, 0xFFFFFFFF, Math.max(1.5f, dotR * 0.22f));
+        } else {
+            int dotFill;
+            int dotRim;
+            switch (swIdx) {
+                case 1: dotFill = 0xFF0C1732; dotRim = 0xFF485E88; break;
+                case 2: dotFill = 0xFF2C313B; dotRim = 0xFF6B7484; break;
+                case 3: dotFill = 0xFF48101C; dotRim = 0xFF8A3548; break;
+                case 4: dotFill = 0xFF0D3629; dotRim = 0xFF2E7C64; break;
+                case 5: dotFill = 0xFF211847; dotRim = 0xFF615096; break;
+                default: dotFill = 0xFF000000; dotRim = 0xFF566678; break;
+            }
+            fillPaint.setColor(dotFill);
+            c.drawCircle(dotCx, dotCy, dotR, fillPaint);
+            strokePaint.setColor(dotRim);
+            strokePaint.setStrokeWidth(Math.max(1.2f, 1.35f * sc));
+            c.drawCircle(dotCx, dotCy, dotR, strokePaint);
+        }
+
+        float txtLeft = dotCx + dotR + Math.max(7f, r.height() * 0.22f);
+        float availW = Math.max(20f, r.right - txtLeft - Math.max(6f, r.height() * 0.16f));
+        textPaint.setTypeface(sel ? tfBold : tfRegular);
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setColor(sel ? 0xFFFFFFFF : 0xFFDBE3EE);
+        float maxSz = Math.max(10.5f, Math.min(r.height() * 0.40f, availW * 0.185f));
+        textPaint.setTextSize(maxSz);
+        CharSequence ell = TextUtils.ellipsize(SOLID_SWATCH_LABELS[swIdx], textPaint, availW, TextUtils.TruncateAt.END);
+        canvasDrawCenteredText(c, ell.toString(), txtLeft, dotCy);
+        textPaint.setTypeface(tfRegular);
+    }
+
+    private void drawSettingsActionButton(Canvas c, RectF r, int id, int activeTab) {
+        float rad = Math.max(9f * sc, r.height() * 0.22f);
+        float padX = Math.max(11f, r.height() * 0.27f);
+        float txtSz = Math.max(12f, Math.min(r.height() * 0.315f, 19.5f * sc));
+        float iconSz = Math.max(16f, Math.min(r.height() * 0.45f, 28f * sc));
+
+        // 1. Toggle Switch Cards (Auto-Open DSP & Auto-Open Map)
+        if (id == 200 || id == 202) {
+            boolean on = (id == 200) ? (iState[15] == 1) : (iState[16] == 1);
+            String title = (id == 200) ? "Auto-Open DSP (Page 2)" : "Auto-Open Map (Page 3)";
+
+            applyUnitShader(settingsCardGrad, r);
+            c.drawRoundRect(r, rad, rad, fillPaint);
+            fillPaint.setShader(null);
+            strokePaint.setShader(null);
+            strokePaint.setColor(on ? 0x7A4498E8 : 0x5C546688);
+            strokePaint.setStrokeWidth(Math.max(1.05f, 1.15f * sc));
+            c.drawRoundRect(r, rad, rad, strokePaint);
+
+            // Left icon (Speedometer for DSP / Map Pin on Ring for Map)
+            float icx = r.left + padX + iconSz * 0.45f;
+            if (id == 200) drawSpeedoIcon(c, icx, r.centerY(), iconSz);
+            else drawMapPinRingIcon(c, icx, r.centerY(), iconSz);
+
+            // Right glowing electric-blue ON / sleek dark OFF pill switch
+            float swH = r.height() * 0.53f;
+            float swW = swH * 1.98f;
+            float swRight = r.right - padX;
+            float swLeft = swRight - swW;
+            rTmp3.set(swLeft, r.centerY() - swH * 0.5f, swRight, r.centerY() + swH * 0.5f);
+            if (on) {
+                strokePaint.setColor(0x400A9AFF);
+                strokePaint.setStrokeWidth(Math.max(4f, 5.5f * sc));
+                c.drawRoundRect(rTmp3, swH * 0.5f, swH * 0.5f, strokePaint);
+
+                applyUnitShader(settingsSwitchOnGrad, rTmp3);
+                c.drawRoundRect(rTmp3, swH * 0.5f, swH * 0.5f, fillPaint);
+                fillPaint.setShader(null);
+
+                strokePaint.setColor(0xC774DAFF);
+                strokePaint.setStrokeWidth(Math.max(1f, 1.1f * sc));
+                c.drawRoundRect(rTmp3, swH * 0.5f, swH * 0.5f, strokePaint);
+            } else {
+                fillPaint.setColor(0xFF1A2232);
+                c.drawRoundRect(rTmp3, swH * 0.5f, swH * 0.5f, fillPaint);
+                strokePaint.setColor(0x555E7294);
+                strokePaint.setStrokeWidth(Math.max(1f, 1.1f * sc));
+                c.drawRoundRect(rTmp3, swH * 0.5f, swH * 0.5f, strokePaint);
+            }
+
+            float knobR = swH * 0.405f;
+            float knobCx = on ? (swRight - swH * 0.5f) : (swLeft + swH * 0.5f);
+            fillPaint.setColor(on ? 0xFFFFFFFF : 0xB8B8C6DA);
+            c.drawCircle(knobCx, r.centerY(), knobR, fillPaint);
+
+            float txtLeft = icx + iconSz * 0.52f + Math.max(8f, padX * 0.65f);
+            float avail = Math.max(40f, swLeft - txtLeft - padX * 0.5f);
+            textPaint.setTypeface(tfRegular);
+            textPaint.setTextAlign(Paint.Align.LEFT);
+            textPaint.setColor(0xFFEEF3FA);
+            textPaint.setTextSize(txtSz);
+            CharSequence ell = TextUtils.ellipsize(title, textPaint, avail, TextUtils.TruncateAt.END);
+            canvasDrawCenteredText(c, ell.toString(), txtLeft, r.centerY());
+            return;
+        }
+
+        // 2. Automation Row 2 Action Cards: DSP/EQ (201), Wavelet (206), Map App (203), Phone App (204), Gallery (106)
+        if (id == 201 || id == 206 || id == 203 || id == 204 || id == 106) {
+            applyUnitShader(settingsCardGrad, r);
+            c.drawRoundRect(r, rad, rad, fillPaint);
+            fillPaint.setShader(null);
+            strokePaint.setShader(null);
+            boolean galleryActive = (id == 106 && iState[5] == 6);
+            strokePaint.setColor(galleryActive ? 0xB838B6FF : 0x5C546688);
+            strokePaint.setStrokeWidth(Math.max(1.05f, (galleryActive ? 1.5f : 1.1f) * sc));
+            c.drawRoundRect(r, rad, rad, strokePaint);
+
+            float compactPad = (activeTab == 0) ? Math.max(9f, r.height() * 0.21f) : padX;
+            float icx = r.left + compactPad + iconSz * 0.42f;
+            if (id == 201) drawEqSlidersIcon(c, icx, r.centerY(), iconSz);
+            else if (id == 206) drawWaveletPulseIcon(c, icx, r.centerY(), iconSz);
+            else if (id == 203) drawColorMapPinIcon(c, icx, r.centerY(), iconSz);
+            else if (id == 204) drawGreenPhoneIcon(c, icx, r.centerY(), iconSz);
+            else drawGalleryPhotoIcon(c, icx, r.centerY(), iconSz);
+
+            float chCx = r.right - compactPad * 0.78f;
+            drawChevronRight(c, chCx, r.centerY(), Math.max(4.5f, r.height() * 0.135f),
+                    0xFF7D8DA6, Math.max(1.5f, 1.8f * sc));
+
+            String label;
+            String subVal = null;
+            if (id == 201) {
+                label = "DSP / EQ";
+                if (activeTab != 0) subVal = strSnap[9];
+            } else if (id == 206) {
+                label = "Wavelet";
+                if (activeTab != 0) subVal = "Quick Launch";
+            } else if (id == 203) {
+                label = "Map App";
+                if (activeTab != 0) subVal = strSnap[11];
+            } else if (id == 204) {
+                label = "Phone App";
+                if (activeTab != 0) subVal = strSnap[30];
+            } else {
+                label = "Custom Gallery Wallpaper";
+                subVal = galleryActive ? "Custom photo active" : "Pick from storage";
+            }
+
+            float txtLeft = icx + iconSz * 0.50f + Math.max(6f, compactPad * 0.60f);
+            float rightLimit = chCx - Math.max(10f, compactPad * 0.85f);
+
+            if (subVal != null && !subVal.isEmpty() && r.width() > r.height() * 3.8f) {
+                textPaint.setTypeface(tfRegular);
+                textPaint.setTextAlign(Paint.Align.LEFT);
+                textPaint.setColor(0xFFEEF3FA);
+                textPaint.setTextSize(txtSz);
+                float lw = textPaint.measureText(label);
+                canvasDrawCenteredText(c, label, txtLeft, r.centerY());
+
+                float valAvail = Math.max(40f, rightLimit - (txtLeft + lw + padX * 0.7f));
+                textPaint.setTextAlign(Paint.Align.RIGHT);
+                textPaint.setColor(0xFF72D2FF);
+                textPaint.setTextSize(txtSz * 0.92f);
+                CharSequence ellV = TextUtils.ellipsize(subVal, textPaint, valAvail, TextUtils.TruncateAt.END);
+                canvasDrawCenteredText(c, ellV.toString(), rightLimit, r.centerY());
+            } else {
+                float avail = Math.max(24f, rightLimit - txtLeft);
+                textPaint.setTypeface(tfRegular);
+                textPaint.setTextAlign(Paint.Align.LEFT);
+                textPaint.setColor(0xFFEEF3FA);
+                float szFit = Math.min(txtSz, Math.max(10.5f, avail * 0.215f));
+                textPaint.setTextSize(szFit);
+                CharSequence ell = TextUtils.ellipsize(label, textPaint, avail, TextUtils.TruncateAt.END);
+                canvasDrawCenteredText(c, ell.toString(), txtLeft, r.centerY());
+            }
+            return;
+        }
+
+        // 2.5 Amber Highlight Card: Over Vol (205 on Standard) / 13-Band EQ (311 on Car Stereo & Audio tab)
+        if (id == 205 || id == 311) {
+            boolean isOverVol = (id == 205);
+            int effMax = Math.max(100, Math.min(400, iState[60]));
+            int cfgMax = iState[61];
+            boolean amberActive = !isOverVol || (effMax > 100);
+
+            applyUnitShader(amberActive ? settingsOverVolGrad : settingsCardGrad, r);
+            c.drawRoundRect(r, rad, rad, fillPaint);
+            fillPaint.setShader(null);
+            strokePaint.setShader(null);
+            strokePaint.setColor(amberActive ? 0xC8A8803C : 0x5C546688);
+            strokePaint.setStrokeWidth(Math.max(1.2f, 1.35f * sc));
+            c.drawRoundRect(r, rad, rad, strokePaint);
+
+            float icx = r.left + padX + iconSz * 0.45f;
+            drawAmberSpeakerWaveIcon(c, icx, r.centerY(), iconSz, amberActive);
+
+            otaSb.setLength(0);
+            if (isOverVol) {
+                if (cfgMax <= 0) otaSb.append("Auto ").append(effMax).append('%');
+                else if (cfgMax <= 100) otaSb.append("Off");
+                else otaSb.append(effMax).append('%');
+            } else {
+                otaSb.append("Open DSP");
+            }
+
+            float bh = r.height() * 0.56f;
+            textPaint.setTypeface(tfBold);
+            textPaint.setTextSize(Math.max(10.5f, Math.min(bh * 0.52f, 17f * sc)));
+            float bw = Math.max(bh * 2.1f, textPaint.measureText(otaSb, 0, otaSb.length()) + bh * 0.85f);
+            float bRight = r.right - padX * 0.72f;
+            float bLeft = bRight - bw;
+            rTmp3.set(bLeft, r.centerY() - bh * 0.5f, bRight, r.centerY() + bh * 0.5f);
+            if (amberActive) {
+                applyUnitShader(settingsAmberPillGrad, rTmp3);
+                c.drawRoundRect(rTmp3, bh * 0.5f, bh * 0.5f, fillPaint);
+                fillPaint.setShader(null);
+                strokePaint.setColor(0x90F8D276);
+                strokePaint.setStrokeWidth(Math.max(1f, 1.05f * sc));
+                c.drawRoundRect(rTmp3, bh * 0.5f, bh * 0.5f, strokePaint);
+            } else {
+                fillPaint.setColor(0x28FFFFFF);
+                c.drawRoundRect(rTmp3, bh * 0.5f, bh * 0.5f, fillPaint);
+            }
+            textPaint.setTextAlign(Paint.Align.CENTER);
+            textPaint.setColor(amberActive ? 0xFFFFF9EC : 0xFFDCE6F2);
+            textPaint.getFontMetrics(fmTmp);
+            float bBaseY = rTmp3.centerY() - (fmTmp.ascent + fmTmp.descent) * 0.5f;
+            c.drawText(otaSb, 0, otaSb.length(), rTmp3.centerX(), bBaseY, textPaint);
+
+            float txtLeft = icx + iconSz * 0.55f + Math.max(7f, padX * 0.55f);
+            float avail = Math.max(30f, bLeft - txtLeft - 6f * sc);
+            textPaint.setTypeface(tfBold);
+            textPaint.setTextAlign(Paint.Align.LEFT);
+            textPaint.setColor(0xFFFFFFFF);
+            textPaint.setTextSize(Math.min(txtSz, Math.max(11f, avail * 0.20f)));
+            CharSequence ell = TextUtils.ellipsize(isOverVol ? "Over Vol" : "13-Band EQ", textPaint, avail, TextUtils.TruncateAt.END);
+            canvasDrawCenteredText(c, ell.toString(), txtLeft, r.centerY());
+            textPaint.setTypeface(tfRegular);
+            return;
+        }
+
+        // 3. Full-Width GitHub OTA Software Update Bar (308)
+        if (id == 308) {
+            drawOtaSettingsCard(c, r, rad, padX, txtSz);
+            return;
+        }
+
+        // 4. Display & System Tiles (300..307, 309, 310)
+        String label;
+        String badge = null;
+        boolean brightBadge = false;
+        boolean showChev = false;
+        boolean danger = false;
+        switch (id) {
+            case 300:
+                label = "Edit Home Dock";
+                timeSb.setLength(0);
+                timeSb.append(iState[30]).append("/7");
+                badge = timeSb.toString();
+                showChev = true;
+                break;
+            case 301:
+                label = "Refresh Weather";
+                showChev = true;
+                break;
+            case 302:
+                label = "Clock";
+                badge = (iState[17] == 1) ? "24H" : "12H";
+                brightBadge = true;
+                showChev = true;
+                break;
+            case 303:
+                label = "Temp";
+                badge = (iState[18] == 1) ? "°C" : "°F";
+                brightBadge = true;
+                showChev = true;
+                break;
+            case 304:
+                label = "Set Default Home";
+                break;
+            case 305:
+                label = "Media Access";
+                break;
+            case 306:
+                label = "Android Settings";
+                break;
+            case 307:
+                label = "Reset Home Dock";
+                danger = true;
+                showChev = true;
+                break;
+            case 309:
+                label = "Bluetooth Settings";
+                badge = (iState[11] == 1 && strSnap[5] != null && !strSnap[5].isEmpty()) ? strSnap[5] : "No-devices";
+                brightBadge = (iState[11] == 1);
+                showChev = true;
+                break;
+            case 310:
+                label = "Wi-Fi Settings";
+                badge = (iState[51] > 0) ? "Connected" : (iState[51] == 0 ? "Not Connected" : "Off");
+                brightBadge = (iState[51] > 0);
+                showChev = true;
+                break;
+            default:
+                label = "";
+                break;
+        }
+
+        applyUnitShader(danger ? settingsDangerGrad : settingsCardGrad, r);
+        c.drawRoundRect(r, rad, rad, fillPaint);
+        fillPaint.setShader(null);
+        strokePaint.setShader(null);
+        strokePaint.setColor(danger ? 0xBD9E3244 : 0x5C546688);
+        strokePaint.setStrokeWidth(Math.max(1.05f, (danger ? 1.25f : 1.1f) * sc));
+        c.drawRoundRect(r, rad, rad, strokePaint);
+
+        // Left custom vector icon
+        float tilePad = Math.max(10f, r.height() * 0.24f);
+        float icx = r.left + tilePad + iconSz * 0.44f;
+        switch (id) {
+            case 300:
+            case 304:
+                drawHomeHouseIcon(c, icx, r.centerY(), iconSz);
+                break;
+            case 301:
+                drawSunCloudMiniIcon(c, icx, r.centerY(), iconSz);
+                break;
+            case 302:
+                drawClockMiniIcon(c, icx, r.centerY(), iconSz);
+                break;
+            case 303:
+                drawThermometerIcon(c, icx, r.centerY(), iconSz);
+                break;
+            case 305:
+                drawPlayOutlineIcon(c, icx, r.centerY(), iconSz);
+                break;
+            case 306:
+                drawAndroidRobotIcon(c, icx, r.centerY(), iconSz);
+                break;
+            case 307:
+                drawRefreshCircleIcon(c, icx, r.centerY(), iconSz * 0.38f, 0xFFF45468, Math.max(2.0f, iconSz * 0.115f));
+                break;
+            case 309:
+                drawSettingsTabIcon(c, 3, icx, r.centerY(), iconSz, 0xFF66CCFF);
+                break;
+            case 310:
+                drawWifiStatusGlyph(c, icx, r.centerY(), r.height() * 5.8f, Math.max(3, iState[51]));
+                break;
+            default:
+                break;
+        }
+
+        float rightLimit = r.right - tilePad * 0.85f;
+        if (showChev) {
+            float chCx = r.right - tilePad * 0.72f;
+            drawChevronRight(c, chCx, r.centerY(), Math.max(4.5f, r.height() * 0.135f),
+                    danger ? 0xFFB46C78 : 0xFF7D8DA6, Math.max(1.5f, 1.8f * sc));
+            rightLimit = chCx - Math.max(10f, tilePad * 0.78f);
+        }
+
+        if (badge != null) {
+            float bh = r.height() * 0.49f;
+            textPaint.setTypeface(tfBold);
+            textPaint.setTextSize(Math.max(10.5f, Math.min(bh * 0.55f, 16.5f * sc)));
+            float maxBadgeW = Math.max(bh * 1.6f, r.width() * 0.36f);
+            CharSequence ellB = TextUtils.ellipsize(badge, textPaint, maxBadgeW - bh * 0.55f, TextUtils.TruncateAt.END);
+            float bw = Math.max(bh * 1.65f, textPaint.measureText(ellB, 0, ellB.length()) + bh * 0.78f);
+            float bLeft = rightLimit - bw;
+            rTmp3.set(bLeft, r.centerY() - bh * 0.5f, rightLimit, r.centerY() + bh * 0.5f);
+            applyUnitShader(brightBadge ? settingsBlueBadgeBrightGrad : settingsBlueBadgeGrad, rTmp3);
+            c.drawRoundRect(rTmp3, bh * 0.5f, bh * 0.5f, fillPaint);
+            fillPaint.setShader(null);
+            strokePaint.setColor(brightBadge ? 0xA670C4FF : 0x8C56AEFF);
+            strokePaint.setStrokeWidth(Math.max(0.95f, 1.0f * sc));
+            c.drawRoundRect(rTmp3, bh * 0.5f, bh * 0.5f, strokePaint);
+            textPaint.setTextAlign(Paint.Align.CENTER);
+            textPaint.setColor(brightBadge ? 0xFFFFFFFF : 0xFFEAF5FF);
+            canvasDrawCenteredText(c, ellB.toString(), rTmp3.centerX(), rTmp3.centerY());
+            rightLimit = bLeft - Math.max(6f, tilePad * 0.45f);
+        }
+
+        float txtLeft = icx + iconSz * 0.52f + Math.max(7f, tilePad * 0.55f);
+        float avail = Math.max(24f, rightLimit - txtLeft);
+        textPaint.setTypeface(tfRegular);
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setColor(0xFFEEF3FA);
+        float maxTileSz = Math.min(txtSz * 0.96f, Math.max(10.5f, avail * 0.165f));
+        textPaint.setTextSize(maxTileSz);
+        CharSequence ell = TextUtils.ellipsize(label, textPaint, avail, TextUtils.TruncateAt.END);
+        canvasDrawCenteredText(c, ell.toString(), txtLeft, r.centerY());
+    }
+
+    // -------------------------------------------------------------------------
+    // Crisp Vector Icons for Redesigned Settings Tiles (zero external drawables)
+    // -------------------------------------------------------------------------
+
+    private void drawSpeedoIcon(Canvas c, float cx, float cy, float sz) {
+        float r = sz * 0.43f;
+        strokePaint.setShader(null);
+        strokePaint.setColor(0xFF76D4FF);
+        strokePaint.setStrokeWidth(Math.max(1.6f, sz * 0.088f));
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        rTmp4.set(cx - r, cy - r * 0.85f, cx + r, cy + r * 1.15f);
+        c.drawArc(rTmp4, 155f, 230f, false, strokePaint);
+        strokePaint.setColor(0xFFFFFFFF);
+        c.drawLine(cx, cy + r * 0.22f, cx + r * 0.52f, cy - r * 0.36f, strokePaint);
+        fillPaint.setShader(null);
+        fillPaint.setColor(0xFF92E4FF);
+        c.drawCircle(cx, cy + r * 0.22f, Math.max(1.8f, r * 0.20f), fillPaint);
+        strokePaint.setColor(0xFF58B8F8);
+        strokePaint.setStrokeWidth(Math.max(1.2f, sz * 0.065f));
+        c.drawLine(cx - r * 0.65f, cy + r * 0.62f, cx + r * 0.65f, cy + r * 0.62f, strokePaint);
+    }
+
+    private void drawMapPinRingIcon(Canvas c, float cx, float cy, float sz) {
+        float r = sz * 0.44f;
+        fillPaint.setShader(null);
+        fillPaint.setColor(0xFFE2F2FF);
+        float headCy = cy - r * 0.28f;
+        float headR = r * 0.52f;
+        c.drawCircle(cx, headCy, headR, fillPaint);
+        pathTmp.reset();
+        pathTmp.moveTo(cx - headR * 0.88f, headCy + headR * 0.36f);
+        pathTmp.lineTo(cx, cy + r * 0.68f);
+        pathTmp.lineTo(cx + headR * 0.88f, headCy + headR * 0.36f);
+        pathTmp.close();
+        c.drawPath(pathTmp, fillPaint);
+        fillPaint.setColor(0xFF11223D);
+        c.drawCircle(cx, headCy, headR * 0.42f, fillPaint);
+        strokePaint.setShader(null);
+        strokePaint.setColor(0xFF8CD4FF);
+        strokePaint.setStrokeWidth(Math.max(1.3f, sz * 0.065f));
+        rTmp4.set(cx - r * 0.68f, cy + r * 0.50f, cx + r * 0.68f, cy + r * 0.90f);
+        c.drawOval(rTmp4, strokePaint);
+    }
+
+    private void drawEqSlidersIcon(Canvas c, float cx, float cy, float sz) {
+        float r = sz * 0.42f;
+        float sw = Math.max(1.7f, sz * 0.095f);
+        strokePaint.setShader(null);
+        strokePaint.setColor(0xFF36A8FF);
+        strokePaint.setStrokeWidth(sw);
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        fillPaint.setShader(null);
+        fillPaint.setColor(0xFF82E4FF);
+        float[] xs = {cx - r * 0.68f, cx, cx + r * 0.68f};
+        float[] knobs = {cy + r * 0.12f, cy - r * 0.34f, cy + r * 0.28f};
+        for (int i = 0; i < 3; i++) {
+            c.drawLine(xs[i], cy - r * 0.84f, xs[i], cy + r * 0.84f, strokePaint);
+            rTmp4.set(xs[i] - r * 0.24f, knobs[i] - r * 0.14f, xs[i] + r * 0.24f, knobs[i] + r * 0.14f);
+            c.drawRoundRect(rTmp4, r * 0.07f, r * 0.07f, fillPaint);
+        }
+    }
+
+    private void drawWaveletPulseIcon(Canvas c, float cx, float cy, float sz) {
+        float r = sz * 0.46f;
+        strokePaint.setShader(null);
+        strokePaint.setColor(0xFF48DDFF);
+        strokePaint.setStrokeWidth(Math.max(1.7f, sz * 0.095f));
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        strokePaint.setStrokeJoin(Paint.Join.ROUND);
+        pathTmp.reset();
+        pathTmp.moveTo(cx - r, cy + r * 0.08f);
+        pathTmp.lineTo(cx - r * 0.58f, cy + r * 0.08f);
+        pathTmp.lineTo(cx - r * 0.34f, cy - r * 0.52f);
+        pathTmp.lineTo(cx - r * 0.06f, cy + r * 0.68f);
+        pathTmp.lineTo(cx + r * 0.22f, cy - r * 0.72f);
+        pathTmp.lineTo(cx + r * 0.50f, cy + r * 0.34f);
+        pathTmp.lineTo(cx + r * 0.70f, cy);
+        pathTmp.lineTo(cx + r, cy);
+        c.drawPath(pathTmp, strokePaint);
+    }
+
+    private void drawColorMapPinIcon(Canvas c, float cx, float cy, float sz) {
+        float r = sz * 0.44f;
+        float headCy = cy - r * 0.22f;
+        float headR = r * 0.60f;
+        fillPaint.setShader(null);
+        // Green lower-left & base
+        fillPaint.setColor(0xFF34A853);
+        pathTmp.reset();
+        pathTmp.moveTo(cx - headR * 0.90f, headCy + headR * 0.32f);
+        pathTmp.lineTo(cx, cy + r * 0.86f);
+        pathTmp.lineTo(cx + headR * 0.90f, headCy + headR * 0.32f);
+        pathTmp.close();
+        c.drawPath(pathTmp, fillPaint);
+        // Red top-left quadrant
+        rTmp4.set(cx - headR, headCy - headR, cx + headR, headCy + headR);
+        fillPaint.setColor(0xFFEA4335);
+        c.drawArc(rTmp4, 150f, 120f, true, fillPaint);
+        // Blue top-right quadrant
+        fillPaint.setColor(0xFF4285F4);
+        c.drawArc(rTmp4, 270f, 130f, true, fillPaint);
+        // Yellow bottom-left accent
+        fillPaint.setColor(0xFFFBBC05);
+        c.drawArc(rTmp4, 40f, 110f, true, fillPaint);
+        // Crisp white inner circle
+        fillPaint.setColor(0xFFFFFFFF);
+        c.drawCircle(cx, headCy, headR * 0.44f, fillPaint);
+    }
+
+    private void drawGreenPhoneIcon(Canvas c, float cx, float cy, float sz) {
+        float r = sz * 0.40f;
+        fillPaint.setShader(null);
+        fillPaint.setColor(0xFF4BD466);
+        c.save();
+        c.translate(cx, cy);
+        c.rotate(-42f);
+        rTmp4.set(-r * 0.36f, -r * 0.92f, r * 0.36f, r * 0.92f);
+        c.drawRoundRect(rTmp4, r * 0.28f, r * 0.28f, fillPaint);
+        rTmp4.set(-r * 0.56f, -r * 0.92f, r * 0.08f, -r * 0.30f);
+        c.drawRoundRect(rTmp4, r * 0.20f, r * 0.20f, fillPaint);
+        rTmp4.set(-r * 0.56f, r * 0.30f, r * 0.08f, r * 0.92f);
+        c.drawRoundRect(rTmp4, r * 0.20f, r * 0.20f, fillPaint);
+        c.restore();
+    }
+
+    private void drawAmberSpeakerWaveIcon(Canvas c, float cx, float cy, float sz, boolean active) {
+        float r = sz * 0.44f;
+        int mainCol = active ? 0xFFEFB244 : 0xFF94A4BA;
+        int waveCol = active ? 0xFFF9C65C : 0xFF7B8CA4;
+        fillPaint.setShader(null);
+        fillPaint.setColor(mainCol);
+        pathTmp.reset();
+        pathTmp.moveTo(cx - r * 0.94f, cy - r * 0.30f);
+        pathTmp.lineTo(cx - r * 0.46f, cy - r * 0.30f);
+        pathTmp.lineTo(cx + r * 0.08f, cy - r * 0.78f);
+        pathTmp.lineTo(cx + r * 0.08f, cy + r * 0.78f);
+        pathTmp.lineTo(cx - r * 0.46f, cy + r * 0.30f);
+        pathTmp.lineTo(cx - r * 0.94f, cy + r * 0.30f);
+        pathTmp.close();
+        c.drawPath(pathTmp, fillPaint);
+
+        strokePaint.setShader(null);
+        strokePaint.setColor(waveCol);
+        strokePaint.setStrokeWidth(Math.max(1.5f, sz * 0.078f));
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        rTmp4.set(cx - r * 0.14f, cy - r * 0.38f, cx + r * 0.44f, cy + r * 0.38f);
+        c.drawArc(rTmp4, -48f, 96f, false, strokePaint);
+        rTmp4.set(cx - r * 0.24f, cy - r * 0.66f, cx + r * 0.74f, cy + r * 0.66f);
+        c.drawArc(rTmp4, -52f, 104f, false, strokePaint);
+        rTmp4.set(cx - r * 0.32f, cy - r * 0.92f, cx + r * 1.02f, cy + r * 0.92f);
+        c.drawArc(rTmp4, -54f, 108f, false, strokePaint);
+    }
+
+    private void drawHomeHouseIcon(Canvas c, float cx, float cy, float sz) {
+        float r = sz * 0.44f;
+        fillPaint.setShader(null);
+        fillPaint.setColor(0xFF9FD2FF);
+        pathTmp.reset();
+        pathTmp.moveTo(cx, cy - r * 0.88f);
+        pathTmp.lineTo(cx + r * 0.92f, cy - r * 0.04f);
+        pathTmp.lineTo(cx + r * 0.70f, cy - r * 0.04f);
+        pathTmp.lineTo(cx + r * 0.70f, cy + r * 0.84f);
+        pathTmp.lineTo(cx + r * 0.22f, cy + r * 0.84f);
+        pathTmp.lineTo(cx + r * 0.22f, cy + r * 0.26f);
+        pathTmp.lineTo(cx - r * 0.22f, cy + r * 0.26f);
+        pathTmp.lineTo(cx - r * 0.22f, cy + r * 0.84f);
+        pathTmp.lineTo(cx - r * 0.70f, cy + r * 0.84f);
+        pathTmp.lineTo(cx - r * 0.70f, cy - r * 0.04f);
+        pathTmp.lineTo(cx - r * 0.92f, cy - r * 0.04f);
+        pathTmp.close();
+        c.drawPath(pathTmp, fillPaint);
+    }
+
+    private void drawSunCloudMiniIcon(Canvas c, float cx, float cy, float sz) {
+        float r = sz * 0.45f;
+        fillPaint.setShader(null);
+        fillPaint.setColor(0xFFFFC42E);
+        c.drawCircle(cx - r * 0.24f, cy - r * 0.24f, r * 0.44f, fillPaint);
+        fillPaint.setColor(0xFFEEF4FC);
+        c.drawCircle(cx + r * 0.14f, cy + r * 0.06f, r * 0.42f, fillPaint);
+        c.drawCircle(cx - r * 0.30f, cy + r * 0.28f, r * 0.32f, fillPaint);
+        c.drawCircle(cx + r * 0.54f, cy + r * 0.28f, r * 0.30f, fillPaint);
+        c.drawRect(cx - r * 0.30f, cy + r * 0.18f, cx + r * 0.54f, cy + r * 0.60f, fillPaint);
+    }
+
+    private void drawClockMiniIcon(Canvas c, float cx, float cy, float sz) {
+        float r = sz * 0.42f;
+        strokePaint.setShader(null);
+        strokePaint.setColor(0xFFEEF4FC);
+        strokePaint.setStrokeWidth(Math.max(1.5f, sz * 0.082f));
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        c.drawCircle(cx, cy, r, strokePaint);
+        c.drawLine(cx, cy - r * 0.52f, cx, cy, strokePaint);
+        c.drawLine(cx, cy, cx + r * 0.42f, cy + r * 0.24f, strokePaint);
+    }
+
+    private void drawThermometerIcon(Canvas c, float cx, float cy, float sz) {
+        float r = sz * 0.45f;
+        strokePaint.setShader(null);
+        strokePaint.setColor(0xFFF0F5FC);
+        strokePaint.setStrokeWidth(Math.max(1.4f, sz * 0.072f));
+        fillPaint.setShader(null);
+        fillPaint.setColor(0xFF2C1D28);
+        rTmp4.set(cx - r * 0.24f, cy - r * 0.90f, cx + r * 0.24f, cy + r * 0.36f);
+        c.drawRoundRect(rTmp4, r * 0.24f, r * 0.24f, fillPaint);
+        c.drawRoundRect(rTmp4, r * 0.24f, r * 0.24f, strokePaint);
+        c.drawCircle(cx, cy + r * 0.50f, r * 0.40f, fillPaint);
+        c.drawCircle(cx, cy + r * 0.50f, r * 0.40f, strokePaint);
+        fillPaint.setColor(0xFFFF4454);
+        c.drawCircle(cx, cy + r * 0.50f, r * 0.28f, fillPaint);
+        rTmp4.set(cx - r * 0.12f, cy - r * 0.38f, cx + r * 0.12f, cy + r * 0.46f);
+        c.drawRoundRect(rTmp4, r * 0.12f, r * 0.12f, fillPaint);
+    }
+
+    private void drawPlayOutlineIcon(Canvas c, float cx, float cy, float sz) {
+        float r = sz * 0.42f;
+        pathTmp.reset();
+        pathTmp.moveTo(cx - r * 0.56f, cy - r * 0.78f);
+        pathTmp.lineTo(cx + r * 0.76f, cy);
+        pathTmp.lineTo(cx - r * 0.56f, cy + r * 0.78f);
+        pathTmp.close();
+        fillPaint.setShader(null);
+        fillPaint.setColor(0x3D4BC0FF);
+        c.drawPath(pathTmp, fillPaint);
+        strokePaint.setShader(null);
+        strokePaint.setColor(0xFF82D8FF);
+        strokePaint.setStrokeWidth(Math.max(1.6f, sz * 0.088f));
+        strokePaint.setStrokeJoin(Paint.Join.ROUND);
+        c.drawPath(pathTmp, strokePaint);
+    }
+
+    private void drawAndroidRobotIcon(Canvas c, float cx, float cy, float sz) {
+        float r = sz * 0.44f;
+        int green = 0xFFA6DF38;
+        strokePaint.setShader(null);
+        strokePaint.setColor(green);
+        strokePaint.setStrokeWidth(Math.max(1.4f, sz * 0.068f));
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        c.drawLine(cx - r * 0.30f, cy - r * 0.56f, cx - r * 0.50f, cy - r * 0.88f, strokePaint);
+        c.drawLine(cx + r * 0.30f, cy - r * 0.56f, cx + r * 0.50f, cy - r * 0.88f, strokePaint);
+        fillPaint.setShader(null);
+        fillPaint.setColor(green);
+        rTmp4.set(cx - r * 0.52f, cy - r * 0.66f, cx + r * 0.52f, cy + r * 0.24f);
+        c.drawArc(rTmp4, 180f, 180f, true, fillPaint);
+        fillPaint.setColor(0xFF111622);
+        c.drawCircle(cx - r * 0.22f, cy - r * 0.40f, Math.max(1.1f, r * 0.085f), fillPaint);
+        c.drawCircle(cx + r * 0.22f, cy - r * 0.40f, Math.max(1.1f, r * 0.085f), fillPaint);
+        fillPaint.setColor(green);
+        // Body
+        rTmp4.set(cx - r * 0.52f, cy - r * 0.14f, cx + r * 0.52f, cy + r * 0.64f);
+        c.drawRoundRect(rTmp4, r * 0.14f, r * 0.14f, fillPaint);
+        // Arms
+        rTmp4.set(cx - r * 0.84f, cy - r * 0.14f, cx - r * 0.60f, cy + r * 0.48f);
+        c.drawRoundRect(rTmp4, r * 0.12f, r * 0.12f, fillPaint);
+        rTmp4.set(cx + r * 0.60f, cy - r * 0.14f, cx + r * 0.84f, cy + r * 0.48f);
+        c.drawRoundRect(rTmp4, r * 0.12f, r * 0.12f, fillPaint);
+        // Legs
+        rTmp4.set(cx - r * 0.34f, cy + r * 0.58f, cx - r * 0.10f, cy + r * 0.94f);
+        c.drawRoundRect(rTmp4, r * 0.10f, r * 0.10f, fillPaint);
+        rTmp4.set(cx + r * 0.10f, cy + r * 0.58f, cx + r * 0.34f, cy + r * 0.94f);
+        c.drawRoundRect(rTmp4, r * 0.10f, r * 0.10f, fillPaint);
+    }
+
+    private void drawGalleryPhotoIcon(Canvas c, float cx, float cy, float sz) {
+        float r = sz * 0.44f;
+        strokePaint.setShader(null);
+        strokePaint.setColor(0xFF7DD4FF);
+        strokePaint.setStrokeWidth(Math.max(1.5f, sz * 0.08f));
+        rTmp4.set(cx - r * 0.88f, cy - r * 0.68f, cx + r * 0.88f, cy + r * 0.68f);
+        c.drawRoundRect(rTmp4, r * 0.18f, r * 0.18f, strokePaint);
+        fillPaint.setShader(null);
+        fillPaint.setColor(0xFF7DD4FF);
+        pathTmp.reset();
+        pathTmp.moveTo(cx - r * 0.66f, cy + r * 0.52f);
+        pathTmp.lineTo(cx - r * 0.14f, cy - r * 0.12f);
+        pathTmp.lineTo(cx + r * 0.24f, cy + r * 0.34f);
+        pathTmp.lineTo(cx + r * 0.44f, cy + r * 0.12f);
+        pathTmp.lineTo(cx + r * 0.72f, cy + r * 0.52f);
+        pathTmp.close();
+        c.drawPath(pathTmp, fillPaint);
+        fillPaint.setColor(0xFFFFD046);
+        c.drawCircle(cx + r * 0.38f, cy - r * 0.26f, r * 0.16f, fillPaint);
+    }
+
+    private void drawOtaSyncIcon(Canvas c, float cx, float cy, float sz, int color) {
+        float r = sz * 0.42f;
+        float sw = Math.max(2.1f, sz * 0.095f);
+        strokePaint.setShader(null);
+        strokePaint.setColor(color);
+        strokePaint.setStrokeWidth(sw);
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        strokePaint.setStrokeJoin(Paint.Join.ROUND);
+        rTmp4.set(cx - r, cy - r, cx + r, cy + r);
+        c.drawArc(rTmp4, 195f, 128f, false, strokePaint);
+        c.drawArc(rTmp4, 15f, 128f, false, strokePaint);
+        // Top-right arrow
+        pathTmp.reset();
+        pathTmp.moveTo(cx + r * 0.74f, cy - r * 0.84f);
+        pathTmp.lineTo(cx + r * 0.78f, cy - r * 0.28f);
+        pathTmp.lineTo(cx + r * 0.24f, cy - r * 0.32f);
+        c.drawPath(pathTmp, strokePaint);
+        // Bottom-left arrow
+        pathTmp.reset();
+        pathTmp.moveTo(cx - r * 0.74f, cy + r * 0.84f);
+        pathTmp.lineTo(cx - r * 0.78f, cy + r * 0.28f);
+        pathTmp.lineTo(cx - r * 0.24f, cy + r * 0.32f);
+        c.drawPath(pathTmp, strokePaint);
+    }
+
+    private void drawDownloadTrayIcon(Canvas c, float cx, float cy, float sz, int color) {
+        float r = sz * 0.42f;
+        strokePaint.setShader(null);
+        strokePaint.setColor(color);
+        strokePaint.setStrokeWidth(Math.max(1.8f, sz * 0.105f));
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        strokePaint.setStrokeJoin(Paint.Join.ROUND);
+        c.drawLine(cx, cy - r * 0.82f, cx, cy + r * 0.36f, strokePaint);
+        pathTmp.reset();
+        pathTmp.moveTo(cx - r * 0.48f, cy - r * 0.08f);
+        pathTmp.lineTo(cx, cy + r * 0.40f);
+        pathTmp.lineTo(cx + r * 0.48f, cy - r * 0.08f);
+        c.drawPath(pathTmp, strokePaint);
+        pathTmp.reset();
+        pathTmp.moveTo(cx - r * 0.78f, cy + r * 0.46f);
+        pathTmp.lineTo(cx - r * 0.78f, cy + r * 0.82f);
+        pathTmp.lineTo(cx + r * 0.78f, cy + r * 0.82f);
+        pathTmp.lineTo(cx + r * 0.78f, cy + r * 0.46f);
+        c.drawPath(pathTmp, strokePaint);
+    }
+
+    private void drawOtaSettingsCard(Canvas c, RectF r, float rad, float padX, float txtSz) {
+        int otaSt = iState[58];
+        int otaProg = Math.max(0, Math.min(100, iState[59]));
+        boolean highlight = (otaSt == 3 || otaSt == 4 || otaSt == 5);
+        boolean isErr = (otaSt == 6);
+
+        applyUnitShader(isErr ? settingsDangerGrad : settingsOtaBarGrad, r);
+        c.drawRoundRect(r, rad, rad, fillPaint);
+        fillPaint.setShader(null);
+
+        // Live download progress bar along bottom edge of card
+        if (otaSt == 4) {
+            float barH = Math.max(3f, r.height() * 0.075f);
+            float frac = Math.max(0.03f, otaProg / 100f);
+            fillPaint.setColor(0x30FFFFFF);
+            c.drawRoundRect(r.left + padX * 0.7f, r.bottom - barH - 2f, r.right - padX * 0.7f, r.bottom - 2f,
+                    barH * 0.5f, barH * 0.5f, fillPaint);
+            float fillW = (r.width() - padX * 1.4f) * frac;
+            fillPaint.setColor(0xFF2CC8FF);
+            c.drawRoundRect(r.left + padX * 0.7f, r.bottom - barH - 2f, r.left + padX * 0.7f + fillW, r.bottom - 2f,
+                    barH * 0.5f, barH * 0.5f, fillPaint);
+        }
+
+        strokePaint.setShader(null);
+        strokePaint.setColor(isErr ? 0x99EF5350 : (highlight ? 0xC838C8FF : 0x704E7AB2));
+        strokePaint.setStrokeWidth(Math.max(1.1f, (highlight ? 1.5f : 1.15f) * sc));
+        c.drawRoundRect(r, rad, rad, strokePaint);
+
+        // Left glowing cyan twin-arrow sync icon
+        float iconSz = Math.max(22f, Math.min(r.height() * 0.48f, 38f * sc));
+        float icx = r.left + padX + iconSz * 0.46f;
+        drawOtaSyncIcon(c, icx, r.centerY(), iconSz, isErr ? 0xFFFF7A88 : 0xFF75D4FF);
+
+        // Build crisp right-hand action button label into pre-allocated StringBuilder (zero GC)
+        otaSb.setLength(0);
+        if (otaSt == 1) {
+            otaSb.append("Checking...");
+        } else if (otaSt == 2) {
+            otaSb.append("Up to date");
+        } else if (otaSt == 3) {
+            otaSb.append("Update");
+            if (strSnap[33] != null && !strSnap[33].isEmpty()) {
+                otaSb.append(" v").append(strSnap[33]);
+            }
+        } else if (otaSt == 4) {
+            otaSb.append(otaProg).append('%');
+        } else if (otaSt == 5) {
+            otaSb.append("Install Now");
+        } else if (otaSt == 6) {
+            otaSb.append("Retry");
+        } else {
+            otaSb.append("Check Update");
+        }
+
+        float bh = Math.max(30f, r.height() * 0.62f);
+        float btnRad = Math.max(8f * sc, bh * 0.24f);
+        float dlIconSz = bh * 0.44f;
+        float btnGap = Math.max(6f, bh * 0.18f);
+        textPaint.setTypeface(tfBold);
+        textPaint.setTextSize(Math.max(12f, Math.min(bh * 0.40f, 19.5f * sc)));
+        float lblW = textPaint.measureText(otaSb, 0, otaSb.length());
+        float bw = Math.max(bh * 3.4f, dlIconSz + btnGap + lblW + bh * 0.96f);
+        float bRight = r.right - padX * 0.85f;
+        float bLeft = bRight - bw;
+        rTmp3.set(bLeft, r.centerY() - bh * 0.5f, bRight, r.centerY() + bh * 0.5f);
+
+        // Luminous electric-blue Check Update button with soft glow + cyan rim
+        strokePaint.setColor(isErr ? 0x38EF5350 : 0x451896FF);
+        strokePaint.setStrokeWidth(Math.max(4f, 6f * sc));
+        c.drawRoundRect(rTmp3, btnRad, btnRad, strokePaint);
+
+        applyUnitShader(isErr ? settingsResetConfirmGrad : settingsCheckBtnGrad, rTmp3);
+        c.drawRoundRect(rTmp3, btnRad, btnRad, fillPaint);
+        fillPaint.setShader(null);
+
+        strokePaint.setColor(isErr ? 0xCCFF8896 : 0xEB7CD6FF);
+        strokePaint.setStrokeWidth(Math.max(1.2f, 1.45f * sc));
+        c.drawRoundRect(rTmp3, btnRad, btnRad, strokePaint);
+
+        float contentW = dlIconSz + btnGap + lblW;
+        float btnStart = rTmp3.centerX() - contentW * 0.5f;
+        drawDownloadTrayIcon(c, btnStart + dlIconSz * 0.5f, rTmp3.centerY(), dlIconSz, 0xFFFFFFFF);
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setColor(0xFFFFFFFF);
+        textPaint.getFontMetrics(fmTmp);
+        float pillBaseY = rTmp3.centerY() - (fmTmp.ascent + fmTmp.descent) * 0.5f;
+        c.drawText(otaSb, 0, otaSb.length(), btnStart + dlIconSz + btnGap, pillBaseY, textPaint);
+
+        // Left Title + Live OTA Subtitle
+        float leftX = icx + iconSz * 0.54f + Math.max(10f, padX * 0.72f);
+        float textAvail = Math.max(60f, bLeft - leftX - padX * 0.75f);
+        textPaint.setTypeface(tfBold);
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setColor(0xFFF3F8FF);
+        textPaint.setTextSize(Math.max(13f, Math.min(r.height() * 0.275f, 21.5f * sc)));
+        CharSequence ellTitle = TextUtils.ellipsize("Software Update (GitHub OTA)", textPaint, textAvail, TextUtils.TruncateAt.END);
+        canvasDrawCenteredText(c, ellTitle.toString(), leftX, r.top + r.height() * 0.35f);
+
+        textPaint.setTypeface(tfRegular);
+        textPaint.setColor(isErr ? 0xFFFFB4B2 : (highlight ? 0xFF8BE2FF : 0xFF8496B0));
+        textPaint.setTextSize(Math.max(11f, Math.min(r.height() * 0.21f, 16.5f * sc)));
+        String sub = (strSnap[34] != null && !strSnap[34].isEmpty()) ? strSnap[34] : "GitHub OTA · Tap to check";
+        CharSequence ellSub = TextUtils.ellipsize(sub, textPaint, textAvail, TextUtils.TruncateAt.END);
+        canvasDrawCenteredText(c, ellSub.toString(), leftX, r.top + r.height() * 0.68f);
+    }
+
+    // -------------------------------------------------------------------------
+    // Overlays: All Apps Drawer & App Picker
     // -------------------------------------------------------------------------
 
     private void drawOverlay(Canvas canvas, int overlayCode) {
@@ -2628,8 +4380,7 @@ public final class LauncherView extends View {
         canvas.drawRoundRect(rTmp, panelRad, panelRad, strokePaint);
 
         String title;
-        if (overlayCode == 1) title = "Settings";
-        else if (overlayCode == 2) title = "All Apps  (Long-press to pin to Grid)";
+        if (overlayCode == 2) title = "All Apps  (Long-press to pin to Grid)";
         else if (overlayCode == 3) title = "Select App - Home Slot " + (iState[2] + 1) + " / 7";
         else if (overlayCode == 4) title = "Select App - Page 3 Slot " + (iState[2] + 1) + " / 7";
         else if (overlayCode == 5) title = "Select Android DSP / Equalizer App";
@@ -2658,32 +4409,6 @@ public final class LauncherView extends View {
         canvasDrawCenteredText(canvas, title, rects[352], rTmp2.centerY());
         textPaint.setTypeface(tfRegular);
 
-        if (overlayCode == 1) {
-            float titleW = textPaint.measureText(title);
-            float bx = rects[352] + titleW + 18f * sc;
-            float bh = rTmp2.height() * 0.48f;
-            otaSb.setLength(0);
-            otaSb.append(EditionConfig.EDITION_BADGE_PREFIX);
-            if (strSnap[32] != null && !strSnap[32].isEmpty()) {
-                otaSb.append(strSnap[32]);
-            } else {
-                otaSb.append("1.3.0");
-            }
-            textPaint.setTextAlign(Paint.Align.CENTER);
-            textPaint.setTextSize(bh * 0.50f);
-            float bw = Math.max(bh * 4.35f, textPaint.measureText(otaSb, 0, otaSb.length()) + bh * 0.90f);
-            rTmp3.set(bx, rTmp2.centerY() - bh * 0.5f, bx + bw, rTmp2.centerY() + bh * 0.5f);
-            fillPaint.setColor(0x2638B6FF);
-            canvas.drawRoundRect(rTmp3, bh * 0.5f, bh * 0.5f, fillPaint);
-            strokePaint.setColor(0x8838B6FF);
-            strokePaint.setStrokeWidth(Math.max(1f, 1.1f * sc));
-            canvas.drawRoundRect(rTmp3, bh * 0.5f, bh * 0.5f, strokePaint);
-            textPaint.setColor(0xFF72D2FF);
-            textPaint.getFontMetrics(fmTmp);
-            float vBaseY = rTmp3.centerY() - (fmTmp.ascent + fmTmp.descent) * 0.5f;
-            canvas.drawText(otaSb, 0, otaSb.length(), rTmp3.centerX(), vBaseY, textPaint);
-        }
-
         strokePaint.setColor(0x22FFFFFF);
         strokePaint.setStrokeWidth(Math.max(1f, 1.1f * sc));
         canvas.drawLine(rTmp.left + 18f * sc, rects[353] - 6f * sc, rTmp.right - 18f * sc, rects[353] - 6f * sc, strokePaint);
@@ -2692,489 +4417,8 @@ public final class LauncherView extends View {
         canvas.save();
         canvas.clipRect(rTmp);
         canvas.translate(0f, -fState[1]);
-        if (overlayCode == 1) drawSettingsContent(canvas, rTmp);
-        else drawAppGridContent(canvas, rTmp);
+        drawAppGridContent(canvas, rTmp);
         canvas.restore();
-    }
-
-    private void drawSettingsContent(Canvas canvas, RectF content) {
-        int bgMode = iState[5];
-        int solidColor = iState[6];
-        float ch = Math.max(320f, content.height());
-        float secFontSz = Math.max(11.5f * sc, ch * 0.025f);
-        float secBaseOff = ch * 0.017f;
-        float secDivOff = ch * 0.062f;
-
-        for (int i = 0; i < settingsItemCount; i++) {
-            int id = Math.round(settingsItems[i * 5]);
-            rTmp2.set(
-                    settingsItems[i * 5 + 1],
-                    settingsItems[i * 5 + 2],
-                    settingsItems[i * 5 + 1] + settingsItems[i * 5 + 3],
-                    settingsItems[i * 5 + 2] + settingsItems[i * 5 + 4]);
-
-            if (id == 100) {
-                textPaint.setTypeface(tfBold);
-                textPaint.setTextAlign(Paint.Align.LEFT);
-                textPaint.setColor(0xB89AB4CC);
-                textPaint.setTextSize(secFontSz);
-                canvas.drawText("APPEARANCE & WALLPAPER", content.left, rTmp2.top - secBaseOff, textPaint);
-                textPaint.setTypeface(tfRegular);
-                textPaint.setTextAlign(Paint.Align.RIGHT);
-                textPaint.setColor(0x88B4C2D0);
-                textPaint.setTextSize(secFontSz * 0.90f);
-                canvas.drawText("Default: Pure Black", content.right, rTmp2.top - secBaseOff, textPaint);
-            } else if (id == 200) {
-                strokePaint.setShader(null);
-                strokePaint.setColor(0x1CFFFFFF);
-                strokePaint.setStrokeWidth(Math.max(1f, 1.0f * sc));
-                canvas.drawLine(content.left, rTmp2.top - secDivOff, content.right, rTmp2.top - secDivOff, strokePaint);
-                textPaint.setTypeface(tfBold);
-                textPaint.setTextAlign(Paint.Align.LEFT);
-                textPaint.setColor(0xB89AB4CC);
-                textPaint.setTextSize(secFontSz);
-                canvas.drawText("AUTOMATION & APPS", content.left, rTmp2.top - secBaseOff, textPaint);
-                textPaint.setTypeface(tfRegular);
-            } else if (id == 300) {
-                strokePaint.setShader(null);
-                strokePaint.setColor(0x1CFFFFFF);
-                strokePaint.setStrokeWidth(Math.max(1f, 1.0f * sc));
-                canvas.drawLine(content.left, rTmp2.top - secDivOff, content.right, rTmp2.top - secDivOff, strokePaint);
-                textPaint.setTypeface(tfBold);
-                textPaint.setTextAlign(Paint.Align.LEFT);
-                textPaint.setColor(0xB89AB4CC);
-                textPaint.setTextSize(secFontSz);
-                canvas.drawText("DISPLAY & SYSTEM", content.left, rTmp2.top - secBaseOff, textPaint);
-                textPaint.setTypeface(tfRegular);
-            }
-
-            if (id >= 100 && id <= 106) {
-                drawBgThemeTile(canvas, rTmp2, id, bgMode);
-            } else if (id >= 120 && id < 126) {
-                drawTintSwatchChip(canvas, rTmp2, id - 120, bgMode, solidColor);
-            } else {
-                drawSettingsActionButton(canvas, rTmp2, id);
-            }
-        }
-    }
-
-    private void drawBgThemeTile(Canvas c, RectF r, int id, int activeMode) {
-        int mode, cTop, cBot, accent;
-        String label;
-        switch (id) {
-            case 100: mode = 0; cTop = 0xFF000000; cBot = 0xFF080A0D; accent = 0xFF607080; label = "Pure Black"; break;
-            case 101: mode = 1; cTop = 0xFF07162E; cBot = 0xFF103566; accent = 0xFF38B6FF; label = "Pioneer Glass"; break;
-            case 102: mode = 2; cTop = 0xFF14171D; cBot = 0xFF232832; accent = 0xFF7A8899; label = "Carbon"; break;
-            case 103: mode = 3; cTop = 0xFF210810; cBot = 0xFF4A1020; accent = 0xFFE53954; label = "Crimson"; break;
-            case 104: mode = 4; cTop = 0xFF061E1B; cBot = 0xFF0D443C; accent = 0xFF1CC6AA; label = "Emerald"; break;
-            default:  mode = 6; cTop = 0xFF131926; cBot = 0xFF222C3E; accent = 0xFF8CA4C4; label = "Gallery"; break;
-        }
-        boolean selected = (activeMode == mode);
-        float rad = r.height() * 0.14f;
-
-        // Smoked-glass outer tile frame
-        fillPaint.setShader(null);
-        fillPaint.setColor(selected ? 0x2638B6FF : 0x16FFFFFF);
-        c.drawRoundRect(r, rad, rad, fillPaint);
-
-        // Upper visual theme preview window inside tile
-        float pad = r.height() * 0.085f;
-        float prevBot = r.top + r.height() * 0.62f;
-        rTmp3.set(r.left + pad, r.top + pad, r.right - pad, prevBot);
-        float pRad = rad * 0.65f;
-        fillPaint.setColor(cTop);
-        c.drawRoundRect(rTmp3, pRad, pRad, fillPaint);
-
-        // Diagonal accent beam or gallery mountain mark inside preview pane
-        c.save();
-        pathTmp.reset();
-        pathTmp.addRoundRect(rTmp3, pRad, pRad, Path.Direction.CW);
-        c.clipPath(pathTmp);
-        if (id == 106) {
-            // Subtle image mountain + sun preview for Gallery picker
-            fillPaint.setColor(0x558CA4C4);
-            pathTmp.reset();
-            pathTmp.moveTo(rTmp3.left + rTmp3.width() * 0.14f, rTmp3.bottom);
-            pathTmp.lineTo(rTmp3.left + rTmp3.width() * 0.42f, rTmp3.top + rTmp3.height() * 0.34f);
-            pathTmp.lineTo(rTmp3.left + rTmp3.width() * 0.66f, rTmp3.bottom);
-            pathTmp.close();
-            c.drawPath(pathTmp, fillPaint);
-            fillPaint.setColor(0x88B8D0EC);
-            c.drawCircle(rTmp3.right - rTmp3.width() * 0.24f, rTmp3.top + rTmp3.height() * 0.34f, rTmp3.height() * 0.14f, fillPaint);
-        } else if (id != 100) {
-            fillPaint.setColor(cBot);
-            pathTmp.reset();
-            pathTmp.moveTo(rTmp3.left + rTmp3.width() * 0.38f, rTmp3.top);
-            pathTmp.lineTo(rTmp3.right, rTmp3.top);
-            pathTmp.lineTo(rTmp3.right, rTmp3.bottom);
-            pathTmp.lineTo(rTmp3.left + rTmp3.width() * 0.08f, rTmp3.bottom);
-            pathTmp.close();
-            c.drawPath(pathTmp, fillPaint);
-            fillPaint.setColor(accent);
-            c.drawRect(rTmp3.left, rTmp3.bottom - Math.max(2.5f, r.height() * 0.038f), rTmp3.right, rTmp3.bottom, fillPaint);
-        }
-        c.restore();
-
-        strokePaint.setShader(null);
-        strokePaint.setColor(0x22FFFFFF);
-        strokePaint.setStrokeWidth(Math.max(1f, 1.0f * sc));
-        c.drawRoundRect(rTmp3, pRad, pRad, strokePaint);
-
-        // Selected luminous cyan border + active indicator dot
-        strokePaint.setColor(selected ? 0xFF38B6FF : 0x30FFFFFF);
-        strokePaint.setStrokeWidth(Math.max(1.1f, (selected ? 2.2f : 1.1f) * sc));
-        c.drawRoundRect(r, rad, rad, strokePaint);
-        if (selected) {
-            float dotR = Math.max(3.5f, r.height() * 0.052f);
-            fillPaint.setColor(0xFF38B6FF);
-            c.drawCircle(rTmp3.right - dotR * 2.0f, rTmp3.top + dotR * 2.0f, dotR, fillPaint);
-        }
-
-        // Crisp label centered in lower footer band
-        textPaint.setTypeface(selected ? tfBold : tfRegular);
-        textPaint.setTextAlign(Paint.Align.CENTER);
-        textPaint.setColor(selected ? 0xFFFFFFFF : 0xDCE6EEF6);
-        float maxSz = Math.min(r.height() * 0.185f, r.width() * 0.135f);
-        textPaint.setTextSize(maxSz);
-        CharSequence ell = TextUtils.ellipsize(label, textPaint, Math.max(24f, r.width() - pad * 2f), TextUtils.TruncateAt.END);
-        canvasDrawCenteredText(c, ell.toString(), r.centerX(), (prevBot + r.bottom) * 0.5f);
-        textPaint.setTypeface(tfRegular);
-    }
-
-    private void drawTintSwatchChip(Canvas c, RectF r, int swIdx, int bgMode, int solidColor) {
-        int cVal = SOLID_SWATCHES[swIdx];
-        boolean sel = (bgMode == 5 && solidColor == cVal) || (bgMode == 0 && swIdx == 0);
-        float rad = r.height() * 0.24f;
-
-        fillPaint.setShader(null);
-        fillPaint.setColor(sel ? 0x2838B6FF : 0x16FFFFFF);
-        c.drawRoundRect(r, rad, rad, fillPaint);
-
-        strokePaint.setShader(null);
-        strokePaint.setColor(sel ? 0xFF38B6FF : 0x2EFFFFFF);
-        strokePaint.setStrokeWidth(Math.max(1.1f, (sel ? 2.0f : 1.1f) * sc));
-        c.drawRoundRect(r, rad, rad, strokePaint);
-
-        // Crisp circular color swatch dot on left
-        float dotR = r.height() * 0.27f;
-        float dotCx = r.left + r.height() * 0.50f;
-        float dotCy = r.centerY();
-        fillPaint.setColor(cVal);
-        c.drawCircle(dotCx, dotCy, dotR, fillPaint);
-        strokePaint.setColor(sel ? 0xFFFFFFFF : 0x66FFFFFF);
-        strokePaint.setStrokeWidth(Math.max(1.2f, 1.3f * sc));
-        c.drawCircle(dotCx, dotCy, dotR, strokePaint);
-
-        // High-contrast label right of color dot
-        float txtLeft = dotCx + dotR + r.height() * 0.22f;
-        float availW = Math.max(20f, r.right - txtLeft - r.height() * 0.20f);
-        textPaint.setTypeface(sel ? tfBold : tfRegular);
-        textPaint.setTextAlign(Paint.Align.LEFT);
-        textPaint.setColor(sel ? 0xFFFFFFFF : 0xDCE6EEF6);
-        float maxSz = Math.min(r.height() * 0.34f, availW * 0.165f);
-        textPaint.setTextSize(Math.max(11f * sc, maxSz));
-        CharSequence ell = TextUtils.ellipsize(SOLID_SWATCH_LABELS[swIdx], textPaint, availW, TextUtils.TruncateAt.END);
-        canvasDrawCenteredText(c, ell.toString(), txtLeft, dotCy);
-        textPaint.setTypeface(tfRegular);
-    }
-
-    private void drawSettingsActionButton(Canvas c, RectF r, int id) {
-        float rad = r.height() * 0.22f;
-        float padX = r.height() * 0.32f;
-        float txtSz = Math.min(r.height() * 0.32f, 22f * sc);
-
-        // 1. Toggle Switch Rows (Auto-Open DSP & Auto-Open Map)
-        if (id == 200 || id == 202) {
-            boolean on = (id == 200) ? (iState[15] == 1) : (iState[16] == 1);
-            String title = (id == 200) ? "Auto-Open DSP (Page 2)" : "Auto-Open Map (Page 3)";
-
-            fillPaint.setShader(null);
-            fillPaint.setColor(on ? 0x2238B6FF : 0x18FFFFFF);
-            c.drawRoundRect(r, rad, rad, fillPaint);
-            strokePaint.setShader(null);
-            strokePaint.setColor(on ? 0x9938B6FF : 0x32FFFFFF);
-            strokePaint.setStrokeWidth(Math.max(1.1f, 1.2f * sc));
-            c.drawRoundRect(r, rad, rad, strokePaint);
-
-            // Real automotive pill switch on right
-            float swH = r.height() * 0.50f;
-            float swW = swH * 1.85f;
-            float swRight = r.right - padX;
-            float swLeft = swRight - swW;
-            rTmp3.set(swLeft, r.centerY() - swH * 0.5f, swRight, r.centerY() + swH * 0.5f);
-            fillPaint.setColor(on ? 0xFF38B6FF : 0x30FFFFFF);
-            c.drawRoundRect(rTmp3, swH * 0.5f, swH * 0.5f, fillPaint);
-            float thumbR = swH * 0.37f;
-            float thumbCx = on ? (swRight - swH * 0.5f) : (swLeft + swH * 0.5f);
-            fillPaint.setColor(on ? 0xFFFFFFFF : 0xCCD0D8E0);
-            c.drawCircle(thumbCx, r.centerY(), thumbR, fillPaint);
-
-            textPaint.setTypeface(tfRegular);
-            textPaint.setTextAlign(Paint.Align.LEFT);
-            textPaint.setColor(0xFFFFFFFF);
-            textPaint.setTextSize(txtSz);
-            float avail = Math.max(40f, swLeft - (r.left + padX) - padX * 0.6f);
-            CharSequence ell = TextUtils.ellipsize(title, textPaint, avail, TextUtils.TruncateAt.END);
-            canvasDrawCenteredText(c, ell.toString(), r.left + padX, r.centerY());
-            return;
-        }
-
-        // 2. App Selector Rows (DSP App, Map App & Car BT Phone App) with key-value + chevron
-        if (id == 201 || id == 203 || id == 204) {
-            String key;
-            String val;
-            if (id == 201) {
-                key = "DSP / EQ";
-                val = strSnap[9];
-            } else if (id == 203) {
-                key = "Map App";
-                val = strSnap[11];
-            } else {
-                key = EditionConfig.IS_CAR_STEREO ? "Car BT" : "Phone App";
-                val = strSnap[30];
-            }
-            if (val == null || val.isEmpty()) val = "Auto";
-
-            fillPaint.setShader(null);
-            fillPaint.setColor(0x18FFFFFF);
-            c.drawRoundRect(r, rad, rad, fillPaint);
-            strokePaint.setShader(null);
-            strokePaint.setColor(0x32FFFFFF);
-            strokePaint.setStrokeWidth(Math.max(1.1f, 1.2f * sc));
-            c.drawRoundRect(r, rad, rad, strokePaint);
-
-            // Right chevron >
-            float chH = r.height() * 0.16f;
-            float chW = chH * 0.58f;
-            float chCx = r.right - padX * 0.85f;
-            strokePaint.setColor(0xA8DCE6F0);
-            strokePaint.setStrokeWidth(Math.max(1.6f, 1.8f * sc));
-            strokePaint.setStrokeCap(Paint.Cap.ROUND);
-            strokePaint.setStrokeJoin(Paint.Join.ROUND);
-            pathTmp.reset();
-            pathTmp.moveTo(chCx - chW, r.centerY() - chH);
-            pathTmp.lineTo(chCx + chW * 0.4f, r.centerY());
-            pathTmp.lineTo(chCx - chW, r.centerY() + chH);
-            c.drawPath(pathTmp, strokePaint);
-
-            textPaint.setTypeface(tfRegular);
-            textPaint.setTextAlign(Paint.Align.LEFT);
-            textPaint.setColor(0xB8C8D4E2);
-            textPaint.setTextSize(txtSz * 0.92f);
-            float keyW = textPaint.measureText(key);
-            canvasDrawCenteredText(c, key, r.left + padX, r.centerY());
-
-            float valRight = chCx - chW - padX * 0.65f;
-            float valAvail = Math.max(40f, valRight - (r.left + padX + keyW + padX * 0.7f));
-            textPaint.setTextAlign(Paint.Align.RIGHT);
-            textPaint.setColor(0xFF72D2FF);
-            textPaint.setTextSize(txtSz);
-            CharSequence ellVal = TextUtils.ellipsize(val, textPaint, valAvail, TextUtils.TruncateAt.END);
-            canvasDrawCenteredText(c, ellVal.toString(), valRight, r.centerY());
-            return;
-        }
-
-        // 2.5 Standard Edition Over-Volume Max Ceiling selector (id == 205)
-        if (id == 205) {
-            int effMax = Math.max(100, Math.min(400, iState[60]));
-            int cfgMax = iState[61];
-            boolean boostEnabled = effMax > 100;
-
-            fillPaint.setShader(null);
-            fillPaint.setColor(boostEnabled ? 0x22FFA726 : 0x18FFFFFF);
-            c.drawRoundRect(r, rad, rad, fillPaint);
-            strokePaint.setShader(null);
-            strokePaint.setColor(boostEnabled ? 0x99FFA726 : 0x32FFFFFF);
-            strokePaint.setStrokeWidth(Math.max(1.1f, 1.2f * sc));
-            c.drawRoundRect(r, rad, rad, strokePaint);
-
-            otaSb.setLength(0);
-            if (cfgMax <= 0) {
-                otaSb.append("Auto ").append(effMax).append('%');
-            } else if (cfgMax <= 100) {
-                otaSb.append("Off");
-            } else {
-                otaSb.append(effMax).append('%');
-            }
-
-            float bh = r.height() * 0.50f;
-            textPaint.setTypeface(tfBold);
-            textPaint.setTextSize(bh * 0.52f);
-            float bw = Math.max(bh * 1.45f, textPaint.measureText(otaSb, 0, otaSb.length()) + bh * 0.65f);
-            float bRight = r.right - padX * 0.70f;
-            float bLeft = bRight - bw;
-            rTmp3.set(bLeft, r.centerY() - bh * 0.5f, bRight, r.centerY() + bh * 0.5f);
-            fillPaint.setColor(boostEnabled ? 0x38FFA726 : 0x26FFFFFF);
-            c.drawRoundRect(rTmp3, bh * 0.5f, bh * 0.5f, fillPaint);
-            textPaint.setTextAlign(Paint.Align.CENTER);
-            textPaint.setColor(boostEnabled ? 0xFFFFC166 : 0xDCE6EEF6);
-            textPaint.getFontMetrics(fmTmp);
-            float bBaseY = rTmp3.centerY() - (fmTmp.ascent + fmTmp.descent) * 0.5f;
-            c.drawText(otaSb, 0, otaSb.length(), rTmp3.centerX(), bBaseY, textPaint);
-
-            textPaint.setTypeface(tfRegular);
-            textPaint.setTextAlign(Paint.Align.LEFT);
-            textPaint.setColor(0xFFFFFFFF);
-            float avail = Math.max(28f, bLeft - (r.left + padX * 0.80f) - 6f * sc);
-            float maxTileSz = Math.min(txtSz * 0.94f, avail * 0.19f);
-            textPaint.setTextSize(Math.max(11f * sc, maxTileSz));
-            CharSequence ellOv = TextUtils.ellipsize("Over Vol", textPaint, avail, TextUtils.TruncateAt.END);
-            canvasDrawCenteredText(c, ellOv.toString(), r.left + padX * 0.80f, r.centerY());
-            return;
-        }
-
-        // 3. Full-width GitHub OTA Software Update Card (id == 308)
-        if (id == 308) {
-            drawOtaSettingsCard(c, r, rad, padX, txtSz);
-            return;
-        }
-
-        // 4. Display & System Grid Tiles (300..307) with status pill badges
-        String label;
-        String badge = null;
-        boolean accent = false;
-        boolean danger = false;
-        switch (id) {
-            case 300:
-                label = "Edit Home Dock";
-                timeSb.setLength(0);
-                timeSb.append(iState[30]).append("/7");
-                badge = timeSb.toString();
-                break;
-            case 301: label = "Refresh Weather"; break;
-            case 302: label = "Clock"; accent = (iState[17] == 1); badge = accent ? "24H" : "12H"; break;
-            case 303: label = "Temp"; accent = (iState[18] == 1); badge = accent ? "°C" : "°F"; break;
-            case 304: label = "Set Default Home"; break;
-            case 305: label = "Media Access"; break;
-            case 306: label = "Android Settings"; break;
-            case 307: label = "Reset Home Dock"; danger = true; break;
-            default:  label = ""; break;
-        }
-
-        fillPaint.setShader(null);
-        if (danger) {
-            fillPaint.setColor(0x1EE53935);
-        } else {
-            fillPaint.setColor(accent ? 0x2038B6FF : 0x18FFFFFF);
-        }
-        c.drawRoundRect(r, rad, rad, fillPaint);
-
-        strokePaint.setShader(null);
-        strokePaint.setColor(danger ? 0x68EF5350 : (accent ? 0x8C38B6FF : 0x32FFFFFF));
-        strokePaint.setStrokeWidth(Math.max(1.1f, 1.2f * sc));
-        c.drawRoundRect(r, rad, rad, strokePaint);
-
-        if (badge != null) {
-            float bh = r.height() * 0.50f;
-            textPaint.setTypeface(tfBold);
-            textPaint.setTextSize(bh * 0.56f);
-            float bw = Math.max(bh * 1.45f, textPaint.measureText(badge) + bh * 0.65f);
-            float bRight = r.right - padX * 0.75f;
-            float bLeft = bRight - bw;
-            rTmp3.set(bLeft, r.centerY() - bh * 0.5f, bRight, r.centerY() + bh * 0.5f);
-            fillPaint.setColor(accent ? 0x3838B6FF : 0x26FFFFFF);
-            c.drawRoundRect(rTmp3, bh * 0.5f, bh * 0.5f, fillPaint);
-            textPaint.setTextAlign(Paint.Align.CENTER);
-            textPaint.setColor(accent ? 0xFF72D2FF : 0xE8F0F6FC);
-            canvasDrawCenteredText(c, badge, rTmp3.centerX(), rTmp3.centerY());
-
-            textPaint.setTypeface(tfRegular);
-            textPaint.setTextAlign(Paint.Align.LEFT);
-            textPaint.setColor(0xFFFFFFFF);
-            float avail = Math.max(30f, bLeft - (r.left + padX * 0.85f) - 8f * sc);
-            float maxTileSz = Math.min(txtSz * 0.96f, avail * 0.175f);
-            textPaint.setTextSize(Math.max(11.5f * sc, maxTileSz));
-            CharSequence ell = TextUtils.ellipsize(label, textPaint, avail, TextUtils.TruncateAt.END);
-            canvasDrawCenteredText(c, ell.toString(), r.left + padX * 0.85f, r.centerY());
-        } else {
-            textPaint.setTypeface(tfRegular);
-            textPaint.setTextAlign(Paint.Align.CENTER);
-            textPaint.setColor(danger ? 0xFFFFB4B2 : 0xFFFFFFFF);
-            float avail = Math.max(30f, r.width() - padX * 1.4f);
-            float maxTileSz = Math.min(txtSz * 0.96f, avail * 0.135f);
-            textPaint.setTextSize(Math.max(11.5f * sc, maxTileSz));
-            CharSequence ell = TextUtils.ellipsize(label, textPaint, avail, TextUtils.TruncateAt.END);
-            canvasDrawCenteredText(c, ell.toString(), r.centerX(), r.centerY());
-        }
-    }
-
-    private void drawOtaSettingsCard(Canvas c, RectF r, float rad, float padX, float txtSz) {
-        int otaSt = iState[58];
-        int otaProg = Math.max(0, Math.min(100, iState[59]));
-        boolean highlight = (otaSt == 3 || otaSt == 4 || otaSt == 5);
-        boolean isErr = (otaSt == 6);
-
-        fillPaint.setShader(null);
-        fillPaint.setColor(isErr ? 0x1EE53935 : (highlight ? 0x240EDCF7 : 0x18FFFFFF));
-        c.drawRoundRect(r, rad, rad, fillPaint);
-
-        // Live download progress bar along bottom edge of card
-        if (otaSt == 4) {
-            float barH = Math.max(3f, r.height() * 0.085f);
-            float frac = Math.max(0.03f, otaProg / 100f);
-            fillPaint.setColor(0x30FFFFFF);
-            c.drawRoundRect(r.left + padX * 0.6f, r.bottom - barH - 2f, r.right - padX * 0.6f, r.bottom - 2f, barH * 0.5f, barH * 0.5f, fillPaint);
-            float fillW = (r.width() - padX * 1.2f) * frac;
-            fillPaint.setColor(0xFF0EDCF7);
-            c.drawRoundRect(r.left + padX * 0.6f, r.bottom - barH - 2f, r.left + padX * 0.6f + fillW, r.bottom - 2f, barH * 0.5f, barH * 0.5f, fillPaint);
-        }
-
-        strokePaint.setShader(null);
-        strokePaint.setColor(isErr ? 0x70EF5350 : (highlight ? 0xB80EDCF7 : 0x36FFFFFF));
-        strokePaint.setStrokeWidth(Math.max(1.1f, (highlight ? 1.8f : 1.2f) * sc));
-        c.drawRoundRect(r, rad, rad, strokePaint);
-
-        // Build crisp right-hand action pill text into pre-allocated StringBuilder (zero GC)
-        otaSb.setLength(0);
-        if (otaSt == 1) {
-            otaSb.append("Checking...");
-        } else if (otaSt == 2) {
-            otaSb.append("Up to date");
-        } else if (otaSt == 3) {
-            otaSb.append("Update");
-            if (strSnap[33] != null && !strSnap[33].isEmpty()) {
-                otaSb.append(" v").append(strSnap[33]);
-            }
-        } else if (otaSt == 4) {
-            otaSb.append(otaProg).append('%');
-        } else if (otaSt == 5) {
-            otaSb.append("Install Now");
-        } else if (otaSt == 6) {
-            otaSb.append("Retry");
-        } else {
-            otaSb.append("Check Update");
-        }
-
-        float bh = r.height() * 0.52f;
-        textPaint.setTypeface(tfBold);
-        textPaint.setTextSize(Math.min(bh * 0.50f, txtSz * 0.92f));
-        float bw = Math.max(bh * 2.2f, textPaint.measureText(otaSb, 0, otaSb.length()) + bh * 0.95f);
-        float bRight = r.right - padX * 0.75f;
-        float bLeft = bRight - bw;
-        rTmp3.set(bLeft, r.centerY() - bh * 0.5f, bRight, r.centerY() + bh * 0.5f);
-        fillPaint.setColor(highlight ? 0xFF0EDCF7 : (isErr ? 0x3CE53935 : 0x2638B6FF));
-        c.drawRoundRect(rTmp3, bh * 0.5f, bh * 0.5f, fillPaint);
-        textPaint.setTextAlign(Paint.Align.CENTER);
-        textPaint.setColor(highlight ? 0xFF06161C : (isErr ? 0xFFFFB4B2 : 0xFF72D2FF));
-        textPaint.getFontMetrics(fmTmp);
-        float pillBaseY = rTmp3.centerY() - (fmTmp.ascent + fmTmp.descent) * 0.5f;
-        c.drawText(otaSb, 0, otaSb.length(), rTmp3.centerX(), pillBaseY, textPaint);
-
-        // Left title + live OTA subtitle / changelog
-        float leftX = r.left + padX;
-        float textAvail = Math.max(60f, bLeft - leftX - padX * 0.7f);
-        textPaint.setTypeface(tfBold);
-        textPaint.setTextAlign(Paint.Align.LEFT);
-        textPaint.setColor(0xFFFFFFFF);
-        textPaint.setTextSize(Math.min(txtSz * 0.98f, r.height() * 0.30f));
-        canvasDrawCenteredText(c, "Software Update (GitHub OTA)", leftX, r.top + r.height() * 0.34f);
-
-        textPaint.setTypeface(tfRegular);
-        textPaint.setColor(isErr ? 0xFFFFB4B2 : (highlight ? 0xE89AEBFF : 0xB8C8D4E2));
-        textPaint.setTextSize(Math.min(txtSz * 0.80f, r.height() * 0.24f));
-        String sub = (strSnap[34] != null && !strSnap[34].isEmpty()) ? strSnap[34] : "GitHub OTA · Tap to check";
-        CharSequence ellSub = TextUtils.ellipsize(sub, textPaint, textAvail, TextUtils.TruncateAt.END);
-        canvasDrawCenteredText(c, ellSub.toString(), leftX, r.top + r.height() * 0.70f);
     }
 
     private void drawAppGridContent(Canvas canvas, RectF content) {

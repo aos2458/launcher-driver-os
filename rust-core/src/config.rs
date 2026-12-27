@@ -43,6 +43,8 @@ pub enum BgMode {
     SolidColor = 5,
     /// User-selected image from device storage (downsampled to screen size).
     CustomImage = 6,
+    /// Deep cosmic violet-magenta diagonal nebula light beams.
+    Galaxy = 7,
 }
 
 impl BgMode {
@@ -55,6 +57,7 @@ impl BgMode {
             4 => BgMode::EmeraldNight,
             5 => BgMode::SolidColor,
             6 => BgMode::CustomImage,
+            7 => BgMode::Galaxy,
             _ => BgMode::PureBlack,
         }
     }
@@ -62,12 +65,13 @@ impl BgMode {
     pub fn label(&self) -> &'static str {
         match self {
             BgMode::PureBlack => "Pure Black",
-            BgMode::MidnightBlue => "Midnight Blue",
-            BgMode::CarbonFiber => "Carbon Fiber",
-            BgMode::CrimsonSport => "Crimson Sport",
-            BgMode::EmeraldNight => "Emerald Night",
+            BgMode::MidnightBlue => "Pioneer Glass",
+            BgMode::CarbonFiber => "Carbon",
+            BgMode::CrimsonSport => "Crimson",
+            BgMode::EmeraldNight => "Emerald",
             BgMode::SolidColor => "Custom Color",
             BgMode::CustomImage => "Gallery Image",
+            BgMode::Galaxy => "Galaxy",
         }
     }
 }

@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.3.4 — Redesigned Sapphire Glass Settings UI (All Editions: Car Stereo + Standard Android) (2026-12-27)
+
+### Redesigned Settings Cockpit (`LauncherView` + `rust-core`)
+- **Sapphire Smoked-Glass Cockpit Shell:** Settings now opens cleanly inside the main cockpit viewport while keeping the top header (`Wi-Fi`, `Driver-os`, Date/Clock), left hardware rail, and bottom pagination bar (`1/3`) visible and interactive, complete with an unclipped top-center cyan optical lens flare and luminous glass borders.
+- **7 Working Category Tabs:** Added the left category sidebar (`General`, `Display`, `Audio`, `Bluetooth`, `Car`, `System`, `About`) with custom crisp vector icons; `General` displays the complete redesigned overview without scrolling across every car screen (`1024x600` to `2400x1080`), while each secondary tab offers focused controls (including Custom Gallery Wallpaper inside `Display` and live Edition/Version info inside `About`).
+- **6 Procedural Wallpapers + New `Galaxy` Theme:** Added native Rust procedural `BgMode::Galaxy` violet-magenta cosmic aurora wallpaper (both `RGBA_8888` and `RGB_565`) alongside pre-baked silky aurora & fine 2x2 carbon preview thumbnails (`Pure Black`, `Pioneer Glass`, `Carbon`, `Crimson`, `Emerald`, `Galaxy`) with glowing cyan selection border + checkmark badges and 6 matching tint swatch pills (`OLED Black`, `Midnight`, `Gunmetal`, `Burgundy`, `Forest`, `Indigo`).
+- **Automation, Quick Launch & Highlight Cards:** Added speedometer/map-pin icons with luminous blue ON/OFF switches, 5-card app bar (`DSP / EQ`, `Wavelet` quick launch, 4-color `Map App`, green `Phone App`, and warm-amber highlight card for `Over Vol` on Standard Edition / `13-Band EQ` on Car Stereo Edition), full iconized `Display & System` 4x2 grid with crimson `Reset Home Dock`, safe 2-tap `Reset All` confirmation button, and redesigned glowing `Software Update (GitHub OTA)` bar.
+- **Unified OTA Update (v1.3.4, code 21):** Updated BOTH **Car Stereo Edition (`1.3.4-CarStereo`)** and **Standard Android Edition (`1.3.4-Standard`)** together so all existing v1.3.x installations receive the redesign via GitHub OTA automatically.
+
 ## v1.2-car-stereo — Android Car Stereo Edition (2026-12-27)
 
 ### Android Car Stereo Hardware Bridge (`CarStereoBridge`)

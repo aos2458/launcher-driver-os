@@ -119,7 +119,7 @@ impl Default for OtaState {
         Self {
             status: ota_status::IDLE,
             progress: 0,
-            current_version: "1.3.0".to_string(),
+            current_version: "1.3.4".to_string(),
             latest_version: String::new(),
             message: "GitHub OTA · Tap to check".to_string(),
         }
@@ -339,6 +339,7 @@ pub mod settings_id {
     pub const BG_CARBON: i32 = 102;
     pub const BG_CRIMSON: i32 = 103;
     pub const BG_EMERALD: i32 = 104;
+    pub const BG_GALAXY: i32 = 105;
     pub const BG_GALLERY: i32 = 106;
     pub const SWATCH_BASE: i32 = 120; // 120..125
 
@@ -348,6 +349,7 @@ pub mod settings_id {
     pub const PICK_MAP_APP: i32 = 203;
     pub const PICK_BT_PHONE_APP: i32 = 204;
     pub const CYCLE_OVER_VOLUME: i32 = 205;
+    pub const LAUNCH_WAVELET_EQ: i32 = 206;
 
     pub const EDIT_HOME_GRID: i32 = 300;
     pub const EDIT_PAGE3_GRID: i32 = 301;
@@ -358,6 +360,13 @@ pub mod settings_id {
     pub const SYSTEM_SETTINGS: i32 = 306;
     pub const RESET_GRIDS: i32 = 307;
     pub const OTA_UPDATE: i32 = 308;
+    pub const OPEN_BLUETOOTH_SYS: i32 = 309;
+    pub const OPEN_WIFI_SYS: i32 = 310;
+    pub const OPEN_PAGE2_EQ: i32 = 311;
+    pub const RESET_ALL: i32 = 312;
+
+    pub const TAB_BASE: i32 = 400; // 400..406: General, Display, Audio, Bluetooth, Car, System, About
+    pub const TAB_COUNT: usize = 7;
 }
 
 pub struct LauncherEngine {
@@ -367,6 +376,8 @@ pub struct LauncherEngine {
     pub pager: PagerPhysics,
     pub overlay_scroll: ListScroller,
     pub overlay: Overlay,
+    pub settings_tab: usize,
+    pub reset_all_confirm_timer: f32,
     pub edit_mode: bool,
     pub eq_save_mode: bool,
     pub screen_off: bool,
@@ -419,6 +430,8 @@ impl LauncherEngine {
             pager: PagerPhysics::default(),
             overlay_scroll: ListScroller::default(),
             overlay: Overlay::None,
+            settings_tab: 0,
+            reset_all_confirm_timer: 0.0,
             edit_mode: false,
             eq_save_mode: false,
             screen_off: false,
@@ -619,6 +632,10 @@ impl LauncherEngine {
             self.volume_osd_timer = (self.volume_osd_timer - dt).max(0.0);
             active = true;
         }
+        if self.reset_all_confirm_timer > 0.0 {
+            self.reset_all_confirm_timer = (self.reset_all_confirm_timer - dt).max(0.0);
+            active = true;
+        }
 
         // Check long-press while finger is still down & stationary
         if self.drag_mode == DragMode::Pending && !self.long_press_fired {
@@ -795,7 +812,12 @@ impl LauncherEngine {
                 match self.drag_mode {
                     DragMode::Pending => {
                         if self.overlay != Overlay::None {
-                            if total_dy.abs() > slop && self.layout.modal_content.contains(self.down_x, self.down_y) {
+                            let scroll_area = if self.overlay == Overlay::Settings {
+                                self.settings_content_rect()
+                            } else {
+                                self.layout.modal_content
+                            };
+                            if total_dy.abs() > slop && scroll_area.contains(self.down_x, self.down_y) {
                                 self.drag_mode = DragMode::VerticalOverlay;
                                 self.pressed_sidebar = -1;
                                 self.overlay_scroll.drag(dy, dt);
@@ -1258,6 +1280,10 @@ impl LauncherEngine {
 
     pub fn open_overlay(&mut self, ov: Overlay) {
         self.eq_save_mode = false;
+        self.reset_all_confirm_timer = 0.0;
+        if ov == Overlay::Settings {
+            self.settings_tab = 0;
+        }
         self.overlay = ov;
         self.overlay_scroll.reset();
         self.update_overlay_max_scroll();
@@ -1285,160 +1311,451 @@ impl LauncherEngine {
         }
     }
 
+    pub fn settings_shell_rect(&self) -> Rect {
+        self.layout.page_viewport
+    }
+
+    pub fn settings_rail_width(&self) -> f32 {
+        let shell = self.settings_shell_rect();
+        (shell.w * 0.1723).clamp(shell.h * 0.24, shell.w * 0.22)
+    }
+
+    pub fn settings_content_rect(&self) -> Rect {
+        let shell = self.settings_shell_rect();
+        let rail_w = self.settings_rail_width();
+        let pane_x = shell.x + rail_w;
+        let pane_w = (shell.w - rail_w).max(240.0);
+        let pad_l = (pane_w * 0.026).max(12.0);
+        let pad_r = (pane_w * 0.024).max(12.0);
+        let pad_t = (shell.h * 0.017).max(8.0);
+        let pad_b = (shell.h * 0.021).max(8.0);
+        let hdr_h = (shell.h * 0.072).max(34.0);
+        let top = shell.y + pad_t + hdr_h + shell.h * 0.008;
+        Rect::new(
+            pane_x + pad_l,
+            top,
+            (pane_w - pad_l - pad_r).max(200.0),
+            (shell.bottom() - pad_b - top).max(180.0),
+        )
+    }
+
     pub fn update_overlay_max_scroll(&mut self) {
-        let content_h = match self.overlay {
-            Overlay::None => 0.0,
-            Overlay::Settings => self.compute_settings_layout().1,
+        let (content_h, viewport_h) = match self.overlay {
+            Overlay::None => (0.0, 0.0),
+            Overlay::Settings => (self.compute_settings_layout().1, self.settings_content_rect().h),
             Overlay::AppDrawer => {
                 let cols = self.app_grid_cols();
                 let cell_h = self.app_grid_cell_height();
                 let rows = (self.installed_apps.len() + cols - 1) / cols.max(1);
-                rows as f32 * cell_h + cell_h * 0.14
+                (rows as f32 * cell_h + cell_h * 0.14, self.layout.modal_content.h)
             }
             Overlay::AppPicker(_) => {
                 let total = self.installed_apps.len() + self.picker_extra_count();
                 let cols = self.app_grid_cols();
                 let cell_h = self.app_grid_cell_height();
                 let rows = (total + cols - 1) / cols.max(1);
-                rows as f32 * cell_h + cell_h * 0.14
+                (rows as f32 * cell_h + cell_h * 0.14, self.layout.modal_content.h)
             }
         };
-        self.overlay_scroll.max_scroll = (content_h - self.layout.modal_content.h).max(0.0);
+        self.overlay_scroll.max_scroll = (content_h - viewport_h).max(0.0);
         self.overlay_scroll.scroll_y = self
             .overlay_scroll
             .scroll_y
             .clamp(0.0, self.overlay_scroll.max_scroll);
     }
 
-    /// Compute touch rectangles for all Settings controls (in unscrolled modal_content coordinates).
-    /// 100% proportional across all car screen sizes (600p to 2K/Ultrawide) with zero raw-pixel clamps.
-    /// Returns (items, total_content_height).
+    /// Compute touch rectangles for the redesigned Sapphire Glass Settings cockpit inside `page_viewport`.
+    /// Fixed chrome items: 7 Left Category Tabs (400..406) + Top-Right Reset All pill (312).
+    /// Tab content items: laid out inside `settings_content_rect()` with exact 1:1 visual proportions.
+    /// Returns (all_items, total_content_height).
     pub fn compute_settings_layout(&self) -> (Vec<SettingsHitItem>, f32) {
-        let c = self.layout.modal_content;
-        let h = c.h.max(320.0);
-        let gap_x = (c.w * 0.011).max(8.0);
+        let shell = self.settings_shell_rect();
+        let rail_w = self.settings_rail_width();
+        let c = self.settings_content_rect();
+        let h = c.h.max(240.0);
+
+        let mut items = Vec::with_capacity(40);
+
+        // 1. Fixed Left Category Rail (7 items: General, Display, Audio, Bluetooth, Car, System, About)
+        let rail_pad_l = (rail_w * 0.065).max(8.0);
+        let rail_pad_r = (rail_w * 0.057).max(7.0);
+        let rail_pad_t = (shell.h * 0.043).max(14.0);
+        let tab_h = shell.h * 0.104;
+        let tab_gap = shell.h * 0.011;
+        let tab_w = (rail_w - rail_pad_l - rail_pad_r).max(60.0);
+        for t in 0..settings_id::TAB_COUNT {
+            let ty = shell.y + rail_pad_t + t as f32 * (tab_h + tab_gap);
+            items.push(SettingsHitItem {
+                id: settings_id::TAB_BASE + t as i32,
+                rect: Rect::new(shell.x + rail_pad_l, ty, tab_w, tab_h),
+            });
+        }
+
+        // 2. Fixed Top-Right Reset All Pill Button inside right pane header
+        let hdr_top = shell.y + (shell.h * 0.017).max(8.0);
+        let hdr_h = (shell.h * 0.072).max(34.0);
+        let reset_h = (hdr_h * 0.80).clamp(26.0, 52.0);
+        let reset_w = (c.w * 0.165).clamp(reset_h * 2.9, c.w * 0.24);
+        items.push(SettingsHitItem {
+            id: settings_id::RESET_ALL,
+            rect: Rect::new(
+                c.right() - reset_w,
+                hdr_top + (hdr_h - reset_h) * 0.42,
+                reset_w,
+                reset_h,
+            ),
+        });
+
+        // 3. Active Category Content Area
+        let gap_x = (c.w * 0.0115).max(7.0);
         let gap_y = (h * 0.015).max(5.0);
-        let sec_hdr_h = (h * 0.052).max(18.0);
-        let sec_gap = (h * 0.025).max(8.0);
+        let sec1_hdr = h * 0.050;
+        let sec_hdr = h * 0.044;
+        let sec_gap = h * 0.027;
+        let wp_h = h * 0.178;
+        let sw_h = h * 0.064;
+        let row_h = h * 0.088;
+        let row_h2 = h * 0.090;
+        let ota_gap = h * 0.018;
+        let ota_h = h * 0.118;
 
-        let mut items = Vec::with_capacity(28);
-        let mut y = c.y + sec_hdr_h;
+        let mut y = c.y;
 
-        // Section 1: 6 Background Theme Preview Cards (16.5% height)
-        let card_w = (c.w - gap_x * 5.0) / 6.0;
-        let card_h = h * 0.165;
-        let bg_ids = [
-            settings_id::BG_BLACK,
-            settings_id::BG_MIDNIGHT,
-            settings_id::BG_CARBON,
-            settings_id::BG_CRIMSON,
-            settings_id::BG_EMERALD,
-            settings_id::BG_GALLERY,
-        ];
-        for (i, &id) in bg_ids.iter().enumerate() {
-            items.push(SettingsHitItem {
-                id,
-                rect: Rect::new(c.x + i as f32 * (card_w + gap_x), y, card_w, card_h),
-            });
+        match self.settings_tab {
+            0 => {
+                // === TAB 0: GENERAL (Exact 1:1 Approved Redesign Overview) ===
+                y += sec1_hdr;
+
+                // Section 1: 6 Wallpaper Preview Cards (Pure Black, Pioneer Glass, Carbon, Crimson, Emerald, Galaxy)
+                let card_w = (c.w - gap_x * 5.0) / 6.0;
+                let bg_ids = [
+                    settings_id::BG_BLACK,
+                    settings_id::BG_MIDNIGHT,
+                    settings_id::BG_CARBON,
+                    settings_id::BG_CRIMSON,
+                    settings_id::BG_EMERALD,
+                    settings_id::BG_GALAXY,
+                ];
+                for (i, &id) in bg_ids.iter().enumerate() {
+                    items.push(SettingsHitItem {
+                        id,
+                        rect: Rect::new(c.x + i as f32 * (card_w + gap_x), y, card_w, wp_h),
+                    });
+                }
+                y += wp_h + gap_y;
+
+                // 6 Tint Swatch Pills directly aligned beneath wallpaper cards
+                for i in 0..6 {
+                    items.push(SettingsHitItem {
+                        id: settings_id::SWATCH_BASE + i as i32,
+                        rect: Rect::new(c.x + i as f32 * (card_w + gap_x), y, card_w, sw_h),
+                    });
+                }
+                y += sw_h + sec_gap + sec_hdr;
+
+                // Section 2: Automation & Apps
+                // Row 1: 2 equal-width switch cards (Auto-Open DSP, Auto-Open Map)
+                let auto_gap = (c.w * 0.019).max(10.0);
+                let half_w = (c.w - auto_gap) * 0.5;
+                items.push(SettingsHitItem {
+                    id: settings_id::TOGGLE_AUTO_DSP,
+                    rect: Rect::new(c.x, y, half_w, row_h),
+                });
+                items.push(SettingsHitItem {
+                    id: settings_id::TOGGLE_AUTO_MAP,
+                    rect: Rect::new(c.x + half_w + auto_gap, y, half_w, row_h),
+                });
+                y += row_h + gap_y;
+
+                // Row 2: 5 asymmetric cards matching exact preview ratios
+                // [DSP / EQ] [Wavelet] [Map App] [Phone App] [Over Vol / 13-Band EQ (wider amber highlight)]
+                let r2_gap = (c.w * 0.0124).max(7.0);
+                let r2_avail = c.w - r2_gap * 4.0;
+                let r2_weights = [0.163_f32, 0.157, 0.168, 0.185, 0.327];
+                let r2_ids = [
+                    settings_id::PICK_DSP_APP,
+                    settings_id::LAUNCH_WAVELET_EQ,
+                    settings_id::PICK_MAP_APP,
+                    settings_id::PICK_BT_PHONE_APP,
+                    if self.local_device_telemetry {
+                        settings_id::CYCLE_OVER_VOLUME
+                    } else {
+                        settings_id::OPEN_PAGE2_EQ
+                    },
+                ];
+                let mut rx = c.x;
+                for i in 0..5 {
+                    let w_i = if i == 4 {
+                        (c.right() - rx).max(80.0)
+                    } else {
+                        r2_avail * r2_weights[i]
+                    };
+                    items.push(SettingsHitItem {
+                        id: r2_ids[i],
+                        rect: Rect::new(rx, y, w_i, row_h),
+                    });
+                    rx += w_i + r2_gap;
+                }
+                y += row_h + sec_gap + sec_hdr;
+
+                // Section 3: Display & System (2 rows x 4 proportional columns matching preview)
+                let d_gap = (c.w * 0.0116).max(7.0);
+                let d_avail = c.w - d_gap * 3.0;
+                let d_weights = [0.276_f32, 0.244, 0.238, 0.242];
+                let sys_rows = [
+                    [
+                        settings_id::EDIT_HOME_GRID,
+                        settings_id::EDIT_PAGE3_GRID,
+                        settings_id::TOGGLE_24H,
+                        settings_id::TOGGLE_CELSIUS,
+                    ],
+                    [
+                        settings_id::SET_DEFAULT_LAUNCHER,
+                        settings_id::MEDIA_ACCESS,
+                        settings_id::SYSTEM_SETTINGS,
+                        settings_id::RESET_GRIDS,
+                    ],
+                ];
+                for row_ids in &sys_rows {
+                    let mut dx = c.x;
+                    for col in 0..4 {
+                        let w_c = if col == 3 {
+                            (c.right() - dx).max(80.0)
+                        } else {
+                            d_avail * d_weights[col]
+                        };
+                        items.push(SettingsHitItem {
+                            id: row_ids[col],
+                            rect: Rect::new(dx, y, w_c, row_h2),
+                        });
+                        dx += w_c + d_gap;
+                    }
+                    y += row_h2 + gap_y;
+                }
+                y = y - gap_y + ota_gap;
+
+                // Full-width GitHub OTA Software Update bar
+                items.push(SettingsHitItem {
+                    id: settings_id::OTA_UPDATE,
+                    rect: Rect::new(c.x, y, c.w, ota_h),
+                });
+                y += ota_h;
+            }
+            1 => {
+                // === TAB 1: DISPLAY (Wallpapers + Custom Gallery + Clock/Temp/Dock) ===
+                y += sec1_hdr;
+                let card_w = (c.w - gap_x * 5.0) / 6.0;
+                let bg_ids = [
+                    settings_id::BG_BLACK,
+                    settings_id::BG_MIDNIGHT,
+                    settings_id::BG_CARBON,
+                    settings_id::BG_CRIMSON,
+                    settings_id::BG_EMERALD,
+                    settings_id::BG_GALAXY,
+                ];
+                for (i, &id) in bg_ids.iter().enumerate() {
+                    items.push(SettingsHitItem {
+                        id,
+                        rect: Rect::new(c.x + i as f32 * (card_w + gap_x), y, card_w, wp_h * 1.12),
+                    });
+                }
+                y += wp_h * 1.12 + gap_y * 1.2;
+
+                for i in 0..6 {
+                    items.push(SettingsHitItem {
+                        id: settings_id::SWATCH_BASE + i as i32,
+                        rect: Rect::new(c.x + i as f32 * (card_w + gap_x), y, card_w, sw_h * 1.12),
+                    });
+                }
+                y += sw_h * 1.12 + gap_y * 1.4;
+
+                // Custom Gallery Image Wallpaper Picker (preserved seamlessly from v1.3!)
+                items.push(SettingsHitItem {
+                    id: settings_id::BG_GALLERY,
+                    rect: Rect::new(c.x, y, c.w, row_h * 1.08),
+                });
+                y += row_h * 1.08 + sec_gap + sec_hdr;
+
+                // Display Format & Home Dock
+                let half_w = (c.w - gap_x) * 0.5;
+                let disp_pairs = [
+                    (settings_id::TOGGLE_24H, settings_id::TOGGLE_CELSIUS),
+                    (settings_id::EDIT_HOME_GRID, settings_id::EDIT_PAGE3_GRID),
+                ];
+                for &(left_id, right_id) in &disp_pairs {
+                    items.push(SettingsHitItem {
+                        id: left_id,
+                        rect: Rect::new(c.x, y, half_w, row_h2 * 1.06),
+                    });
+                    items.push(SettingsHitItem {
+                        id: right_id,
+                        rect: Rect::new(c.x + half_w + gap_x, y, half_w, row_h2 * 1.06),
+                    });
+                    y += row_h2 * 1.06 + gap_y * 1.2;
+                }
+                items.push(SettingsHitItem {
+                    id: settings_id::RESET_GRIDS,
+                    rect: Rect::new(c.x, y, half_w, row_h2 * 1.04),
+                });
+                y += row_h2 * 1.04;
+            }
+            2 => {
+                // === TAB 2: AUDIO (DSP Auto-Open, DSP Picker, Wavelet, 13-Band EQ, Over-Volume) ===
+                y += sec1_hdr;
+                let half_w = (c.w - gap_x * 1.4) * 0.5;
+                let r_big = row_h * 1.16;
+
+                items.push(SettingsHitItem {
+                    id: settings_id::TOGGLE_AUTO_DSP,
+                    rect: Rect::new(c.x, y, c.w, r_big),
+                });
+                y += r_big + gap_y * 1.4;
+
+                items.push(SettingsHitItem {
+                    id: settings_id::PICK_DSP_APP,
+                    rect: Rect::new(c.x, y, half_w, r_big),
+                });
+                items.push(SettingsHitItem {
+                    id: settings_id::LAUNCH_WAVELET_EQ,
+                    rect: Rect::new(c.x + half_w + gap_x * 1.4, y, half_w, r_big),
+                });
+                y += r_big + gap_y * 1.4;
+
+                items.push(SettingsHitItem {
+                    id: settings_id::OPEN_PAGE2_EQ,
+                    rect: Rect::new(c.x, y, c.w, r_big),
+                });
+                y += r_big + sec_gap + sec_hdr;
+
+                if self.local_device_telemetry {
+                    items.push(SettingsHitItem {
+                        id: settings_id::CYCLE_OVER_VOLUME,
+                        rect: Rect::new(c.x, y, c.w, r_big * 1.08),
+                    });
+                    y += r_big * 1.08;
+                } else {
+                    items.push(SettingsHitItem {
+                        id: settings_id::SYSTEM_SETTINGS,
+                        rect: Rect::new(c.x, y, c.w, r_big),
+                    });
+                    y += r_big;
+                }
+            }
+            3 => {
+                // === TAB 3: BLUETOOTH & CONNECTIVITY ===
+                y += sec1_hdr;
+                let half_w = (c.w - gap_x * 1.4) * 0.5;
+                let r_big = row_h * 1.18;
+
+                items.push(SettingsHitItem {
+                    id: settings_id::OPEN_BLUETOOTH_SYS,
+                    rect: Rect::new(c.x, y, c.w, r_big * 1.08),
+                });
+                y += r_big * 1.08 + gap_y * 1.4;
+
+                items.push(SettingsHitItem {
+                    id: settings_id::PICK_BT_PHONE_APP,
+                    rect: Rect::new(c.x, y, half_w, r_big),
+                });
+                items.push(SettingsHitItem {
+                    id: settings_id::OPEN_WIFI_SYS,
+                    rect: Rect::new(c.x + half_w + gap_x * 1.4, y, half_w, r_big),
+                });
+                y += r_big + gap_y * 1.4;
+
+                items.push(SettingsHitItem {
+                    id: settings_id::MEDIA_ACCESS,
+                    rect: Rect::new(c.x, y, c.w, r_big),
+                });
+                y += r_big;
+            }
+            4 => {
+                // === TAB 4: CAR & DRIVING AUTOMATION ===
+                y += sec1_hdr;
+                let half_w = (c.w - gap_x * 1.4) * 0.5;
+                let r_big = row_h * 1.16;
+
+                items.push(SettingsHitItem {
+                    id: settings_id::TOGGLE_AUTO_DSP,
+                    rect: Rect::new(c.x, y, half_w, r_big),
+                });
+                items.push(SettingsHitItem {
+                    id: settings_id::TOGGLE_AUTO_MAP,
+                    rect: Rect::new(c.x + half_w + gap_x * 1.4, y, half_w, r_big),
+                });
+                y += r_big + gap_y * 1.4;
+
+                items.push(SettingsHitItem {
+                    id: settings_id::PICK_MAP_APP,
+                    rect: Rect::new(c.x, y, half_w, r_big),
+                });
+                items.push(SettingsHitItem {
+                    id: settings_id::PICK_BT_PHONE_APP,
+                    rect: Rect::new(c.x + half_w + gap_x * 1.4, y, half_w, r_big),
+                });
+                y += r_big + sec_gap + sec_hdr;
+
+                items.push(SettingsHitItem {
+                    id: settings_id::EDIT_HOME_GRID,
+                    rect: Rect::new(c.x, y, half_w, r_big),
+                });
+                items.push(SettingsHitItem {
+                    id: settings_id::SET_DEFAULT_LAUNCHER,
+                    rect: Rect::new(c.x + half_w + gap_x * 1.4, y, half_w, r_big),
+                });
+                y += r_big + gap_y * 1.4;
+
+                items.push(SettingsHitItem {
+                    id: settings_id::RESET_GRIDS,
+                    rect: Rect::new(c.x, y, half_w, r_big),
+                });
+                y += r_big;
+            }
+            5 => {
+                // === TAB 5: SYSTEM & UPDATES ===
+                y += sec1_hdr;
+                let half_w = (c.w - gap_x * 1.4) * 0.5;
+                let r_big = row_h * 1.16;
+
+                items.push(SettingsHitItem {
+                    id: settings_id::OTA_UPDATE,
+                    rect: Rect::new(c.x, y, c.w, ota_h * 1.15),
+                });
+                y += ota_h * 1.15 + sec_gap + sec_hdr;
+
+                items.push(SettingsHitItem {
+                    id: settings_id::SET_DEFAULT_LAUNCHER,
+                    rect: Rect::new(c.x, y, half_w, r_big),
+                });
+                items.push(SettingsHitItem {
+                    id: settings_id::MEDIA_ACCESS,
+                    rect: Rect::new(c.x + half_w + gap_x * 1.4, y, half_w, r_big),
+                });
+                y += r_big + gap_y * 1.4;
+
+                items.push(SettingsHitItem {
+                    id: settings_id::SYSTEM_SETTINGS,
+                    rect: Rect::new(c.x, y, half_w, r_big),
+                });
+                items.push(SettingsHitItem {
+                    id: settings_id::RESET_GRIDS,
+                    rect: Rect::new(c.x + half_w + gap_x * 1.4, y, half_w, r_big),
+                });
+                y += r_big;
+            }
+            _ => {
+                // === TAB 6: ABOUT DRIVER-OS ===
+                // Hero info card drawn by LauncherView in upper 70%, live OTA check card anchored at bottom
+                let ota_y = c.bottom() - ota_h * 1.12;
+                items.push(SettingsHitItem {
+                    id: settings_id::OTA_UPDATE,
+                    rect: Rect::new(c.x, ota_y, c.w, ota_h * 1.12),
+                });
+                y = ota_y + ota_h * 1.12;
+            }
         }
-        y += card_h + gap_y;
 
-        // Solid Color Tint Chips row (7.8% height)
-        let sw_h = h * 0.078;
-        let sw_w = (c.w - gap_x * 5.0) / 6.0;
-        for i in 0..6 {
-            items.push(SettingsHitItem {
-                id: settings_id::SWATCH_BASE + i as i32,
-                rect: Rect::new(c.x + i as f32 * (sw_w + gap_x), y, sw_w, sw_h),
-            });
-        }
-        y += sw_h + sec_gap + sec_hdr_h;
-
-        // Section 2: Row 1 = 2 Auto-Open Switches | Row 2 = 3 Car Stereo Native App Pickers (DSP, Map, BT Phone)
-        let row_h = h * 0.087;
-        let half_w = (c.w - gap_x) * 0.5;
-        items.push(SettingsHitItem {
-            id: settings_id::TOGGLE_AUTO_DSP,
-            rect: Rect::new(c.x, y, half_w, row_h),
-        });
-        items.push(SettingsHitItem {
-            id: settings_id::TOGGLE_AUTO_MAP,
-            rect: Rect::new(c.x + half_w + gap_x, y, half_w, row_h),
-        });
-        y += row_h + gap_y;
-
-        if self.local_device_telemetry {
-            // Standard Edition: 4 equal columns including per-model Over-Volume ceiling selector
-            let q2_w = (c.w - gap_x * 3.0) / 4.0;
-            items.push(SettingsHitItem {
-                id: settings_id::PICK_DSP_APP,
-                rect: Rect::new(c.x, y, q2_w, row_h),
-            });
-            items.push(SettingsHitItem {
-                id: settings_id::PICK_MAP_APP,
-                rect: Rect::new(c.x + q2_w + gap_x, y, q2_w, row_h),
-            });
-            items.push(SettingsHitItem {
-                id: settings_id::PICK_BT_PHONE_APP,
-                rect: Rect::new(c.x + (q2_w + gap_x) * 2.0, y, q2_w, row_h),
-            });
-            items.push(SettingsHitItem {
-                id: settings_id::CYCLE_OVER_VOLUME,
-                rect: Rect::new(c.x + (q2_w + gap_x) * 3.0, y, q2_w, row_h),
-            });
-        } else {
-            let third_w = (c.w - gap_x * 2.0) / 3.0;
-            items.push(SettingsHitItem {
-                id: settings_id::PICK_DSP_APP,
-                rect: Rect::new(c.x, y, third_w, row_h),
-            });
-            items.push(SettingsHitItem {
-                id: settings_id::PICK_MAP_APP,
-                rect: Rect::new(c.x + third_w + gap_x, y, third_w, row_h),
-            });
-            items.push(SettingsHitItem {
-                id: settings_id::PICK_BT_PHONE_APP,
-                rect: Rect::new(c.x + (third_w + gap_x) * 2.0, y, third_w, row_h),
-            });
-        }
-        y += row_h + sec_gap + sec_hdr_h;
-
-        // Section 3: 4x2 grid of Display, Dock & System controls
-        let sys_ids = [
-            settings_id::EDIT_HOME_GRID,
-            settings_id::EDIT_PAGE3_GRID,
-            settings_id::TOGGLE_24H,
-            settings_id::TOGGLE_CELSIUS,
-            settings_id::SET_DEFAULT_LAUNCHER,
-            settings_id::MEDIA_ACCESS,
-            settings_id::SYSTEM_SETTINGS,
-            settings_id::RESET_GRIDS,
-        ];
-        let q_w = (c.w - gap_x * 3.0) / 4.0;
-        for (idx, &id) in sys_ids.iter().enumerate() {
-            let col = idx % 4;
-            let row = idx / 4;
-            items.push(SettingsHitItem {
-                id,
-                rect: Rect::new(
-                    c.x + col as f32 * (q_w + gap_x),
-                    y + row as f32 * (row_h + gap_y),
-                    q_w,
-                    row_h,
-                ),
-            });
-        }
-        y += 2.0 * row_h + gap_y;
-
-        // Full-width GitHub OTA Software Update bar directly beneath System grid (visible without scrolling!)
-        let ota_h = h * 0.106;
-        items.push(SettingsHitItem {
-            id: settings_id::OTA_UPDATE,
-            rect: Rect::new(c.x, y, c.w, ota_h),
-        });
-        y += ota_h;
-
-        (items, y - c.y)
+        (items, (y - c.y).max(0.0))
     }
 
     fn hit_app_grid_item(&self, x: f32, y: f32) -> Option<usize> {
@@ -1469,23 +1786,80 @@ impl LauncherEngine {
     }
 
     fn handle_overlay_tap(&mut self, x: f32, y: f32) {
-        // Close button or tap outside modal closes overlay
+        if self.overlay == Overlay::Settings {
+            // Top bar clock stays live even while Settings is open
+            if self.layout.clock_rect.w > 0.0 && self.layout.clock_rect.contains(x, y) {
+                self.config.use_24h = !self.config.use_24h;
+                self.save_config();
+                self.show_toast(if self.config.use_24h {
+                    "Clock: 24-Hour"
+                } else {
+                    "Clock: 12-Hour"
+                });
+                return;
+            }
+            // Bottom pagination dots & < 1/3 > close Settings and navigate cleanly
+            for i in 0..3 {
+                if self.layout.page_dots[i].contains(x, y) {
+                    self.overlay = Overlay::None;
+                    self.pager.snap_to(i);
+                    return;
+                }
+            }
+            if self.layout.prev_page_btn.contains(x, y) {
+                self.overlay = Overlay::None;
+                if self.pager.target_page > 0 {
+                    self.pager.snap_to(self.pager.target_page - 1);
+                }
+                return;
+            }
+            if self.layout.next_page_btn.contains(x, y) {
+                self.overlay = Overlay::None;
+                if self.pager.target_page < 2 {
+                    self.pager.snap_to(self.pager.target_page + 1);
+                }
+                return;
+            }
+            // Tap outside Settings cockpit container (e.g., brand logo / empty top/bottom chrome) closes Settings
+            if !self.settings_shell_rect().contains(x, y) {
+                self.overlay = Overlay::None;
+                return;
+            }
+
+            let (items, _) = self.compute_settings_layout();
+            // 1. Fixed chrome items (7 left tabs + Reset All pill) do NOT scroll
+            for item in &items {
+                let is_fixed = (settings_id::TAB_BASE
+                    ..settings_id::TAB_BASE + settings_id::TAB_COUNT as i32)
+                    .contains(&item.id)
+                    || item.id == settings_id::RESET_ALL;
+                if is_fixed && item.rect.contains(x, y) {
+                    self.handle_settings_item(item.id);
+                    return;
+                }
+            }
+            // 2. Active tab content items
+            let sy = y + self.overlay_scroll.scroll_y;
+            for item in &items {
+                let is_fixed = (settings_id::TAB_BASE
+                    ..settings_id::TAB_BASE + settings_id::TAB_COUNT as i32)
+                    .contains(&item.id)
+                    || item.id == settings_id::RESET_ALL;
+                if !is_fixed && item.rect.contains(x, sy) {
+                    self.handle_settings_item(item.id);
+                    return;
+                }
+            }
+            return;
+        }
+
+        // AppDrawer / AppPicker: Close button or tap outside modal closes overlay
         if self.layout.modal_close_btn.contains(x, y) || !self.layout.modal_panel.contains(x, y) {
             self.overlay = Overlay::None;
             return;
         }
 
         match self.overlay {
-            Overlay::Settings => {
-                let sy = y + self.overlay_scroll.scroll_y;
-                let (items, _) = self.compute_settings_layout();
-                for item in items {
-                    if item.rect.contains(x, sy) {
-                        self.handle_settings_item(item.id);
-                        return;
-                    }
-                }
-            }
             Overlay::AppDrawer => {
                 if let Some(idx) = self.hit_app_grid_item(x, y) {
                     if let Some(app) = self.installed_apps.get(idx).cloned() {
@@ -1499,7 +1873,7 @@ impl LauncherEngine {
                     self.handle_picker_selection(target, idx);
                 }
             }
-            Overlay::None => {}
+            Overlay::Settings | Overlay::None => {}
         }
     }
 
@@ -1611,7 +1985,13 @@ impl LauncherEngine {
                 self.config.bg_mode = BgMode::EmeraldNight;
                 self.save_config();
                 self.push_action(action_kind::REBUILD_BG, String::new());
-                self.show_toast("Background: Emerald Night");
+                self.show_toast("Background: Emerald");
+            }
+            settings_id::BG_GALAXY => {
+                self.config.bg_mode = BgMode::Galaxy;
+                self.save_config();
+                self.push_action(action_kind::REBUILD_BG, String::new());
+                self.show_toast("Background: Galaxy");
             }
             settings_id::BG_GALLERY => {
                 self.push_action(action_kind::PICK_GALLERY_IMAGE, String::new());
@@ -1645,6 +2025,24 @@ impl LauncherEngine {
             }
             settings_id::PICK_BT_PHONE_APP => {
                 self.open_overlay(Overlay::AppPicker(PickerTarget::BtPhoneApp));
+            }
+            settings_id::LAUNCH_WAVELET_EQ => {
+                if let Some(w) = self
+                    .installed_apps
+                    .iter()
+                    .find(|a| a.package_name.to_ascii_lowercase().contains("wavelet"))
+                    .cloned()
+                {
+                    self.overlay = Overlay::None;
+                    self.push_action(action_kind::LAUNCH_PACKAGE, w.package_name);
+                } else if !self.config.dsp_package.is_empty() {
+                    self.overlay = Overlay::None;
+                    self.push_action(action_kind::LAUNCH_DSP, self.config.dsp_package.clone());
+                } else {
+                    self.overlay = Overlay::None;
+                    self.pager.snap_to(1);
+                    self.show_toast("Opened Built-in 13-Band EQ");
+                }
             }
             settings_id::CYCLE_OVER_VOLUME => {
                 let next = match self.config.over_volume_max_pct {
@@ -1712,6 +2110,62 @@ impl LauncherEngine {
             }
             settings_id::OTA_UPDATE => {
                 self.push_action(action_kind::OTA_ACTION, String::new());
+            }
+            settings_id::OPEN_BLUETOOTH_SYS => {
+                self.overlay = Overlay::None;
+                self.push_action(action_kind::OPEN_BLUETOOTH, self.config.bt_phone_package.clone());
+            }
+            settings_id::OPEN_WIFI_SYS => {
+                self.overlay = Overlay::None;
+                self.push_action(action_kind::OPEN_WIFI, String::new());
+            }
+            settings_id::OPEN_PAGE2_EQ => {
+                self.overlay = Overlay::None;
+                self.pager.snap_to(1);
+            }
+            settings_id::RESET_ALL => {
+                if self.reset_all_confirm_timer > 0.0 {
+                    self.reset_all_confirm_timer = 0.0;
+                    self.config.bg_mode = BgMode::PureBlack;
+                    self.config.bg_solid_color = 0xFF000000;
+                    self.config.bg_image_path.clear();
+                    self.config.auto_launch_dsp = false;
+                    self.config.auto_launch_map = false;
+                    self.config.use_24h = true;
+                    self.config.use_celsius = true;
+                    self.config.over_volume_max_pct = 0;
+                    self.config.eq_preset = 0;
+                    self.config.eq_bands = [0; EQ_BAND_COUNT];
+                    self.config.bass_boost = 30;
+                    self.config.virtualizer = 20;
+                    self.config.home_slots = build_default_home_slots(&self.installed_apps);
+                    self.config.page3_slots =
+                        build_default_page3_slots(&self.installed_apps, &self.config.map_package);
+                    let eff = self.effective_volume_max_pct();
+                    if self.volume_pct > eff {
+                        self.volume_pct = eff;
+                    }
+                    self.save_config();
+                    self.push_action(action_kind::REBUILD_BG, String::new());
+                    self.emit_apply_eq();
+                    if self.local_device_telemetry {
+                        self.push_action(action_kind::SET_OVER_VOLUME_MAX, eff.to_string());
+                    }
+                    self.show_toast("All settings reset to defaults");
+                } else {
+                    self.reset_all_confirm_timer = 3.5;
+                    self.show_toast("Tap Reset All again to confirm");
+                }
+            }
+            id if (settings_id::TAB_BASE..settings_id::TAB_BASE + settings_id::TAB_COUNT as i32)
+                .contains(&id) =>
+            {
+                let next_tab = (id - settings_id::TAB_BASE) as usize;
+                if self.settings_tab != next_tab {
+                    self.settings_tab = next_tab;
+                    self.overlay_scroll.reset();
+                    self.update_overlay_max_scroll();
+                }
             }
             _ => {}
         }

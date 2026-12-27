@@ -65,6 +65,9 @@ pub fn render_bg_rgba8888(
         BgMode::EmeraldNight => {
             render_beam_theme(buf, w, h, row_bytes, (3.0, 9.0, 9.0), (14.0, 118.0, 102.0), (54.0, 200.0, 178.0));
         }
+        BgMode::Galaxy => {
+            render_beam_theme(buf, w, h, row_bytes, (7.0, 2.0, 12.0), (112.0, 24.0, 178.0), (206.0, 74.0, 248.0));
+        }
         BgMode::CarbonFiber => {
             render_carbon_fiber(buf, w, h, row_bytes);
         }
@@ -126,6 +129,9 @@ pub fn render_bg_rgb565(
             }
             BgMode::EmeraldNight => {
                 fill_beam_row(&mut row_rgba, w, ny, (3.0, 9.0, 9.0), (14.0, 118.0, 102.0), (54.0, 200.0, 178.0));
+            }
+            BgMode::Galaxy => {
+                fill_beam_row(&mut row_rgba, w, ny, (7.0, 2.0, 12.0), (112.0, 24.0, 178.0), (206.0, 74.0, 248.0));
             }
             BgMode::CarbonFiber => {
                 fill_carbon_row(&mut row_rgba, w, y, ny);
