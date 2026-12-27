@@ -61,12 +61,12 @@ public final class LauncherView extends View {
     // Pre-allocated JNI transfer buffers (0 allocations per frame)
     private final float[] rects = new float[460];
     private final float[] fState = new float[16];
-    private final int[] iState = new int[58];
+    private final int[] iState = new int[60];
     private final float[] settingsItems = new float[160];
     private int settingsItemCount = 0;
 
     // Cached strings snapshot
-    private final String[] strSnap = new String[32];
+    private final String[] strSnap = new String[35];
     private final String[] homePkgs = new String[7];
     private final String[] homeLabels = new String[7];
     private final String[] page3Pkgs = new String[7];
@@ -88,6 +88,7 @@ public final class LauncherView extends View {
     private final Path eqCurvePath = new Path();
     private final StringBuilder timeSb = new StringBuilder(10);
     private final StringBuilder weatherMetaSb = new StringBuilder(16);
+    private final StringBuilder otaSb = new StringBuilder(64);
     private final Paint.FontMetrics fmTmp = new Paint.FontMetrics();
     private final Date dateTmp = new Date();
     private final SimpleDateFormat fmtTime24 = new SimpleDateFormat("HH:mm", Locale.getDefault());
@@ -1872,6 +1873,17 @@ public final class LauncherView extends View {
                         drawFallbackAppIcon(canvas, rTmp2, lbl);
                     }
                 }
+                if (NativeBridge.INTERNAL_SETTINGS_PKG.equals(pkg)
+                        && (iState[58] == 3 || iState[58] == 5)) {
+                    float dotR = Math.max(4.5f * sc, iconSz * 0.115f);
+                    float dx = rTmp2.right - dotR * 0.35f;
+                    float dy = rTmp2.top + dotR * 0.35f;
+                    fillPaint.setShader(null);
+                    fillPaint.setColor(0xFF0A0E14);
+                    canvas.drawCircle(dx, dy, dotR * 1.35f, fillPaint);
+                    fillPaint.setColor(0xFF0EDCF7);
+                    canvas.drawCircle(dx, dy, dotR, fillPaint);
+                }
 
                 // Single-line or 2-line centered label matching Pioneer dock typography
                 textPaint.setTypeface(tfRegular);
@@ -2642,17 +2654,26 @@ public final class LauncherView extends View {
             float titleW = textPaint.measureText(title);
             float bx = rects[352] + titleW + 18f * sc;
             float bh = rTmp2.height() * 0.48f;
-            float bw = bh * 4.35f;
+            otaSb.setLength(0);
+            otaSb.append("Car Stereo v");
+            if (strSnap[32] != null && !strSnap[32].isEmpty()) {
+                otaSb.append(strSnap[32]);
+            } else {
+                otaSb.append("1.3.0");
+            }
+            textPaint.setTextAlign(Paint.Align.CENTER);
+            textPaint.setTextSize(bh * 0.50f);
+            float bw = Math.max(bh * 4.35f, textPaint.measureText(otaSb, 0, otaSb.length()) + bh * 0.90f);
             rTmp3.set(bx, rTmp2.centerY() - bh * 0.5f, bx + bw, rTmp2.centerY() + bh * 0.5f);
             fillPaint.setColor(0x2638B6FF);
             canvas.drawRoundRect(rTmp3, bh * 0.5f, bh * 0.5f, fillPaint);
             strokePaint.setColor(0x8838B6FF);
             strokePaint.setStrokeWidth(Math.max(1f, 1.1f * sc));
             canvas.drawRoundRect(rTmp3, bh * 0.5f, bh * 0.5f, strokePaint);
-            textPaint.setTextAlign(Paint.Align.CENTER);
             textPaint.setColor(0xFF72D2FF);
-            textPaint.setTextSize(bh * 0.50f);
-            canvasDrawCenteredText(canvas, "Car Stereo v1.2", rTmp3.centerX(), rTmp3.centerY());
+            textPaint.getFontMetrics(fmTmp);
+            float vBaseY = rTmp3.centerY() - (fmTmp.ascent + fmTmp.descent) * 0.5f;
+            canvas.drawText(otaSb, 0, otaSb.length(), rTmp3.centerX(), vBaseY, textPaint);
         }
 
         strokePaint.setColor(0x22FFFFFF);
@@ -2672,9 +2693,9 @@ public final class LauncherView extends View {
         int bgMode = iState[5];
         int solidColor = iState[6];
         float ch = Math.max(320f, content.height());
-        float secFontSz = Math.max(12f * sc, ch * 0.027f);
-        float secBaseOff = ch * 0.019f;
-        float secDivOff = ch * 0.068f;
+        float secFontSz = Math.max(11.5f * sc, ch * 0.025f);
+        float secBaseOff = ch * 0.017f;
+        float secDivOff = ch * 0.062f;
 
         for (int i = 0; i < settingsItemCount; i++) {
             int id = Math.round(settingsItems[i * 5]);
@@ -2945,7 +2966,13 @@ public final class LauncherView extends View {
             return;
         }
 
-        // 3. Display & System Grid Tiles (300..307) with status pill badges
+        // 3. Full-width GitHub OTA Software Update Card (id == 308)
+        if (id == 308) {
+            drawOtaSettingsCard(c, r, rad, padX, txtSz);
+            return;
+        }
+
+        // 4. Display & System Grid Tiles (300..307) with status pill badges
         String label;
         String badge = null;
         boolean accent = false;
@@ -3012,6 +3039,85 @@ public final class LauncherView extends View {
             CharSequence ell = TextUtils.ellipsize(label, textPaint, avail, TextUtils.TruncateAt.END);
             canvasDrawCenteredText(c, ell.toString(), r.centerX(), r.centerY());
         }
+    }
+
+    private void drawOtaSettingsCard(Canvas c, RectF r, float rad, float padX, float txtSz) {
+        int otaSt = iState[58];
+        int otaProg = Math.max(0, Math.min(100, iState[59]));
+        boolean highlight = (otaSt == 3 || otaSt == 4 || otaSt == 5);
+        boolean isErr = (otaSt == 6);
+
+        fillPaint.setShader(null);
+        fillPaint.setColor(isErr ? 0x1EE53935 : (highlight ? 0x240EDCF7 : 0x18FFFFFF));
+        c.drawRoundRect(r, rad, rad, fillPaint);
+
+        // Live download progress bar along bottom edge of card
+        if (otaSt == 4) {
+            float barH = Math.max(3f, r.height() * 0.085f);
+            float frac = Math.max(0.03f, otaProg / 100f);
+            fillPaint.setColor(0x30FFFFFF);
+            c.drawRoundRect(r.left + padX * 0.6f, r.bottom - barH - 2f, r.right - padX * 0.6f, r.bottom - 2f, barH * 0.5f, barH * 0.5f, fillPaint);
+            float fillW = (r.width() - padX * 1.2f) * frac;
+            fillPaint.setColor(0xFF0EDCF7);
+            c.drawRoundRect(r.left + padX * 0.6f, r.bottom - barH - 2f, r.left + padX * 0.6f + fillW, r.bottom - 2f, barH * 0.5f, barH * 0.5f, fillPaint);
+        }
+
+        strokePaint.setShader(null);
+        strokePaint.setColor(isErr ? 0x70EF5350 : (highlight ? 0xB80EDCF7 : 0x36FFFFFF));
+        strokePaint.setStrokeWidth(Math.max(1.1f, (highlight ? 1.8f : 1.2f) * sc));
+        c.drawRoundRect(r, rad, rad, strokePaint);
+
+        // Build crisp right-hand action pill text into pre-allocated StringBuilder (zero GC)
+        otaSb.setLength(0);
+        if (otaSt == 1) {
+            otaSb.append("Checking...");
+        } else if (otaSt == 2) {
+            otaSb.append("Up to date");
+        } else if (otaSt == 3) {
+            otaSb.append("Update");
+            if (strSnap[33] != null && !strSnap[33].isEmpty()) {
+                otaSb.append(" v").append(strSnap[33]);
+            }
+        } else if (otaSt == 4) {
+            otaSb.append(otaProg).append('%');
+        } else if (otaSt == 5) {
+            otaSb.append("Install Now");
+        } else if (otaSt == 6) {
+            otaSb.append("Retry");
+        } else {
+            otaSb.append("Check Update");
+        }
+
+        float bh = r.height() * 0.52f;
+        textPaint.setTypeface(tfBold);
+        textPaint.setTextSize(Math.min(bh * 0.50f, txtSz * 0.92f));
+        float bw = Math.max(bh * 2.2f, textPaint.measureText(otaSb, 0, otaSb.length()) + bh * 0.95f);
+        float bRight = r.right - padX * 0.75f;
+        float bLeft = bRight - bw;
+        rTmp3.set(bLeft, r.centerY() - bh * 0.5f, bRight, r.centerY() + bh * 0.5f);
+        fillPaint.setColor(highlight ? 0xFF0EDCF7 : (isErr ? 0x3CE53935 : 0x2638B6FF));
+        c.drawRoundRect(rTmp3, bh * 0.5f, bh * 0.5f, fillPaint);
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        textPaint.setColor(highlight ? 0xFF06161C : (isErr ? 0xFFFFB4B2 : 0xFF72D2FF));
+        textPaint.getFontMetrics(fmTmp);
+        float pillBaseY = rTmp3.centerY() - (fmTmp.ascent + fmTmp.descent) * 0.5f;
+        c.drawText(otaSb, 0, otaSb.length(), rTmp3.centerX(), pillBaseY, textPaint);
+
+        // Left title + live OTA subtitle / changelog
+        float leftX = r.left + padX;
+        float textAvail = Math.max(60f, bLeft - leftX - padX * 0.7f);
+        textPaint.setTypeface(tfBold);
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setColor(0xFFFFFFFF);
+        textPaint.setTextSize(Math.min(txtSz * 0.98f, r.height() * 0.30f));
+        canvasDrawCenteredText(c, "Software Update (GitHub OTA)", leftX, r.top + r.height() * 0.34f);
+
+        textPaint.setTypeface(tfRegular);
+        textPaint.setColor(isErr ? 0xFFFFB4B2 : (highlight ? 0xE89AEBFF : 0xB8C8D4E2));
+        textPaint.setTextSize(Math.min(txtSz * 0.80f, r.height() * 0.24f));
+        String sub = (strSnap[34] != null && !strSnap[34].isEmpty()) ? strSnap[34] : "GitHub OTA · Tap to check";
+        CharSequence ellSub = TextUtils.ellipsize(sub, textPaint, textAvail, TextUtils.TruncateAt.END);
+        canvasDrawCenteredText(c, ellSub.toString(), leftX, r.top + r.height() * 0.70f);
     }
 
     private void drawAppGridContent(Canvas canvas, RectF content) {

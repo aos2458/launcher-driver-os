@@ -26,8 +26,9 @@
     <!-- System EQ / AudioEffect control -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
-    <!-- Package discovery for Android 11+ (API 30+) Home Launcher -->
+    <!-- Package discovery for Android 11+ (API 30+) Home Launcher & GitHub OTA self-update -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Gallery wallpaper reading on Android 7.1–12 & Android 13+ -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
@@ -141,5 +142,12 @@
                 <action android:name="com.android.ecar.recv.action.ACC_ON" />
             </intent-filter>
         </receiver>
+
+        <!-- Zero-AndroidX read-only ContentProvider serving SHA-256 verified OTA APK -->
+        <provider
+            android:name=".OtaApkProvider"
+            android:authorities="com.rustcar.launcher.ota.provider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

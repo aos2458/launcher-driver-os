@@ -91,6 +91,38 @@ pub mod action_kind {
     pub const MEDIA_SEEK: i32 = 22;
     pub const OPEN_RECENTS: i32 = 23;
     pub const OPEN_WIFI: i32 = 24;
+    pub const OTA_ACTION: i32 = 25;
+}
+
+pub mod ota_status {
+    pub const IDLE: i32 = 0;
+    pub const CHECKING: i32 = 1;
+    pub const UP_TO_DATE: i32 = 2;
+    pub const AVAILABLE: i32 = 3;
+    pub const DOWNLOADING: i32 = 4;
+    pub const READY_TO_INSTALL: i32 = 5;
+    pub const ERROR: i32 = 6;
+}
+
+#[derive(Debug, Clone)]
+pub struct OtaState {
+    pub status: i32,
+    pub progress: i32, // 0..=100
+    pub current_version: String,
+    pub latest_version: String,
+    pub message: String,
+}
+
+impl Default for OtaState {
+    fn default() -> Self {
+        Self {
+            status: ota_status::IDLE,
+            progress: 0,
+            current_version: "1.3.0".to_string(),
+            latest_version: String::new(),
+            message: "GitHub OTA · Tap to check".to_string(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -323,6 +355,7 @@ pub mod settings_id {
     pub const MEDIA_ACCESS: i32 = 305;
     pub const SYSTEM_SETTINGS: i32 = 306;
     pub const RESET_GRIDS: i32 = 307;
+    pub const OTA_UPDATE: i32 = 308;
 }
 
 pub struct LauncherEngine {
@@ -344,6 +377,7 @@ pub struct LauncherEngine {
     pub wifi: WifiState,
     pub last_call: CallState,
     pub gps: GpsState,
+    pub ota: OtaState,
 
     pub volume_pct: i32,
     pub volume_osd_timer: f32,
@@ -392,6 +426,7 @@ impl LauncherEngine {
             wifi: WifiState::default(),
             last_call: CallState::default(),
             gps: GpsState::default(),
+            ota: OtaState::default(),
             volume_pct: 50,
             volume_osd_timer: 0.0,
             toast_msg: String::new(),
@@ -1270,16 +1305,16 @@ impl LauncherEngine {
         let c = self.layout.modal_content;
         let h = c.h.max(320.0);
         let gap_x = (c.w * 0.011).max(8.0);
-        let gap_y = (h * 0.020).max(6.0);
-        let sec_hdr_h = (h * 0.060).max(20.0);
-        let sec_gap = (h * 0.032).max(10.0);
+        let gap_y = (h * 0.015).max(5.0);
+        let sec_hdr_h = (h * 0.052).max(18.0);
+        let sec_gap = (h * 0.025).max(8.0);
 
-        let mut items = Vec::with_capacity(24);
+        let mut items = Vec::with_capacity(28);
         let mut y = c.y + sec_hdr_h;
 
-        // Section 1: 6 Background Theme Preview Cards (18.2% height)
+        // Section 1: 6 Background Theme Preview Cards (16.5% height)
         let card_w = (c.w - gap_x * 5.0) / 6.0;
-        let card_h = h * 0.182;
+        let card_h = h * 0.165;
         let bg_ids = [
             settings_id::BG_BLACK,
             settings_id::BG_MIDNIGHT,
@@ -1296,8 +1331,8 @@ impl LauncherEngine {
         }
         y += card_h + gap_y;
 
-        // Solid Color Tint Chips row (8.8% height)
-        let sw_h = h * 0.088;
+        // Solid Color Tint Chips row (7.8% height)
+        let sw_h = h * 0.078;
         let sw_w = (c.w - gap_x * 5.0) / 6.0;
         for i in 0..6 {
             items.push(SettingsHitItem {
@@ -1308,7 +1343,7 @@ impl LauncherEngine {
         y += sw_h + sec_gap + sec_hdr_h;
 
         // Section 2: Row 1 = 2 Auto-Open Switches | Row 2 = 3 Car Stereo Native App Pickers (DSP, Map, BT Phone)
-        let row_h = h * 0.098;
+        let row_h = h * 0.087;
         let half_w = (c.w - gap_x) * 0.5;
         items.push(SettingsHitItem {
             id: settings_id::TOGGLE_AUTO_DSP,
@@ -1361,6 +1396,14 @@ impl LauncherEngine {
             });
         }
         y += 2.0 * row_h + gap_y;
+
+        // Full-width GitHub OTA Software Update bar directly beneath System grid (visible without scrolling!)
+        let ota_h = h * 0.106;
+        items.push(SettingsHitItem {
+            id: settings_id::OTA_UPDATE,
+            rect: Rect::new(c.x, y, c.w, ota_h),
+        });
+        y += ota_h;
 
         (items, y - c.y)
     }
@@ -1608,6 +1651,9 @@ impl LauncherEngine {
                 self.save_config();
                 self.show_toast("Default 7-slot grids restored");
             }
+            settings_id::OTA_UPDATE => {
+                self.push_action(action_kind::OTA_ACTION, String::new());
+            }
             _ => {}
         }
     }
@@ -1845,6 +1891,36 @@ impl LauncherEngine {
             self.weather.feels_like_c
         } else {
             ((self.weather.feels_like_c as f32 * 9.0 / 5.0) + 32.0).round() as i32
+        }
+    }
+
+    pub fn update_ota(
+        &mut self,
+        status: i32,
+        progress: i32,
+        current_version: String,
+        latest_version: String,
+        message: String,
+    ) {
+        let prev_status = self.ota.status;
+        let next_status = status.clamp(ota_status::IDLE, ota_status::ERROR);
+        self.ota.status = next_status;
+        self.ota.progress = progress.clamp(0, 100);
+        let cur = current_version.trim();
+        if !cur.is_empty() {
+            self.ota.current_version = cur.to_string();
+        }
+        self.ota.latest_version = latest_version.trim().to_string();
+        self.ota.message = message.trim().to_string();
+        if next_status == ota_status::AVAILABLE
+            && prev_status != ota_status::AVAILABLE
+            && !self.ota.latest_version.is_empty()
+            && self.overlay != Overlay::Settings
+        {
+            self.show_toast(format!(
+                "Update v{} available in Settings",
+                self.ota.latest_version
+            ));
         }
     }
 

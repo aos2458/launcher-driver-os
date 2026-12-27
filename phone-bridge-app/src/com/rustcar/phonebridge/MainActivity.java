@@ -57,18 +57,25 @@ public final class MainActivity extends Activity implements BridgeService.UiList
     private LinearLayout permCard;
     private Button grantPermsBtn;
     private Button batteryOptBtn;
+    private TextView otaStatusText;
+    private Button otaActionBtn;
+    private GitHubOtaUpdater otaUpdater;
 
     private final SimpleDateFormat timeFmt = new SimpleDateFormat("HH:mm:ss", Locale.getDefault());
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        otaUpdater = new GitHubOtaUpdater(this, (st, prog, curVer, latVer, msg) ->
+                runOnUiThread(this::renderOtaState));
         buildUi();
         BridgeService.setUiListener(this);
         if (BridgeProtocol.isBridgeEnabled(this) && !BridgeService.isRunning()) {
             BridgeService.startCompat(this);
         }
         renderState();
+        renderOtaState();
+        otaUpdater.checkQuietlyIfDue();
     }
 
     @Override
@@ -76,12 +83,24 @@ public final class MainActivity extends Activity implements BridgeService.UiList
         super.onResume();
         BridgeService.setUiListener(this);
         renderState();
+        renderOtaState();
+        if (otaUpdater != null) {
+            otaUpdater.onActivityResumed(this);
+        }
     }
 
     @Override
     protected void onPause() {
         BridgeService.setUiListener(null);
         super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (otaUpdater != null) {
+            otaUpdater.destroy();
+        }
+        super.onDestroy();
     }
 
     @Override
@@ -124,7 +143,7 @@ public final class MainActivity extends Activity implements BridgeService.UiList
         titleBox.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("Phone Telemetry Companion  v1.2.3");
+        sub.setText("Phone Telemetry Companion  v" + otaUpdater.getCurrentVersionDisplay());
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(13f);
         titleBox.addView(sub);
@@ -270,6 +289,42 @@ public final class MainActivity extends Activity implements BridgeService.UiList
         swRow.addView(autoStartSwitch);
         autoCard.addView(swRow);
 
+        // 4.5 Software Update (GitHub OTA) Card
+        LinearLayout otaCard = makeCard();
+        LinearLayout.LayoutParams otaLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        otaLp.topMargin = dp(14);
+        root.addView(otaCard, otaLp);
+
+        TextView otaTitle = new TextView(this);
+        otaTitle.setText("Software Update (GitHub OTA)");
+        otaTitle.setTextColor(COL_TEXT);
+        otaTitle.setTextSize(14f);
+        otaTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        otaCard.addView(otaTitle);
+
+        otaStatusText = new TextView(this);
+        otaStatusText.setTextColor(COL_MUTED);
+        otaStatusText.setTextSize(12.5f);
+        LinearLayout.LayoutParams osLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        osLp.topMargin = dp(4);
+        otaCard.addView(otaStatusText, osLp);
+
+        otaActionBtn = new Button(this);
+        otaActionBtn.setAllCaps(false);
+        otaActionBtn.setTextSize(14f);
+        otaActionBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        otaActionBtn.setOnClickListener(v -> {
+            if (otaUpdater != null) {
+                otaUpdater.onUserTrigger(this);
+            }
+        });
+        LinearLayout.LayoutParams obLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
+        obLp.topMargin = dp(10);
+        otaCard.addView(otaActionBtn, obLp);
+
         // 5. Missing Permissions / Background Reliability Card (auto-hides once all granted)
         permCard = makeCard();
         LinearLayout.LayoutParams pcLp = new LinearLayout.LayoutParams(
@@ -389,6 +444,55 @@ public final class MainActivity extends Activity implements BridgeService.UiList
         grantPermsBtn.setVisibility(missingPerms ? View.VISIBLE : View.GONE);
         batteryOptBtn.setVisibility(missingBatOpt ? View.VISIBLE : View.GONE);
         permCard.setVisibility((missingPerms || missingBatOpt) ? View.VISIBLE : View.GONE);
+    }
+
+    private void renderOtaState() {
+        if (otaUpdater == null || otaStatusText == null || otaActionBtn == null) return;
+        int st = otaUpdater.getStatus();
+        int prog = otaUpdater.getProgress();
+        String lat = otaUpdater.getLatestVersion();
+        String msg = otaUpdater.getStatusMessage();
+
+        otaStatusText.setText(msg);
+        boolean highlight = (st == GitHubOtaUpdater.STATUS_AVAILABLE
+                || st == GitHubOtaUpdater.STATUS_READY_TO_INSTALL);
+        boolean busy = (st == GitHubOtaUpdater.STATUS_CHECKING
+                || st == GitHubOtaUpdater.STATUS_DOWNLOADING);
+        boolean err = (st == GitHubOtaUpdater.STATUS_ERROR);
+
+        otaStatusText.setTextColor(err ? COL_RED : (highlight ? COL_ACCENT : COL_MUTED));
+        otaActionBtn.setEnabled(!busy);
+        otaActionBtn.setAlpha(busy ? 0.7f : 1f);
+
+        if (st == GitHubOtaUpdater.STATUS_CHECKING) {
+            otaActionBtn.setText("Checking GitHub...");
+            otaActionBtn.setTextColor(COL_TEXT);
+            otaActionBtn.setBackground(makeRoundedBg(0xFF1F2A3A, COL_BORDER, 8));
+        } else if (st == GitHubOtaUpdater.STATUS_AVAILABLE) {
+            otaActionBtn.setText(lat.isEmpty() ? "Download & Install Update" : ("Download & Install v" + lat));
+            otaActionBtn.setTextColor(0xFF06161C);
+            otaActionBtn.setBackground(makeRoundedBg(COL_ACCENT, COL_ACCENT, 8));
+        } else if (st == GitHubOtaUpdater.STATUS_DOWNLOADING) {
+            otaActionBtn.setText("Downloading... " + prog + "%");
+            otaActionBtn.setTextColor(COL_TEXT);
+            otaActionBtn.setBackground(makeRoundedBg(0xFF1F2A3A, COL_ACCENT, 8));
+        } else if (st == GitHubOtaUpdater.STATUS_READY_TO_INSTALL) {
+            otaActionBtn.setText("Install Update Now");
+            otaActionBtn.setTextColor(0xFF06161C);
+            otaActionBtn.setBackground(makeRoundedBg(COL_ACCENT, COL_ACCENT, 8));
+        } else if (st == GitHubOtaUpdater.STATUS_UP_TO_DATE) {
+            otaActionBtn.setText("Check for Update");
+            otaActionBtn.setTextColor(COL_TEXT);
+            otaActionBtn.setBackground(makeRoundedBg(0xFF1F2A3A, COL_BORDER, 8));
+        } else if (err) {
+            otaActionBtn.setText("Retry Update Check");
+            otaActionBtn.setTextColor(COL_TEXT);
+            otaActionBtn.setBackground(makeRoundedBg(0xFF2B1B1F, 0xFF6B2D36, 8));
+        } else {
+            otaActionBtn.setText("Check for Update");
+            otaActionBtn.setTextColor(COL_TEXT);
+            otaActionBtn.setBackground(makeRoundedBg(0xFF1F2A3A, COL_BORDER, 8));
+        }
     }
 
     private boolean hasPhonePerm() {

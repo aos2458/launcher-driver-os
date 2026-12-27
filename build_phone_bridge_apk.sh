@@ -24,8 +24,8 @@ mkdir -p "$BUILD_OUT/res_flat" "$BUILD_OUT/gen" "$BUILD_OUT/classes" "$BUILD_OUT
     --java "$BUILD_OUT/gen" \
     --min-sdk-version 25 \
     --target-sdk-version 34 \
-    --version-code 15 \
-    --version-name "1.2.3-CarStereo" \
+    --version-code 16 \
+    --version-name "1.3.0-CarStereo" \
     --auto-add-overlay \
     "$BUILD_OUT/res_flat/resources.zip"
 
@@ -55,23 +55,38 @@ cp "$BUILD_OUT/dex/classes.dex" "$BUILD_OUT/stage/classes.dex"
 # 6. Align APK
 "$BUILD_TOOLS/zipalign" -P 16 -f -v 4 "$BUILD_OUT/unaligned.apk" "$BUILD_OUT/aligned.apk" > /dev/null
 
-# 7. Sign with shared DriveOS release keystore (v1 + v2 + v3 schemes)
-KEYSTORE="$ROOT_DIR/driveos-release.keystore"
+# 7. Sign with shared persistent DriveOS release keystore (v1 + v2 + v3 schemes)
+KEYSTORE="${DRIVEOS_KEYSTORE_PATH:-$ROOT_DIR/driveos-release.keystore}"
+KS_PASS="${DRIVEOS_KEYSTORE_PASS:-driveos123}"
+KEY_ALIAS="${DRIVEOS_KEY_ALIAS:-driveos}"
+KEY_PASS="${DRIVEOS_KEY_PASS:-$KS_PASS}"
+
 if [[ ! -f "$KEYSTORE" ]]; then
+    if [[ "${GITHUB_ACTIONS:-}" == "true" && "${ALLOW_EPHEMERAL_KEYSTORE:-}" != "true" ]]; then
+        echo "ERROR: Persistent release keystore missing in CI! Configure DRIVEOS_KEYSTORE_B64 secret."
+        exit 1
+    fi
     keytool -genkeypair -v \
         -keystore "$KEYSTORE" \
-        -alias driveos \
+        -alias "$KEY_ALIAS" \
         -keyalg RSA -keysize 2048 -validity 10000 \
-        -storepass driveos123 -keypass driveos123 \
+        -storepass "$KS_PASS" -keypass "$KEY_PASS" \
         -dname "CN=DriveOS Launcher, OU=Automotive, O=RustCar, L=Bangkok, C=TH" > /dev/null 2>&1
 fi
 
-FINAL_APK="$ROOT_DIR/DriveOS-Phone-Bridge-v1.2-android7.1+.apk"
+if ! keytool -list -keystore "$KEYSTORE" -storepass "$KS_PASS" -alias "$KEY_ALIAS" >/dev/null 2>&1; then
+    DETECTED_ALIAS="$(keytool -list -keystore "$KEYSTORE" -storepass "$KS_PASS" 2>/dev/null | awk -F',' '/PrivateKeyEntry/{print $1; exit}')"
+    if [[ -n "$DETECTED_ALIAS" ]]; then
+        KEY_ALIAS="$DETECTED_ALIAS"
+    fi
+fi
+
+FINAL_APK="$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk"
 "$BUILD_TOOLS/apksigner" sign \
     --ks "$KEYSTORE" \
-    --ks-key-alias driveos \
-    --ks-pass pass:driveos123 \
-    --key-pass pass:driveos123 \
+    --ks-key-alias "$KEY_ALIAS" \
+    --ks-pass "pass:$KS_PASS" \
+    --key-pass "pass:$KEY_PASS" \
     --v1-signing-enabled true \
     --v2-signing-enabled true \
     --v3-signing-enabled true \
@@ -79,7 +94,7 @@ FINAL_APK="$ROOT_DIR/DriveOS-Phone-Bridge-v1.2-android7.1+.apk"
     "$BUILD_OUT/aligned.apk"
 
 echo "==> Verifying DriveOS Phone Bridge APK signature..."
-"$BUILD_TOOLS/apksigner" verify --verbose "$FINAL_APK"
+"$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$FINAL_APK"
 "$BUILD_TOOLS/zipalign" -c -P 16 4 "$FINAL_APK" && echo "16KB page alignment: VERIFIED OK"
 
 echo "==> Phone Bridge build complete!"

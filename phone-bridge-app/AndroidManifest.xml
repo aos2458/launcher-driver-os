@@ -24,9 +24,10 @@
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
-    <!-- Auto-start when phone boots or connects to car Bluetooth -->
+    <!-- Auto-start when phone boots or connects to car Bluetooth + GitHub OTA self-update -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
@@ -63,5 +64,12 @@
                 <action android:name="com.rustcar.phonebridge.REVIVE" />
             </intent-filter>
         </receiver>
+
+        <!-- Zero-AndroidX read-only ContentProvider serving SHA-256 verified OTA APK -->
+        <provider
+            android:name=".OtaApkProvider"
+            android:authorities="com.rustcar.phonebridge.ota.provider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

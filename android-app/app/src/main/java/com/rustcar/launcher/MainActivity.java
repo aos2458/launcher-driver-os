@@ -116,6 +116,7 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         applyDisplayBlackout(false);
         if (systemBridge != null) {
             systemBridge.resume();
+            systemBridge.onActivityResumedOta(this);
         }
         handler.removeCallbacks(clockTicker);
         handler.post(clockTicker);
@@ -355,6 +356,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
                 break;
             case NativeBridge.ACTION_OPEN_WIFI:
                 systemBridge.openWifiSettings();
+                break;
+            case NativeBridge.ACTION_OTA_ACTION:
+                systemBridge.triggerOtaAction(this);
                 break;
             default:
                 break;

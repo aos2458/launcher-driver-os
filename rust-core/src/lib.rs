@@ -301,6 +301,22 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeUpdateVolu
     });
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeUpdateOta(
+    env: *mut JNIEnv,
+    _class: jclass,
+    status: jint,
+    progress: jint,
+    current_version: jstring,
+    latest_version: jstring,
+    message: jstring,
+) {
+    let cur = jstring_to_string(env, current_version);
+    let lat = jstring_to_string(env, latest_version);
+    let msg = jstring_to_string(env, message);
+    with_engine(|e| e.update_ota(status, progress, cur, lat, msg));
+}
+
 /// Poll next pending OS action: returns "kind|arg" or empty string if queue is empty.
 #[no_mangle]
 pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativePollAction(
@@ -592,6 +608,9 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetFrameSt
             e.display_feels_like(),
             e.weather.wmo_code,
             if e.weather.has_data { 1 } else { 0 },
+            // GitHub OTA updater state [58..60]
+            e.ota.status,
+            e.ota.progress,
         ];
         (f, i)
     });
@@ -711,6 +730,9 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetStrings
             },
         );
         push(&mut out, &e.config.bt_music_package);
+        push(&mut out, &e.ota.current_version);
+        push(&mut out, &e.ota.latest_version);
+        push(&mut out, &e.ota.message);
         out
     });
     string_to_jstring(env, &s)
@@ -1473,7 +1495,7 @@ mod tests {
             engine.resize(w, h, d);
             let c = engine.layout.modal_content;
             let (items, total_h) = engine.compute_settings_layout();
-            assert_eq!(items.len(), 25, "{}x{}: expected 25 settings controls", w, h);
+            assert_eq!(items.len(), 26, "{}x{}: expected 26 settings controls", w, h);
 
             // Must fill modal_content cleanly (~88%-100% of modal height) with zero giant bottom dead void!
             let fill_ratio = total_h / c.h;
@@ -1953,5 +1975,70 @@ mod tests {
         // Disconnecting immediately reverts to "No-devices"
         engine.update_bluetooth(true, false, String::new(), -1, -1);
         assert_eq!(engine.display_bt_name(), "No-devices");
+    }
+
+    #[test]
+    fn test_ota_settings_tile_state_and_action() {
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1280.0, 720.0, 1.5);
+        engine.open_overlay(state::Overlay::Settings);
+        while engine.pop_action().is_some() {}
+
+        let (items, total_h) = engine.compute_settings_layout();
+        let ota_item = items
+            .iter()
+            .find(|it| it.id == state::settings_id::OTA_UPDATE)
+            .expect("OTA_UPDATE tile must exist in Settings layout");
+        assert!(ota_item.rect.w > engine.layout.modal_content.w * 0.95);
+        assert!(ota_item.rect.h >= 40.0);
+        assert!(total_h >= ota_item.rect.bottom() - engine.layout.modal_content.y);
+
+        // Verify zero overlap with any other Settings tile
+        for other in &items {
+            if other.id == ota_item.id {
+                continue;
+            }
+            let overlap_x = ota_item.rect.x < other.rect.right()
+                && other.rect.x < ota_item.rect.right();
+            let overlap_y = ota_item.rect.y < other.rect.bottom()
+                && other.rect.y < ota_item.rect.bottom();
+            assert!(
+                !(overlap_x && overlap_y),
+                "OTA tile must not overlap settings item {}",
+                other.id
+            );
+        }
+
+        // Scroll to bottom if needed and tap OTA tile -> emits OTA_ACTION without closing Settings
+        engine.overlay_scroll.scroll_y = engine.overlay_scroll.max_scroll;
+        let tap_y = ota_item.rect.cy() - engine.overlay_scroll.scroll_y;
+        engine.on_touch(0, ota_item.rect.cx(), tap_y, 100);
+        engine.on_touch(2, ota_item.rect.cx(), tap_y, 140);
+        let act = engine.pop_action().expect("Expected OTA_ACTION");
+        assert_eq!(act.kind, state::action_kind::OTA_ACTION);
+        assert_eq!(engine.overlay, state::Overlay::Settings);
+
+        // State updates clamp status & progress and emit non-intrusive toast when outside Settings
+        engine.overlay = state::Overlay::None;
+        engine.update_ota(
+            state::ota_status::AVAILABLE,
+            -10,
+            "1.3.0".to_string(),
+            "1.3.1".to_string(),
+            "New OTA release".to_string(),
+        );
+        assert_eq!(engine.ota.status, state::ota_status::AVAILABLE);
+        assert_eq!(engine.ota.progress, 0);
+        assert_eq!(engine.ota.latest_version, "1.3.1");
+        assert!(engine.toast_msg.contains("1.3.1"));
+
+        engine.update_ota(
+            state::ota_status::DOWNLOADING,
+            150,
+            "1.3.0".to_string(),
+            "1.3.1".to_string(),
+            "Downloading...".to_string(),
+        );
+        assert_eq!(engine.ota.progress, 100);
     }
 }

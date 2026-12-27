@@ -65,23 +65,54 @@ jobs:
       - name: Run Rust unit tests
         run: cargo test --manifest-path rust-core/Cargo.toml
 
-      - name: Build and verify signed Android APKs
+      - name: Decode persistent release keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.DRIVEOS_KEYSTORE_B64 }}
         run: |
-          sed -i 's/\r$//' build_apk.sh build_phone_bridge_apk.sh
-          chmod +x build_apk.sh build_phone_bridge_apk.sh
+          if [[ -n "$KEYSTORE_B64" ]]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "${RUNNER_TEMP}/driveos-release.keystore"
+            chmod 600 "${RUNNER_TEMP}/driveos-release.keystore"
+            echo "DRIVEOS_KEYSTORE_PATH=${RUNNER_TEMP}/driveos-release.keystore" >> "$GITHUB_ENV"
+            echo "Persistent release keystore decoded successfully."
+          else
+            echo "ALLOW_EPHEMERAL_KEYSTORE=true" >> "$GITHUB_ENV"
+            echo "No release keystore secret available (PR build); using ephemeral keystore."
+          fi
+
+      - name: Build and verify signed Android APKs + OTA manifest
+        env:
+          DRIVEOS_KEYSTORE_PASS: ${{ secrets.DRIVEOS_KEYSTORE_PASS }}
+          DRIVEOS_KEY_ALIAS: ${{ secrets.DRIVEOS_KEY_ALIAS }}
+          DRIVEOS_KEY_PASS: ${{ secrets.DRIVEOS_KEY_PASS }}
+          OTA_RELEASE_TAG: v1.3.0-car-stereo
+        run: |
+          sed -i 's/\r$//' build_apk.sh build_phone_bridge_apk.sh scripts/generate_ota_manifest.sh
+          chmod +x build_apk.sh build_phone_bridge_apk.sh scripts/generate_ota_manifest.sh
           ./build_apk.sh
           ./build_phone_bridge_apk.sh
+          ./scripts/generate_ota_manifest.sh
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/driveos-release.keystore"
 
       - name: Upload signed Launcher APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: DriveOS-Launcher-CarStereo-APK
-          path: DriveOS-Launcher-CarStereo-v1.2-android7.1+.apk
+          path: DriveOS-Launcher-CarStereo-v1.3-android7.1+.apk
           if-no-files-found: error
 
       - name: Upload signed Phone Bridge APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: DriveOS-Phone-Bridge-APK
-          path: DriveOS-Phone-Bridge-v1.2-android7.1+.apk
+          path: DriveOS-Phone-Bridge-v1.3-android7.1+.apk
+          if-no-files-found: error
+
+      - name: Upload GitHub OTA manifest artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DriveOS-OTA-Manifest
+          path: ota.json
           if-no-files-found: error

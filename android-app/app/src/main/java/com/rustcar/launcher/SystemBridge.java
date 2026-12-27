@@ -124,6 +124,15 @@ public final class SystemBridge {
 
     private final AudioManager audioManager;
     private final CarStereoBridge carStereoBridge;
+    private final GitHubOtaUpdater otaUpdater;
+    private final Runnable otaAutoCheckRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (isResumed && !displayBlackout && isDeviceScreenInteractive()) {
+                otaUpdater.checkQuietlyIfDue();
+            }
+        }
+    };
     private final LauncherApps launcherApps;
     private boolean launcherAppsCallbackRegistered = false;
     private volatile String lastAppsSerialized = "";
@@ -749,6 +758,12 @@ public final class SystemBridge {
             refreshMediaController();
             refreshBluetoothAsync();
         }));
+
+        this.otaUpdater = new GitHubOtaUpdater(this.appCtx, (st, prog, curVer, latVer, msg) ->
+                mainHandler.post(() -> {
+                    NativeBridge.nativeUpdateOta(st, prog, curVer, latVer, msg);
+                    listener.onSystemStateUpdated();
+                }));
     }
 
     public void setKnownBtPackages(String btPhonePkg, String btMusicPkg) {
@@ -779,6 +794,9 @@ public final class SystemBridge {
         startLocationUpdates();
         startWeatherSync(true);
         syncVolumeToRust(false);
+        otaUpdater.pushCurrentState();
+        mainHandler.removeCallbacks(otaAutoCheckRunnable);
+        mainHandler.postDelayed(otaAutoCheckRunnable, 12_000L);
     }
 
     public void resume() {
@@ -806,12 +824,24 @@ public final class SystemBridge {
                     || (System.currentTimeMillis() - lastWeatherFetchMs) >= WEATHER_SYNC_INTERVAL_MS) {
                 refreshWeatherAsync(false);
             }
+            mainHandler.removeCallbacks(otaAutoCheckRunnable);
+            mainHandler.postDelayed(otaAutoCheckRunnable, 12_000L);
         }
+    }
+
+    public void triggerOtaAction(android.app.Activity activity) {
+        clearAccWakeGuard();
+        otaUpdater.onUserTrigger(activity);
+    }
+
+    public void onActivityResumedOta(android.app.Activity activity) {
+        otaUpdater.onActivityResumed(activity);
     }
 
     public void pause() {
         isResumed = false;
         mainHandler.removeCallbacks(mediaProgressTicker);
+        mainHandler.removeCallbacks(otaAutoCheckRunnable);
         closeActiveBtGatt();
         if (!isDeviceScreenInteractive()) {
             wasAccOrScreenOff = true;
@@ -904,6 +934,8 @@ public final class SystemBridge {
         mainHandler.removeCallbacks(delayedAppsRefreshRunnable);
         mainHandler.removeCallbacks(returnToHomeIfGuardedRunnable);
         mainHandler.removeCallbacks(btBannerEndRunnable);
+        mainHandler.removeCallbacks(otaAutoCheckRunnable);
+        otaUpdater.destroy();
         closeActiveBtGatt();
         stopWeatherSync();
         pauseLocationUpdates();
