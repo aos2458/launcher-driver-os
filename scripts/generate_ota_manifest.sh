@@ -3,14 +3,14 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${OTA_REPO_SLUG:-aos2458/launcher-driver-os}"
-RELEASE_TAG="${OTA_RELEASE_TAG:-v1.3.5-H2}"
+RELEASE_TAG="${OTA_RELEASE_TAG:-v1.3.5-H3}"
 LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-v1.3-android7.1+.apk}"
 STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-v1.3-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-v1.3.5 H2 (Car Stereo Edition): แก้ปัญหาเพิ่ม Bass Boost แล้วเสียงรวมเบาลง โดยตั้ง Headroom 0.0 dB + Peak Limiter 0.0 dB (ratio 20:1, 5ms/160ms stereo-linked) ให้เสียงเต็มไม่ดรอป และเพิ่ม Audio Frame Buffer Delay เป็น 40ms (setPreferredFrameDuration) แก้อาการเสียงพร่า/โปร่ง ให้ย่านเบสและเสียงร้องคมแน่นขึ้น}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-v1.3.5 H2 (Standard Android Edition): แก้ปัญหาเพิ่ม Bass Boost แล้วเสียงรวมเบาลง โดยตั้ง Headroom 0.0 dB + Peak Limiter 0.0 dB (ratio 20:1, 5ms/160ms stereo-linked) ให้เสียงเต็มไม่ดรอป และเพิ่ม Audio Frame Buffer Delay เป็น 40ms (setPreferredFrameDuration) แก้อาการเสียงพร่า/โปร่ง ให้ย่านเบสและเสียงร้องคมแน่นขึ้น}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-v1.3.5 H3 (Car Stereo Edition): แก้ไอคอน Update สีส้มบน Home Dock ให้เปลี่ยนอัตโนมัติทันทีโดยไม่ต้องกดเช็กเอง — เช็ก GitHub OTA สดทันทีหลังเปิดแอพ/ต่อเน็ต (+2 วิ) และเช็กซ้ำอัตโนมัติทุก 3 นาทีขณะเปิดหน้าจอ ปิด HTTP Cache และจำสถานะ Update ค้างไว้แม้รีสตาร์ทเครื่อง}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-v1.3.5 H3 (Standard Android Edition): แก้ไอคอน Update สีส้มบน Home Dock ให้เปลี่ยนอัตโนมัติทันทีโดยไม่ต้องกดเช็กเอง — เช็ก GitHub OTA สดทันทีหลังเปิดแอพ/ต่อเน็ต (+2 วิ) และเช็กซ้ำอัตโนมัติทุก 3 นาทีขณะเปิดหน้าจอ ปิด HTTP Cache และจำสถานะ Update ค้างไว้แม้รีสตาร์ทเครื่อง}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-รองรับอัปเดต OTA ผ่าน GitHub ในตัวแอพ (ตรวจ SHA-256 + อัปเดตทับได้ทันที)}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"

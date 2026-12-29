@@ -130,11 +130,14 @@ public final class SystemBridge {
     private final LocalDeviceTelemetry localTelemetry;
     private final OverVolumeController overVolume;
     private final GitHubOtaUpdater otaUpdater;
+    private static final long OTA_POLL_INTERVAL_MS = 3L * 60L * 1000L;
     private final Runnable otaAutoCheckRunnable = new Runnable() {
         @Override
         public void run() {
             if (isResumed && !displayBlackout && isDeviceScreenInteractive()) {
                 otaUpdater.checkQuietlyIfDue();
+                mainHandler.removeCallbacks(this);
+                mainHandler.postDelayed(this, OTA_POLL_INTERVAL_MS);
             }
         }
     };
@@ -680,7 +683,7 @@ public final class SystemBridge {
                             refreshWeatherAsync(false);
                         }
                         mainHandler.removeCallbacks(otaAutoCheckRunnable);
-                        mainHandler.postDelayed(otaAutoCheckRunnable, 4_000L);
+                        mainHandler.postDelayed(otaAutoCheckRunnable, 2_000L);
                     }
                 }
             };
@@ -902,7 +905,7 @@ public final class SystemBridge {
         syncVolumeToRust(false);
         otaUpdater.pushCurrentState();
         mainHandler.removeCallbacks(otaAutoCheckRunnable);
-        mainHandler.postDelayed(otaAutoCheckRunnable, 6_000L);
+        mainHandler.postDelayed(otaAutoCheckRunnable, 2_000L);
     }
 
     public void resume() {
@@ -939,7 +942,7 @@ public final class SystemBridge {
                 refreshWeatherAsync(false);
             }
             mainHandler.removeCallbacks(otaAutoCheckRunnable);
-            mainHandler.postDelayed(otaAutoCheckRunnable, 6_000L);
+            mainHandler.postDelayed(otaAutoCheckRunnable, 2_000L);
         }
     }
 
@@ -1037,6 +1040,7 @@ public final class SystemBridge {
         displayBlackout = blackout;
         if (blackout) {
             mainHandler.removeCallbacks(mediaProgressTicker);
+            mainHandler.removeCallbacks(otaAutoCheckRunnable);
             mainHandler.removeCallbacks(carBtKeepaliveRunnable);
             closeActiveBtGatt();
             if (EditionConfig.IS_CAR_STEREO) {
@@ -1061,6 +1065,8 @@ public final class SystemBridge {
             pushCurrentMediaState();
             refreshBluetoothAsync();
             refreshWifiAsync();
+            mainHandler.removeCallbacks(otaAutoCheckRunnable);
+            mainHandler.postDelayed(otaAutoCheckRunnable, 2_000L);
         }
     }
 

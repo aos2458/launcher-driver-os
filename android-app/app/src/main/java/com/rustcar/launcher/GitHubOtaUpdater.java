@@ -6,6 +6,8 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.NetworkInfo;
 import android.net.Uri;
 import android.os.Build;
@@ -57,8 +59,11 @@ public final class GitHubOtaUpdater {
     private static final String KEY_VERIFIED_CODE = "ota_verified_code";
     private static final String KEY_VERIFIED_VER = "ota_verified_ver";
     private static final String KEY_VERIFIED_SHA = "ota_verified_sha";
+    private static final String KEY_AVAILABLE_CODE = "ota_available_code";
+    private static final String KEY_AVAILABLE_VER = "ota_available_ver";
+    private static final String KEY_AVAILABLE_MSG = "ota_available_msg";
 
-    private static final long AUTO_CHECK_INTERVAL_MS = 30L * 60L * 1000L;
+    private static final long AUTO_CHECK_INTERVAL_MS = 2L * 60L * 1000L;
     private static final int MAX_REDIRECTS = 5;
     private static final int MAX_MANIFEST_BYTES = 64 * 1024;
     private static final long MAX_APK_BYTES = 64L * 1024L * 1024L;
@@ -103,13 +108,14 @@ public final class GitHubOtaUpdater {
     private volatile String statusMessage = "GitHub OTA · Tap to check";
     private volatile ReleaseInfo availableRelease = null;
     private volatile boolean pendingInstallAfterPermission = false;
+    private volatile boolean checkedInThisProcess = false;
     private volatile HttpURLConnection activeConn = null;
 
     public GitHubOtaUpdater(Context context, Listener listener) {
         this.appCtx = context.getApplicationContext();
         this.listener = listener;
         int code = 1;
-        String verName = "1.3.5 H2";
+        String verName = "1.3.5 H3";
         try {
             PackageInfo pi = appCtx.getPackageManager().getPackageInfo(appCtx.getPackageName(), 0);
             if (pi != null) {
@@ -140,7 +146,9 @@ public final class GitHubOtaUpdater {
         if (!isNetworkConnected()) return;
         SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         long lastCheck = prefs.getLong(KEY_LAST_CHECK_MS, 0L);
-        if ((System.currentTimeMillis() - lastCheck) < AUTO_CHECK_INTERVAL_MS) {
+        // Always check once immediately on cold app start / after installing an update,
+        // then re-check quietly every 2 minutes while active so Home Dock switches to "Update ●" automatically!
+        if (checkedInThisProcess && (System.currentTimeMillis() - lastCheck) < AUTO_CHECK_INTERVAL_MS) {
             return;
         }
         checkForUpdatesAsync(false);
@@ -155,8 +163,13 @@ public final class GitHubOtaUpdater {
             launchInstaller(activity);
             return;
         }
-        if (status == STATUS_AVAILABLE && availableRelease != null) {
-            downloadAndVerifyAsync(activity, availableRelease);
+        if (status == STATUS_AVAILABLE) {
+            if (availableRelease != null) {
+                downloadAndVerifyAsync(activity, availableRelease);
+                return;
+            }
+            // Restored persisted AVAILABLE indicator before live manifest fetch -> fetch fresh manifest now
+            checkForUpdatesAsync(true);
             return;
         }
         checkForUpdatesAsync(true);
@@ -196,6 +209,7 @@ public final class GitHubOtaUpdater {
                 byte[] raw = fetchBytesVerified(MANIFEST_URL, MAX_MANIFEST_BYTES);
                 String jsonStr = new String(raw, StandardCharsets.UTF_8);
                 ReleaseInfo info = parseManifest(jsonStr, SECTION_KEY);
+                checkedInThisProcess = true;
                 appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                         .edit()
                         .putLong(KEY_LAST_CHECK_MS, System.currentTimeMillis())
@@ -209,6 +223,7 @@ public final class GitHubOtaUpdater {
                 }
                 String shortLatest = formatShortVersion(info.versionName);
                 if (Build.VERSION.SDK_INT < info.minSdk) {
+                    clearPersistedAvailable();
                     setState(STATUS_UP_TO_DATE, 0, shortLatest,
                             "v" + currentVersionDisplay + " · Requires Android API " + info.minSdk);
                     return;
@@ -216,18 +231,26 @@ public final class GitHubOtaUpdater {
                 if (info.versionCode <= currentVersionCode) {
                     availableRelease = null;
                     clearCachedApk();
+                    clearPersistedAvailable();
                     setState(STATUS_UP_TO_DATE, 0, shortLatest,
                             "v" + currentVersionDisplay + " · Up to date");
                     return;
                 }
                 availableRelease = info;
                 if (isCachedApkMatching(info.versionCode, info.sha256)) {
+                    clearPersistedAvailable();
                     setState(STATUS_READY_TO_INSTALL, 100, shortLatest,
                             "v" + shortLatest + " ready · Tap to install");
                 } else {
                     String note = info.changelog.isEmpty()
                             ? ("v" + shortLatest + " available · Tap to download")
                             : ("v" + shortLatest + " · " + info.changelog);
+                    appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                            .edit()
+                            .putInt(KEY_AVAILABLE_CODE, info.versionCode)
+                            .putString(KEY_AVAILABLE_VER, shortLatest)
+                            .putString(KEY_AVAILABLE_MSG, note)
+                            .apply();
                     setState(STATUS_AVAILABLE, 0, shortLatest, note);
                 }
             } catch (Throwable e) {
@@ -391,16 +414,40 @@ public final class GitHubOtaUpdater {
         int cachedCode = prefs.getInt(KEY_VERIFIED_CODE, 0);
         String cachedVer = prefs.getString(KEY_VERIFIED_VER, "");
         File apk = OtaApkProvider.getUpdateApkFile(appCtx);
-        if (cachedCode <= currentVersionCode || !apk.isFile()) {
+        if (cachedCode > currentVersionCode && apk.isFile()) {
+            if (cachedVer != null && !cachedVer.isEmpty()) {
+                latestVersion = cachedVer;
+                status = STATUS_READY_TO_INSTALL;
+                progress = 100;
+                statusMessage = "v" + cachedVer + " ready · Tap to install";
+                return;
+            }
+        } else {
             clearCachedApk();
-            return;
         }
-        if (cachedVer != null && !cachedVer.isEmpty()) {
-            latestVersion = cachedVer;
-            status = STATUS_READY_TO_INSTALL;
-            progress = 100;
-            statusMessage = "v" + cachedVer + " ready · Tap to install";
+        // Restore pending AVAILABLE update indicator across restarts until installed or superseded
+        int availCode = prefs.getInt(KEY_AVAILABLE_CODE, 0);
+        String availVer = prefs.getString(KEY_AVAILABLE_VER, "");
+        String availMsg = prefs.getString(KEY_AVAILABLE_MSG, "");
+        if (availCode > currentVersionCode && availVer != null && !availVer.isEmpty()) {
+            latestVersion = availVer;
+            status = STATUS_AVAILABLE;
+            progress = 0;
+            statusMessage = (availMsg != null && !availMsg.isEmpty())
+                    ? availMsg
+                    : ("v" + availVer + " available · Tap to download");
+        } else if (availCode > 0) {
+            clearPersistedAvailable();
         }
+    }
+
+    private void clearPersistedAvailable() {
+        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_AVAILABLE_CODE)
+                .remove(KEY_AVAILABLE_VER)
+                .remove(KEY_AVAILABLE_MSG)
+                .apply();
     }
 
     private boolean isCachedApkValid() {
@@ -455,6 +502,15 @@ public final class GitHubOtaUpdater {
         try {
             ConnectivityManager cm = (ConnectivityManager) appCtx.getSystemService(Context.CONNECTIVITY_SERVICE);
             if (cm == null) return false;
+            try {
+                Network active = cm.getActiveNetwork();
+                if (active != null) {
+                    NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+                    if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                        return true;
+                    }
+                }
+            } catch (Throwable ignored) {}
             NetworkInfo ni = cm.getActiveNetworkInfo();
             return ni != null && ni.isConnected();
         } catch (Throwable ignored) {
@@ -499,9 +555,11 @@ public final class GitHubOtaUpdater {
         for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
             URL url = validateAllowedGitHubUrl(current);
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn.setUseCaches(false);
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(READ_TIMEOUT_MS);
+            conn.setRequestProperty("Cache-Control", "no-cache");
             conn.setRequestProperty("User-Agent", EditionConfig.OTA_USER_AGENT);
             conn.setRequestProperty("Accept", "application/json, application/octet-stream");
             int code = conn.getResponseCode();

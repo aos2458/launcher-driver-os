@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.3.5 H3 — Truly Automatic Home Dock `Update ●` Auto-Detection (2026-12-29)
+- **Instant & Periodic Automatic OTA Detection (BOTH Editions — `1.3.5 H3-CarStereo` & `1.3.5 H3-Standard`, `versionCode 33`):**
+  - Fixed `GitHubOtaUpdater` so the Settings dock icon automatically transforms into **`Update ●`** without requiring a manual "Check Update" tap: forces an unthrottled live check (`+2s`) on cold start / post-upgrade / Wi-Fi connect / screen wake, re-polls silently every **3 minutes** while foregrounded (0% background/sleep CPU), disables HTTP response caching (`setUseCaches(false)` + `Cache-Control: no-cache`), uses modern `NetworkCapabilities` internet detection, and persists pending `AVAILABLE` update state across restarts.
+  - Fixed `LauncherView.syncFromRust()` to kick the toast fade animation (`fState[5] > 0`) when background OTA notifies of a new release on an idle Home screen.
+
 ## v1.3.5 H2 — 0 dB Headroom & Peak Limiter + 40ms Audio Frame Buffer Tuning (2026-12-29)
 - **Full-Loudness Bass Boost (0.0 dB Headroom + 0.0 dB Peak Limiter, BOTH Editions — `1.3.5 H2-CarStereo` & `1.3.5 H2-Standard`, `versionCode 32`):**
   - Removed the aggressive negative preamp attenuation cut in `Api28EqHelper` (and API 25–27 legacy `Equalizer`) so increasing **Bass Boost** (now up to `+6.0 dB` smooth low-shelf across `50Hz–200Hz`) or EQ bands NEVER lowers overall song/vocal loudness.
