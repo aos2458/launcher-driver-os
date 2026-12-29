@@ -122,7 +122,7 @@ impl Default for OtaState {
         Self {
             status: ota_status::IDLE,
             progress: 0,
-            current_version: "HL6".to_string(),
+            current_version: "HL7".to_string(),
             latest_version: String::new(),
             message: "GitHub OTA · Tap to check".to_string(),
         }
@@ -360,6 +360,7 @@ pub mod settings_id {
     pub const CYCLE_LIVE_WP_SOURCE: i32 = 211;
     pub const PICK_LIVE_WP_VIDEO: i32 = 212;
     pub const CYCLE_LIVE_WP_FPS: i32 = 213;
+    pub const CYCLE_LIVE_WP_RES: i32 = 214;
 
     pub const EDIT_HOME_GRID: i32 = 300;
     pub const EDIT_PAGE3_GRID: i32 = 301;
@@ -1565,20 +1566,21 @@ impl LauncherEngine {
                 }
                 y += sw_h_0 + sec_gap_0 + sec_hdr_0;
 
-                // Section 2: Live Wallpaper (Master Toggle, Source Shader/Video, Video Picker, FPS Limit 30/60)
-                let lw_gap = (c.w * 0.013).max(7.0);
-                let lw_avail = c.w - lw_gap * 3.0;
-                let lw_weights = [0.31_f32, 0.25, 0.23, 0.21];
+                // Section 2: Live Wallpaper (Master Toggle, Source Shader/Video, Video Picker, Resolution Auto..4K, FPS 30/60)
+                let lw_gap = (c.w * 0.011).max(6.0);
+                let lw_avail = c.w - lw_gap * 4.0;
+                let lw_weights = [0.275_f32, 0.195, 0.175, 0.185, 0.170];
                 let lw_ids = [
                     settings_id::TOGGLE_LIVE_WP,
                     settings_id::CYCLE_LIVE_WP_SOURCE,
                     settings_id::PICK_LIVE_WP_VIDEO,
+                    settings_id::CYCLE_LIVE_WP_RES,
                     settings_id::CYCLE_LIVE_WP_FPS,
                 ];
                 let mut lwx = c.x;
-                for i in 0..4 {
-                    let w_i = if i == 3 {
-                        (c.right() - lwx).max(72.0)
+                for i in 0..5 {
+                    let w_i = if i == 4 {
+                        (c.right() - lwx).max(68.0)
                     } else {
                         lw_avail * lw_weights[i]
                     };
@@ -2237,6 +2239,22 @@ impl LauncherEngine {
                 self.emit_live_wallpaper_state();
                 self.show_toast(format!("Live Wallpaper FPS: {} FPS", next_fps));
             }
+            settings_id::CYCLE_LIVE_WP_RES => {
+                let next_res = (self.config.live_wp_res + 1) % 7;
+                self.config.live_wp_res = next_res;
+                self.save_config();
+                self.emit_live_wallpaper_state();
+                let desc = match next_res {
+                    0 => "Auto (Recommended)",
+                    1 => "Original (Source Quality)",
+                    2 => "360p (640x360 · Ultra-Light)",
+                    3 => "480p (854x480)",
+                    4 => "720p (1280x720)",
+                    5 => "1080p (1920x1080 Full HD)",
+                    _ => "4K (3840x2160 Ultra HD)",
+                };
+                self.show_toast(format!("Video Resolution: {}", desc));
+            }
             settings_id::TOGGLE_AUTO_DSP => {
                 self.config.auto_launch_dsp = !self.config.auto_launch_dsp;
                 self.save_config();
@@ -2398,6 +2416,7 @@ impl LauncherEngine {
                 self.config.live_wp_enabled = false;
                 self.config.live_wp_source = 0;
                 self.config.live_wp_fps = 0;
+                self.config.live_wp_res = 0;
                 self.live_wp_trim_fallback = false;
                 self.config.use_24h = true;
                 self.config.use_celsius = true;
@@ -2504,10 +2523,11 @@ impl LauncherEngine {
     pub fn emit_live_wallpaper_state(&mut self) {
         let active = self.config.live_wp_enabled && !self.live_wp_trim_fallback;
         let payload = format!(
-            "{}|{}|{}",
+            "{}|{}|{}|{}",
             if active { 1 } else { 0 },
             self.config.live_wp_source.clamp(0, 1),
-            self.effective_live_wp_fps()
+            self.effective_live_wp_fps(),
+            self.config.live_wp_res.clamp(0, 6)
         );
         self.push_action(action_kind::SET_LIVE_WALLPAPER, payload);
     }

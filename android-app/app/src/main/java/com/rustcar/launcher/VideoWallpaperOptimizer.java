@@ -31,19 +31,17 @@ import java.nio.FloatBuffer;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Zero-FFmpeg hardware-accelerated Video Wallpaper Optimizer using Android's native
- * MediaExtractor + MediaCodec + EGL14/GLES2 Surface-to-Surface pipeline + MediaMuxer (API 25+).
+ * Zero-FFmpeg hardware-accelerated Video Wallpaper Optimizer (360p – 4K & Original Fast-Path).
  *
- * Guarantees for ultra-low-RAM 512MB–1GB car head units:
- * - Strips audio track 100% (never decoded, never muxed, never steals audio focus)
- * - Scales resolution & bitrate to the detected RAM profile:
- *     Low-RAM (<=1200MB): 640x360 (360p), 24fps, 900kbps, H.264 Baseline Profile
- *     Standard (>1200MB): 1280x720 (720p), 30fps, 2.5Mbps, H.264 Baseline/Main Profile
- * - Trims videos exceeding 30 seconds automatically (with warning callback)
- * - Extracts and atomically caches first-frame JPEG thumbnail behind SurfaceView (zero black flicker)
- * - Saves optimized MP4 atomically to internal context.filesDir
- *
- * Source: https://developer.android.com/reference/android/media/MediaCodec
+ * Smart Processing & Safety Rules (API 25+):
+ * 1. Always strips audio track 100% (zero audio decode/mux, never steals AudioFocus)
+ * 2. Strict No-Upscaling: never upscales above the source video's native resolution
+ * 3. Hardware Decoder Capability & Low-RAM Inspection: warns before applying 1080p/4K/high-res
+ *    videos exceeding MediaCodecList hardware limits or <= 1200MB RAM
+ * 4. Instant Lossless Fast-Path for Original (or target == source): remuxes compatible H.264/HEVC
+ *    video track directly without re-encoding (100% original quality, near-instant processing)
+ * 5. Adaptive H.264 Profile/Level transcode (Baseline L3.1 <= 720p, Main L4.0 1080p, High L5.1 4K)
+ * 6. Saves optimized MP4 to context.filesDir & caches first-frame JPEG behind SurfaceView
  */
 public final class VideoWallpaperOptimizer {
 
@@ -51,24 +49,180 @@ public final class VideoWallpaperOptimizer {
     private static final long MAX_DURATION_US = MAX_DURATION_MS * 1000L;
     private static final int EGL_RECORDABLE_ANDROID = 0x3142;
 
+    public static final class VideoInspection {
+        public final long durationMs;
+        public final int sourceW;
+        public final int sourceH;
+        public final int rotation;
+        public final String videoMime;
+        public final int effW;
+        public final int effH;
+        public final boolean fastPathRemux;
+        public final boolean exceedsHwDecode;
+        public final boolean lowRamRisk;
+        public final String safeDownscaleLabel;
+        public final String targetDesc;
+
+        VideoInspection(long durationMs,
+                        int sourceW,
+                        int sourceH,
+                        int rotation,
+                        String videoMime,
+                        int effW,
+                        int effH,
+                        boolean fastPathRemux,
+                        boolean exceedsHwDecode,
+                        boolean lowRamRisk,
+                        String safeDownscaleLabel,
+                        String targetDesc) {
+            this.durationMs = durationMs;
+            this.sourceW = sourceW;
+            this.sourceH = sourceH;
+            this.rotation = rotation;
+            this.videoMime = videoMime;
+            this.effW = effW;
+            this.effH = effH;
+            this.fastPathRemux = fastPathRemux;
+            this.exceedsHwDecode = exceedsHwDecode;
+            this.lowRamRisk = lowRamRisk;
+            this.safeDownscaleLabel = safeDownscaleLabel;
+            this.targetDesc = targetDesc;
+        }
+
+        public boolean needsSafetyWarning() {
+            return exceedsHwDecode || lowRamRisk;
+        }
+    }
+
+    public interface InspectCallback {
+        void onInspected(VideoInspection inspection);
+        void onError(String message);
+    }
+
     public interface ProgressCallback {
         void onProgress(int percent, String statusText);
-        void onCompleted(boolean trimmedTo30s);
+        void onCompleted(boolean trimmedTo30s, boolean usedFastPath, String resultLabel);
         void onError(String message);
     }
 
     private VideoWallpaperOptimizer() {}
 
+    /**
+     * Quickly inspects the selected video's resolution, codec, and safety against
+     * MediaCodecList hardware decoder capabilities before starting optimization.
+     */
+    public static void inspectAsync(
+            final Context context,
+            final Uri sourceUri,
+            final WallpaperProfileManager.Profile profile,
+            final int resPreset,
+            final InspectCallback callback) {
+        final Context appCtx = context.getApplicationContext();
+        Thread worker = new Thread(() -> {
+            try {
+                VideoInspection insp = inspectSync(appCtx, sourceUri, profile, resPreset);
+                callback.onInspected(insp);
+            } catch (Throwable e) {
+                String msg = (e.getMessage() != null && !e.getMessage().trim().isEmpty())
+                        ? e.getMessage().trim()
+                        : "Unable to read selected video";
+                callback.onError(msg);
+            }
+        }, "DriveOS-VidInspect");
+        worker.start();
+    }
+
+    private static VideoInspection inspectSync(
+            Context ctx,
+            Uri uri,
+            WallpaperProfileManager.Profile profile,
+            int resPreset) throws IOException {
+        long durationMs = 0L;
+        int metaW = 0;
+        int metaH = 0;
+        int rotation = 0;
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(ctx, uri);
+            durationMs = parseLongSafe(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION), 0L);
+            metaW = (int) parseLongSafe(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH), 0L);
+            metaH = (int) parseLongSafe(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT), 0L);
+            rotation = (int) parseLongSafe(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION), 0L);
+        } finally {
+            try { retriever.release(); } catch (Throwable ignored) {}
+        }
+
+        String videoMime = MediaFormat.MIMETYPE_VIDEO_AVC;
+        int rawW = metaW;
+        int rawH = metaH;
+        MediaExtractor extractor = new MediaExtractor();
+        try {
+            extractor.setDataSource(ctx, uri, null);
+            int vt = findVideoTrack(extractor);
+            if (vt < 0) throw new IOException("No video track found in selected file");
+            MediaFormat fmt = extractor.getTrackFormat(vt);
+            String m = fmt.getString(MediaFormat.KEY_MIME);
+            if (m != null && !m.isEmpty()) videoMime = m;
+            if (fmt.containsKey(MediaFormat.KEY_WIDTH)) rawW = fmt.getInteger(MediaFormat.KEY_WIDTH);
+            if (fmt.containsKey(MediaFormat.KEY_HEIGHT)) rawH = fmt.getInteger(MediaFormat.KEY_HEIGHT);
+        } finally {
+            try { extractor.release(); } catch (Throwable ignored) {}
+        }
+
+        if (rawW <= 0) rawW = 1280;
+        if (rawH <= 0) rawH = 720;
+        int normRot = ((rotation % 360) + 360) % 360;
+        int dispW = (normRot == 90 || normRot == 270) ? rawH : rawW;
+        int dispH = (normRot == 90 || normRot == 270) ? rawW : rawH;
+
+        int effW;
+        int effH;
+        boolean fastPath;
+        boolean compatibleStream = isFastPathCompatibleStream(videoMime, dispW, dispH, profile);
+
+        if (resPreset == WallpaperProfileManager.RES_ORIGINAL) {
+            effW = dispW;
+            effH = dispH;
+            fastPath = compatibleStream;
+        } else {
+            int[] target = profile.resolvePresetTarget(resPreset);
+            // STRICT NO-UPSCALING: if source already fits inside target box, keep source dims!
+            if (fitsWithoutUpscaling(dispW, dispH, target[0], target[1])) {
+                effW = dispW;
+                effH = dispH;
+                fastPath = compatibleStream;
+            } else {
+                int[] scaled = computeScaledEvenDims(dispW, dispH, target[0], target[1]);
+                effW = scaled[0];
+                effH = scaled[1];
+                fastPath = false;
+            }
+        }
+
+        String decodeMime = fastPath ? videoMime : MediaFormat.MIMETYPE_VIDEO_AVC;
+        boolean exceedsHw = !profile.isHwDecodeSupported(effW, effH, decodeMime);
+        // Warn on Low-RAM (<=1200MB) devices whenever effective video is >= 720p (long side >= 1200)
+        boolean lowRamRisk = profile.isLowRam && (Math.max(effW, effH) >= 1200);
+        String targetDesc = effW + "x" + effH + (fastPath ? " (Original Fast-Path)" : "");
+
+        return new VideoInspection(
+                durationMs, dispW, dispH, normRot, videoMime,
+                effW, effH, fastPath, exceedsHw, lowRamRisk,
+                profile.safeDownscaleLabel(), targetDesc);
+    }
+
     public static void optimizeAsync(
             final Context context,
             final Uri sourceUri,
             final WallpaperProfileManager.Profile profile,
+            final int resPreset,
+            final boolean forceSafeDownscale,
             final AtomicBoolean cancelled,
             final ProgressCallback callback) {
         final Context appCtx = context.getApplicationContext();
         Thread worker = new Thread(() -> {
             try {
-                runOptimize(appCtx, sourceUri, profile, cancelled, callback);
+                runOptimize(appCtx, sourceUri, profile, resPreset, forceSafeDownscale, cancelled, callback);
             } catch (Throwable e) {
                 if (!cancelled.get()) {
                     String msg = (e.getMessage() != null && !e.getMessage().trim().isEmpty())
@@ -86,13 +240,15 @@ public final class VideoWallpaperOptimizer {
             Context ctx,
             Uri uri,
             WallpaperProfileManager.Profile profile,
+            int resPreset,
+            boolean forceSafeDownscale,
             AtomicBoolean cancelled,
             ProgressCallback cb) throws Exception {
         cb.onProgress(2, "Analyzing video...");
 
         long durationMs = 0L;
-        int srcW = 0;
-        int srcH = 0;
+        int metaW = 0;
+        int metaH = 0;
         int rotation = 0;
         Bitmap firstFrame = null;
 
@@ -100,8 +256,8 @@ public final class VideoWallpaperOptimizer {
         try {
             retriever.setDataSource(ctx, uri);
             durationMs = parseLongSafe(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION), 0L);
-            srcW = (int) parseLongSafe(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH), 0L);
-            srcH = (int) parseLongSafe(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT), 0L);
+            metaW = (int) parseLongSafe(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH), 0L);
+            metaH = (int) parseLongSafe(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT), 0L);
             rotation = (int) parseLongSafe(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION), 0L);
             firstFrame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
             if (firstFrame == null) {
@@ -118,39 +274,93 @@ public final class VideoWallpaperOptimizer {
                 ? Math.min(durationMs * 1000L, MAX_DURATION_US)
                 : MAX_DURATION_US;
 
-        // 1. Save cached first-frame JPEG immediately (prevents black flicker on startup/resume)
+        // 1. Save lightweight cached first-frame JPEG (capped to 640x360 Low-RAM / 1280x720 Standard)
         File thumbFile = WallpaperProfileManager.getThumbnailFile(ctx);
         if (firstFrame != null) {
-            saveThumbnailAtomic(firstFrame, thumbFile, profile.videoWidth, profile.videoHeight);
+            int thumbMaxW = profile.isLowRam ? 640 : 1280;
+            int thumbMaxH = profile.isLowRam ? 360 : 720;
+            saveThumbnailAtomic(firstFrame, thumbFile, thumbMaxW, thumbMaxH);
             firstFrame.recycle();
         }
 
         if (cancelled.get()) return;
 
-        String profileTag = profile.isLowRam ? "360p Low-RAM" : "720p Standard";
-        String baseMsg = trimmed
-                ? ("Video > 30s · Trimming & optimizing (" + profileTag + ")...")
-                : ("Optimizing video (" + profileTag + ", audio stripped)...");
-        cb.onProgress(8, baseMsg);
+        // Inspect track format to decide Fast-Path Remux vs Hardware MediaCodec Transcode
+        String videoMime = MediaFormat.MIMETYPE_VIDEO_AVC;
+        int rawW = metaW;
+        int rawH = metaH;
+        MediaExtractor probe = new MediaExtractor();
+        try {
+            probe.setDataSource(ctx, uri, null);
+            int vt = findVideoTrack(probe);
+            if (vt < 0) throw new IOException("No video track found in selected file");
+            MediaFormat fmt = probe.getTrackFormat(vt);
+            String m = fmt.getString(MediaFormat.KEY_MIME);
+            if (m != null && !m.isEmpty()) videoMime = m;
+            if (fmt.containsKey(MediaFormat.KEY_WIDTH)) rawW = fmt.getInteger(MediaFormat.KEY_WIDTH);
+            if (fmt.containsKey(MediaFormat.KEY_HEIGHT)) rawH = fmt.getInteger(MediaFormat.KEY_HEIGHT);
+        } finally {
+            try { probe.release(); } catch (Throwable ignored) {}
+        }
+        if (rawW <= 0) rawW = 1280;
+        if (rawH <= 0) rawH = 720;
+        int normRot = ((rotation % 360) + 360) % 360;
+        int dispW = (normRot == 90 || normRot == 270) ? rawH : rawW;
+        int dispH = (normRot == 90 || normRot == 270) ? rawW : rawH;
+
+        int[] targetSpec;
+        if (forceSafeDownscale) {
+            targetSpec = profile.safeDownscaleDims();
+        } else if (resPreset == WallpaperProfileManager.RES_ORIGINAL) {
+            targetSpec = new int[]{dispW, dispH, bitrateForDims(dispW, dispH), 30};
+        } else {
+            targetSpec = profile.resolvePresetTarget(resPreset);
+        }
+
+        boolean noDownscaleNeeded = !forceSafeDownscale
+                && (resPreset == WallpaperProfileManager.RES_ORIGINAL
+                || fitsWithoutUpscaling(dispW, dispH, targetSpec[0], targetSpec[1]));
+        boolean compatibleStream = isFastPathCompatibleStream(videoMime, dispW, dispH, profile);
+        boolean useFastPath = noDownscaleNeeded && compatibleStream;
 
         File outFile = WallpaperProfileManager.getOptimizedVideoFile(ctx);
         File tmpFile = new File(ctx.getFilesDir(), "live_wp_video.mp4.tmp");
         if (tmpFile.exists()) tmpFile.delete();
 
-        try {
-            transcodeHardwareSurface(
-                    ctx, uri, tmpFile, profile, srcW, srcH, rotation,
-                    effectiveDurationUs, baseMsg, cancelled, cb);
-        } catch (Throwable transcodeErr) {
-            if (cancelled.get()) {
+        String resultLabel;
+        if (useFastPath) {
+            resultLabel = dispW + "x" + dispH + " Original";
+            cb.onProgress(15, "Fast-path remux (" + resultLabel + ", stripping audio)...");
+            remuxVideoOnlyFastPath(ctx, uri, tmpFile, normRot, effectiveDurationUs, cancelled, cb);
+        } else {
+            int[] outDims = fitsWithoutUpscaling(dispW, dispH, targetSpec[0], targetSpec[1])
+                    ? alignEvenDimsNoUpscale(dispW, dispH)
+                    : computeScaledEvenDims(dispW, dispH, targetSpec[0], targetSpec[1]);
+            int outW = outDims[0];
+            int outH = outDims[1];
+            int outBitrate = Math.min(targetSpec[2], bitrateForDims(outW, outH));
+            int outFps = targetSpec[3];
+            resultLabel = outW + "x" + outH + " (" + WallpaperProfileManager.resolutionHeightLabel(Math.min(outW, outH)) + ")";
+            String baseMsg = trimmed
+                    ? ("Trimming >30s & optimizing " + resultLabel + "...")
+                    : ("Optimizing " + resultLabel + " (audio stripped)...");
+            cb.onProgress(8, baseMsg);
+
+            try {
+                transcodeHardwareSurface(
+                        ctx, uri, tmpFile, outW, outH, outBitrate, outFps, normRot,
+                        effectiveDurationUs, baseMsg, cancelled, cb);
+            } catch (Throwable transcodeErr) {
+                if (cancelled.get()) {
+                    if (tmpFile.exists()) tmpFile.delete();
+                    return;
+                }
                 if (tmpFile.exists()) tmpFile.delete();
-                return;
+                cb.onProgress(20, "Using direct video-only remux fallback...");
+                remuxVideoOnlyFastPath(ctx, uri, tmpFile, normRot, effectiveDurationUs, cancelled, cb);
+                useFastPath = true;
+                resultLabel = dispW + "x" + dispH + " Direct";
             }
-            // Fallback for quirky OEM head units without a working OMX H.264 encoder:
-            // Remux H.264 video-only (audio still stripped, strictly trimmed to 30s)
-            if (tmpFile.exists()) tmpFile.delete();
-            cb.onProgress(20, "Using direct H.264 video-only fallback...");
-            remuxVideoOnlyFallback(ctx, uri, tmpFile, rotation, effectiveDurationUs, cancelled, cb);
         }
 
         if (cancelled.get()) {
@@ -162,25 +372,55 @@ public final class VideoWallpaperOptimizer {
             throw new IOException("Optimized video output was empty");
         }
         if (outFile.exists() && !outFile.delete()) {
-            // Best-effort replace on Android filesDir
+            // Best-effort replace
         }
         if (!tmpFile.renameTo(outFile)) {
             if (tmpFile.exists()) tmpFile.delete();
             throw new IOException("Failed to save optimized video");
         }
 
-        cb.onProgress(100, trimmed ? "Saved (trimmed to 30s)" : "Video Wallpaper ready");
-        cb.onCompleted(trimmed);
+        cb.onProgress(100, "Saved " + resultLabel);
+        cb.onCompleted(trimmed, useFastPath, resultLabel);
+    }
+
+    private static boolean isFastPathCompatibleStream(
+            String mime, int dispW, int dispH, WallpaperProfileManager.Profile profile) {
+        if (MediaFormat.MIMETYPE_VIDEO_AVC.equalsIgnoreCase(mime)) {
+            return true;
+        }
+        if (MediaFormat.MIMETYPE_VIDEO_HEVC.equalsIgnoreCase(mime)) {
+            return profile.supportsHevcHwDecode
+                    && Math.max(dispW, dispH) <= profile.maxHevcDecodeWidth;
+        }
+        return false;
+    }
+
+    private static boolean fitsWithoutUpscaling(int srcW, int srcH, int targetW, int targetH) {
+        int srcLong = Math.max(srcW, srcH);
+        int srcShort = Math.min(srcW, srcH);
+        int tgtLong = Math.max(targetW, targetH);
+        int tgtShort = Math.min(targetW, targetH);
+        return srcLong <= tgtLong && srcShort <= tgtShort;
+    }
+
+    private static int bitrateForDims(int w, int h) {
+        int shortSide = Math.min(w, h);
+        if (shortSide >= 2000) return 12_000_000;
+        if (shortSide >= 1000) return 5_000_000;
+        if (shortSide >= 680) return 2_500_000;
+        if (shortSide >= 460) return 1_400_000;
+        return 900_000;
     }
 
     private static void transcodeHardwareSurface(
             Context ctx,
             Uri uri,
             File tmpOut,
-            WallpaperProfileManager.Profile profile,
-            int metaW,
-            int metaH,
-            int rotation,
+            int outW,
+            int outH,
+            int bitrate,
+            int maxTargetFps,
+            int normRot,
             long maxDurationUs,
             String statusPrefix,
             AtomicBoolean cancelled,
@@ -210,21 +450,7 @@ public final class VideoWallpaperOptimizer {
                 throw new IOException("Unsupported video format");
             }
 
-            int rawW = srcFormat.containsKey(MediaFormat.KEY_WIDTH)
-                    ? srcFormat.getInteger(MediaFormat.KEY_WIDTH) : metaW;
-            int rawH = srcFormat.containsKey(MediaFormat.KEY_HEIGHT)
-                    ? srcFormat.getInteger(MediaFormat.KEY_HEIGHT) : metaH;
-            if (rawW <= 0) rawW = 1280;
-            if (rawH <= 0) rawH = 720;
-
-            int normRot = ((rotation % 360) + 360) % 360;
-            int dispW = (normRot == 90 || normRot == 270) ? rawH : rawW;
-            int dispH = (normRot == 90 || normRot == 270) ? rawW : rawH;
-            int[] targetDims = computeScaledEvenDims(dispW, dispH, profile.videoWidth, profile.videoHeight);
-            int outW = targetDims[0];
-            int outH = targetDims[1];
-
-            int targetFps = profile.videoFps;
+            int targetFps = maxTargetFps;
             if (srcFormat.containsKey(MediaFormat.KEY_FRAME_RATE)) {
                 try {
                     int srcFps = srcFormat.getInteger(MediaFormat.KEY_FRAME_RATE);
@@ -234,12 +460,11 @@ public final class VideoWallpaperOptimizer {
                 } catch (Throwable ignored) {}
             }
 
-            // Configure H.264 hardware encoder with Surface input (Baseline Profile for API 25+ safety)
-            encoder = configureAvcEncoder(outW, outH, profile.videoBitrate, targetFps);
+            // Configure H.264 hardware encoder with resolution-appropriate AVC Profile & Level
+            encoder = configureAvcEncoder(outW, outH, bitrate, targetFps);
             encoderInputSurface = encoder.createInputSurface();
             encoder.start();
 
-            // Setup EGL14 + GLES2 external OES shader bound to encoder's input Surface
             gl = new GlTranscodeSurface(encoderInputSurface, outW, outH, normRot);
 
             frameThread = new HandlerThread("DriveOS-VidFrame");
@@ -277,7 +502,6 @@ public final class VideoWallpaperOptimizer {
             while (!encoderDone) {
                 if (cancelled.get()) return;
 
-                // 1. Feed compressed video samples into hardware decoder (strictly capped at 30s)
                 if (!inputDone) {
                     int inIdx = decoder.dequeueInputBuffer(10_000L);
                     if (inIdx >= 0) {
@@ -305,7 +529,6 @@ public final class VideoWallpaperOptimizer {
                     }
                 }
 
-                // 2. Drain decoded frames -> GPU render directly onto encoder input Surface
                 if (!decoderDone) {
                     int decStatus = decoder.dequeueOutputBuffer(decInfo, 10_000L);
                     if (decStatus >= 0) {
@@ -314,7 +537,6 @@ public final class VideoWallpaperOptimizer {
                         boolean renderFrame = (decInfo.size > 0) && !beyondTrim;
                         if (renderFrame && lastEncodedPtsUs != Long.MIN_VALUE
                                 && (decInfo.presentationTimeUs - lastEncodedPtsUs) < (minFrameStepUs - 4_000L)) {
-                            // Decimate excess high-FPS frames cleanly to match profile target FPS
                             renderFrame = false;
                         }
 
@@ -357,7 +579,6 @@ public final class VideoWallpaperOptimizer {
                     }
                 }
 
-                // 3. Drain H.264 packets from encoder -> write directly to MediaMuxer MP4
                 while (true) {
                     int encStatus = encoder.dequeueOutputBuffer(encInfo, decoderDone ? 10_000L : 0L);
                     if (encStatus == MediaCodec.INFO_TRY_AGAIN_LATER) {
@@ -423,14 +644,28 @@ public final class VideoWallpaperOptimizer {
     }
 
     private static MediaCodec configureAvcEncoder(int width, int height, int bitrate, int fps) throws IOException {
-        // Attempt 1: Explicit H.264 Baseline Profile + Level 3.1 (maximum API 25+ compatibility)
+        int shortSide = Math.min(width, height);
+        int avcProfile;
+        int avcLevel;
+        if (shortSide >= 2000) {
+            avcProfile = MediaCodecInfo.CodecProfileLevel.AVCProfileHigh;
+            avcLevel = MediaCodecInfo.CodecProfileLevel.AVCLevel51;
+        } else if (shortSide >= 1000) {
+            avcProfile = MediaCodecInfo.CodecProfileLevel.AVCProfileMain;
+            avcLevel = MediaCodecInfo.CodecProfileLevel.AVCLevel4;
+        } else {
+            avcProfile = MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline;
+            avcLevel = MediaCodecInfo.CodecProfileLevel.AVCLevel31;
+        }
+
+        // Attempt 1: Explicit resolution-appropriate AVC Profile & Level
         MediaFormat fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height);
         fmt.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
         fmt.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
         fmt.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
         fmt.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
-        fmt.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline);
-        fmt.setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel31);
+        fmt.setInteger(MediaFormat.KEY_PROFILE, avcProfile);
+        fmt.setInteger(MediaFormat.KEY_LEVEL, avcLevel);
 
         MediaCodec codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
         try {
@@ -440,7 +675,7 @@ public final class VideoWallpaperOptimizer {
             try { codec.release(); } catch (Throwable ignored2) {}
         }
 
-        // Attempt 2: OMX fallback without explicit profile/level tags for quirky vendor encoders
+        // Attempt 2: OMX fallback without explicit profile/level tags for vendor encoders
         MediaFormat fallbackFmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height);
         fallbackFmt.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
         fallbackFmt.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
@@ -452,7 +687,11 @@ public final class VideoWallpaperOptimizer {
         return fallbackCodec;
     }
 
-    private static void remuxVideoOnlyFallback(
+    /**
+     * Lossless instant fast-path: strips audio track completely via MediaExtractor -> MediaMuxer
+     * with ZERO video re-encoding (preserves 100% original 360p–4K quality).
+     */
+    private static void remuxVideoOnlyFastPath(
             Context ctx,
             Uri uri,
             File tmpOut,
@@ -471,6 +710,15 @@ public final class VideoWallpaperOptimizer {
             }
             extractor.selectTrack(videoTrack);
             MediaFormat fmt = extractor.getTrackFormat(videoTrack);
+            int maxInputSz = 1024 * 1024;
+            if (fmt.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                try {
+                    int hint = fmt.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE);
+                    if (hint > maxInputSz && hint <= 8 * 1024 * 1024) {
+                        maxInputSz = hint;
+                    }
+                } catch (Throwable ignored) {}
+            }
             muxer = new MediaMuxer(tmpOut.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
             if (rotation == 90 || rotation == 180 || rotation == 270) {
                 muxer.setOrientationHint(rotation);
@@ -479,10 +727,10 @@ public final class VideoWallpaperOptimizer {
             muxer.start();
             started = true;
 
-            ByteBuffer buf = ByteBuffer.allocate(512 * 1024);
+            ByteBuffer buf = ByteBuffer.allocate(maxInputSz);
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
             long firstPts = -1L;
-            int lastPct = 20;
+            int lastPct = 15;
             while (!cancelled.get()) {
                 int n = extractor.readSampleData(buf, 0);
                 if (n < 0) break;
@@ -500,10 +748,10 @@ public final class VideoWallpaperOptimizer {
                 extractor.advance();
 
                 if (maxDurationUs > 0L) {
-                    int pct = 20 + (int) Math.min(76L, (relPts * 76L) / maxDurationUs);
+                    int pct = 15 + (int) Math.min(82L, (relPts * 82L) / maxDurationUs);
                     if (pct >= lastPct + 5) {
                         lastPct = pct;
-                        cb.onProgress(pct, "Stripping audio & trimming to 30s...");
+                        cb.onProgress(pct, "Fast-path remux (100% original quality, audio stripped)...");
                     }
                 }
             }
@@ -530,16 +778,21 @@ public final class VideoWallpaperOptimizer {
         return -1;
     }
 
+    private static int[] alignEvenDimsNoUpscale(int srcW, int srcH) {
+        int w = Math.max(160, (srcW / 16) * 16);
+        int h = Math.max(160, (srcH / 16) * 16);
+        return new int[]{w, h};
+    }
+
     private static int[] computeScaledEvenDims(int srcW, int srcH, int maxW, int maxH) {
-        float scale = Math.min((float) maxW / Math.max(1, srcW), (float) maxH / Math.max(1, srcH));
-        if (scale > 1.0f) scale = 1.0f;
-        int w = Math.max(160, Math.round(srcW * scale));
-        int h = Math.max(160, Math.round(srcH * scale));
-        // Align to multiples of 16 when safe (strict OMX H.264 macroblock alignment on older API 25 chipsets!)
-        w = Math.max(160, (w / 16) * 16);
-        h = Math.max(160, (h / 16) * 16);
-        if (w > maxW) w = (maxW / 16) * 16;
-        if (h > maxH) h = (maxH / 16) * 16;
+        // Respect orientation: match long-to-long & short-to-short so portrait 1080x1920 scales cleanly too
+        boolean srcPortrait = srcH > srcW;
+        int boxW = srcPortrait ? Math.min(maxW, maxH) : Math.max(maxW, maxH);
+        int boxH = srcPortrait ? Math.max(maxW, maxH) : Math.min(maxW, maxH);
+        float scale = Math.min((float) boxW / Math.max(1, srcW), (float) boxH / Math.max(1, srcH));
+        if (scale > 1.0f) scale = 1.0f; // Strict no-upscaling guard
+        int w = Math.max(160, (Math.round(srcW * scale) / 16) * 16);
+        int h = Math.max(160, (Math.round(srcH * scale) / 16) * 16);
         return new int[]{w, h};
     }
 

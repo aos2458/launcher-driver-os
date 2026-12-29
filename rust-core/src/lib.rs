@@ -690,12 +690,13 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetFrameSt
             if e.config.eq_enabled { 1 } else { 0 },
             if e.dsp_detected { 1 } else { 0 },
             if e.config.auto_check_ota { 1 } else { 0 },
-            // Ultra-Lightweight Live Wallpaper state [67..72]
+            // Ultra-Lightweight Live Wallpaper state [67..73]
             if e.config.live_wp_enabled && !e.live_wp_trim_fallback { 1 } else { 0 },
             e.config.live_wp_source.clamp(0, 1),
             e.effective_live_wp_fps(),
             if e.live_wp_ram_low { 1 } else { 0 },
             if e.live_wp_has_video { 1 } else { 0 },
+            e.config.live_wp_res.clamp(0, 6),
         ];
         (f, i)
     });
@@ -1613,14 +1614,15 @@ mod tests {
                 let shell = engine.settings_shell_rect();
                 let c = engine.settings_content_rect();
 
-                // Verify Tab 0 (General): 7 rail tabs + 1 Close + 1 Gallery pill + 25 General controls (incl. 4 Live Wallpaper + Auto Check Update) = 34 items
+                // Verify Tab 0 (General): 7 rail tabs + 1 Close + 1 Gallery pill + 26 General controls (incl. 5 Live Wallpaper + Auto Check Update) = 35 items
                 // (8 Display & System tiles moved cleanly to Tab 1 Display!)
                 let (items, total_h) = engine.compute_settings_layout();
-                assert_eq!(items.len(), 34, "{}x{} (std={}): expected 34 General settings controls", w, h, local_telem);
+                assert_eq!(items.len(), 35, "{}x{} (std={}): expected 35 General settings controls", w, h, local_telem);
                 assert!(items.iter().any(|i| i.id == state::settings_id::TOGGLE_AUTO_OTA));
                 assert!(items.iter().any(|i| i.id == state::settings_id::TOGGLE_LIVE_WP));
                 assert!(items.iter().any(|i| i.id == state::settings_id::CYCLE_LIVE_WP_SOURCE));
                 assert!(items.iter().any(|i| i.id == state::settings_id::PICK_LIVE_WP_VIDEO));
+                assert!(items.iter().any(|i| i.id == state::settings_id::CYCLE_LIVE_WP_RES));
                 assert!(items.iter().any(|i| i.id == state::settings_id::CYCLE_LIVE_WP_FPS));
                 assert!(!items.iter().any(|i| i.id == state::settings_id::EDIT_HOME_GRID));
                 assert!(!items.iter().any(|i| i.id == state::settings_id::SET_DEFAULT_LAUNCHER));
@@ -2540,10 +2542,10 @@ mod tests {
         assert_eq!(a_init.kind, state::action_kind::SET_OVER_VOLUME_MAX);
         assert_eq!(a_init.arg, "300");
 
-        // Standard Settings Tab 0 (General) includes CYCLE_OVER_VOLUME + TOGGLE_AUTO_OTA + 4 Live Wallpaper + Gallery pill (34 items)
+        // Standard Settings Tab 0 (General) includes CYCLE_OVER_VOLUME + TOGGLE_AUTO_OTA + 5 Live Wallpaper + Gallery pill (35 items)
         engine.open_overlay(state::Overlay::Settings);
         let (items, _) = engine.compute_settings_layout();
-        assert_eq!(items.len(), 34);
+        assert_eq!(items.len(), 35);
         let ov = items
             .iter()
             .find(|i| i.id == state::settings_id::CYCLE_OVER_VOLUME)
@@ -2727,14 +2729,15 @@ mod tests {
         // Default OFF for zero overhead on first launch
         assert!(!engine.config.live_wp_enabled);
         assert_eq!(engine.config.live_wp_source, 0);
-        assert_eq!(engine.ota.current_version, "HL6");
+        assert_eq!(engine.config.live_wp_res, 0);
+        assert_eq!(engine.ota.current_version, "HL7");
 
         // Low-RAM profile (<= 1200MB) defaults auto FPS to 30
-        engine.update_live_wallpaper_hardware(true, "Low-RAM · 360p (1 GB)".to_string(), false, false);
+        engine.update_live_wallpaper_hardware(true, "RAM: Low-RAM | Max HW: 1080p".to_string(), false, false);
         assert_eq!(engine.effective_live_wp_fps(), 30);
 
         // Standard profile (> 1200MB) defaults auto FPS to 60
-        engine.update_live_wallpaper_hardware(false, "Standard · 720p (4 GB)".to_string(), false, false);
+        engine.update_live_wallpaper_hardware(false, "RAM: Standard | Max HW: 4K".to_string(), false, false);
         assert_eq!(engine.effective_live_wp_fps(), 60);
 
         // Open General settings and toggle Live Wallpaper ON
@@ -2748,16 +2751,36 @@ mod tests {
         assert!(engine.config.live_wp_enabled);
         let a1 = engine.pop_action().expect("Expected SET_LIVE_WALLPAPER");
         assert_eq!(a1.kind, state::action_kind::SET_LIVE_WALLPAPER);
-        assert_eq!(a1.arg, "1|0|60");
+        assert_eq!(a1.arg, "1|0|60|0");
+
+        // Cycle Video Resolution through Auto(0) -> Original(1) -> 360p(2) -> 480p(3) -> 720p(4) -> 1080p(5) -> 4K(6) -> Auto(0)
+        let res_btn = items.iter().find(|i| i.id == state::settings_id::CYCLE_LIVE_WP_RES).unwrap().rect;
+        for expected in 1..=6 {
+            engine.on_touch(0, res_btn.cx(), res_btn.cy(), 150 + expected as i64 * 10);
+            engine.on_touch(2, res_btn.cx(), res_btn.cy(), 155 + expected as i64 * 10);
+            assert_eq!(engine.config.live_wp_res, expected);
+            let act = engine.pop_action().expect("Expected SET_LIVE_WALLPAPER on res cycle");
+            assert_eq!(act.kind, state::action_kind::SET_LIVE_WALLPAPER);
+            assert_eq!(act.arg, format!("1|0|60|{}", expected));
+        }
+        // Leave at Original (1) for roundtrip test
+        engine.on_touch(0, res_btn.cx(), res_btn.cy(), 230);
+        engine.on_touch(2, res_btn.cx(), res_btn.cy(), 235);
+        assert_eq!(engine.config.live_wp_res, 0);
+        let _ = engine.pop_action();
+        engine.on_touch(0, res_btn.cx(), res_btn.cy(), 240);
+        engine.on_touch(2, res_btn.cx(), res_btn.cy(), 245);
+        assert_eq!(engine.config.live_wp_res, 1);
+        let _ = engine.pop_action();
 
         // Toggle FPS limit 60 -> 30
         let fps_btn = items.iter().find(|i| i.id == state::settings_id::CYCLE_LIVE_WP_FPS).unwrap().rect;
-        engine.on_touch(0, fps_btn.cx(), fps_btn.cy(), 200);
-        engine.on_touch(2, fps_btn.cx(), fps_btn.cy(), 220);
+        engine.on_touch(0, fps_btn.cx(), fps_btn.cy(), 260);
+        engine.on_touch(2, fps_btn.cx(), fps_btn.cy(), 270);
         assert_eq!(engine.effective_live_wp_fps(), 30);
         let a2 = engine.pop_action().expect("Expected SET_LIVE_WALLPAPER after FPS change");
         assert_eq!(a2.kind, state::action_kind::SET_LIVE_WALLPAPER);
-        assert_eq!(a2.arg, "1|0|30");
+        assert_eq!(a2.arg, "1|0|30|1");
 
         // Tap Source when no video exists yet -> triggers PICK_LIVE_VIDEO
         let src_btn = items.iter().find(|i| i.id == state::settings_id::CYCLE_LIVE_WP_SOURCE).unwrap().rect;
@@ -2771,13 +2794,14 @@ mod tests {
         assert!(engine.config.live_wp_enabled);
         assert_eq!(engine.config.live_wp_source, 1);
         let a4 = engine.pop_action().expect("Expected SET_LIVE_WALLPAPER video activation");
-        assert_eq!(a4.arg, "1|1|30");
+        assert_eq!(a4.arg, "1|1|30|1");
 
-        // Config roundtrip preserves Live Wallpaper settings
+        // Config roundtrip preserves Live Wallpaper settings including resolution preset
         let restored = LauncherConfig::deserialize(&engine.config.serialize());
         assert!(restored.live_wp_enabled);
         assert_eq!(restored.live_wp_source, 1);
         assert_eq!(restored.live_wp_fps, 30);
+        assert_eq!(restored.live_wp_res, 1);
 
         // TRIM_MEMORY_RUNNING_CRITICAL fallback pauses Live Wallpaper cleanly
         engine.update_live_wallpaper_hardware(true, "Low-RAM · 360p (1 GB)".to_string(), true, true);

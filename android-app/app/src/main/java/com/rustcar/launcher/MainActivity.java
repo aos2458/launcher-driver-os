@@ -45,8 +45,10 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
     private LauncherView launcherView;
     private LiveWallpaperHost liveWallpaperHost;
     private WallpaperProfileManager.Profile wallpaperProfile;
+    private int liveWallpaperResPreset = WallpaperProfileManager.RES_AUTO;
     private SystemBridge systemBridge;
     private AlertDialog videoProgressDialog;
+    private AlertDialog videoWarningDialog;
     private ProgressBar videoProgressBar;
     private TextView videoProgressText;
     private AtomicBoolean videoOptCancelled;
@@ -229,6 +231,7 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             videoOptCancelled.set(true);
         }
         dismissVideoProgressDialog();
+        dismissVideoWarningDialog();
         unregisterSystemReceivers();
         if (liveWallpaperHost != null) {
             liveWallpaperHost.onHostDestroy();
@@ -425,6 +428,87 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
     }
 
     private void startVideoWallpaperOptimization(final Uri uri) {
+        // First inspect source resolution & codec against MediaCodecList HW decode limits + RAM profile
+        VideoWallpaperOptimizer.inspectAsync(
+                this,
+                uri,
+                wallpaperProfile,
+                liveWallpaperResPreset,
+                new VideoWallpaperOptimizer.InspectCallback() {
+                    @Override
+                    public void onInspected(final VideoWallpaperOptimizer.VideoInspection insp) {
+                        handler.post(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            if (insp.needsSafetyWarning()) {
+                                showHardwareVideoWarningDialog(uri, insp);
+                            } else {
+                                runVideoOptimizationPipeline(uri, false);
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onError(final String message) {
+                        handler.post(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            try {
+                                Toast.makeText(MainActivity.this,
+                                        "Video check failed: " + message,
+                                        Toast.LENGTH_LONG).show();
+                            } catch (Throwable ignored) {}
+                        });
+                    }
+                });
+    }
+
+    private void showHardwareVideoWarningDialog(
+            final Uri uri, final VideoWallpaperOptimizer.VideoInspection insp) {
+        dismissVideoWarningDialog();
+        try {
+            StringBuilder msg = new StringBuilder();
+            msg.append("Selected video target (").append(insp.effW).append("x").append(insp.effH).append(") ");
+            if (insp.exceedsHwDecode && insp.lowRamRisk) {
+                msg.append("exceeds this device's hardware decoder limit (Max HW Decode: ")
+                        .append(wallpaperProfile.maxHwDecodeLabel)
+                        .append(") and Low-RAM budget.");
+            } else if (insp.exceedsHwDecode) {
+                msg.append("exceeds this device's hardware video decoder limit (Max HW Decode: ")
+                        .append(wallpaperProfile.maxHwDecodeLabel).append(").");
+            } else {
+                msg.append("may cause stutter or out-of-memory crashes on a Low-RAM (<= 1GB) head unit.");
+            }
+            msg.append("\n\nAuto-downscale to ").append(insp.safeDownscaleLabel)
+                    .append(" (Recommended) for smooth playback, or proceed at your own risk?");
+
+            AlertDialog.Builder b = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert);
+            b.setTitle("High-Resolution Video Warning");
+            b.setMessage(msg.toString());
+            b.setCancelable(true);
+            b.setPositiveButton("Auto-Downscale (" + insp.safeDownscaleLabel + ")", (dlg, w) -> {
+                dlg.dismiss();
+                runVideoOptimizationPipeline(uri, true);
+            });
+            b.setNeutralButton("Proceed Anyway", (dlg, w) -> {
+                dlg.dismiss();
+                runVideoOptimizationPipeline(uri, false);
+            });
+            b.setNegativeButton("Cancel", (dlg, w) -> dlg.dismiss());
+            videoWarningDialog = b.create();
+            videoWarningDialog.show();
+        } catch (Throwable ignored) {
+            runVideoOptimizationPipeline(uri, true);
+        }
+    }
+
+    private void dismissVideoWarningDialog() {
+        AlertDialog dlg = videoWarningDialog;
+        videoWarningDialog = null;
+        if (dlg != null) {
+            try { dlg.dismiss(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void runVideoOptimizationPipeline(final Uri uri, final boolean forceSafeDownscale) {
         if (videoOptCancelled != null) {
             videoOptCancelled.set(true);
         }
@@ -436,6 +520,8 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
                 this,
                 uri,
                 wallpaperProfile,
+                liveWallpaperResPreset,
+                forceSafeDownscale,
                 cancelFlag,
                 new VideoWallpaperOptimizer.ProgressCallback() {
                     @Override
@@ -451,7 +537,10 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
                     }
 
                     @Override
-                    public void onCompleted(final boolean trimmedTo30s) {
+                    public void onCompleted(
+                            final boolean trimmedTo30s,
+                            final boolean usedFastPath,
+                            final String resultLabel) {
                         handler.post(() -> {
                             dismissVideoProgressDialog();
                             if (isFinishing() || isDestroyed()) return;
@@ -469,13 +558,12 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
                                 launcherView.syncFromRust();
                                 launcherView.invalidate();
                             }
-                            if (trimmedTo30s) {
-                                try {
-                                    Toast.makeText(MainActivity.this,
-                                            "Video exceeded 30s · Auto-trimmed to first 30s",
-                                            Toast.LENGTH_LONG).show();
-                                } catch (Throwable ignored) {}
-                            }
+                            try {
+                                String note = "Video ready: " + resultLabel
+                                        + (usedFastPath ? " · Fast-Path" : "")
+                                        + (trimmedTo30s ? " (trimmed to 30s)" : "");
+                                Toast.makeText(MainActivity.this, note, Toast.LENGTH_LONG).show();
+                            } catch (Throwable ignored) {}
                         });
                     }
 
@@ -668,7 +756,10 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             boolean en = parts.length > 0 && "1".equals(parts[0]);
             int src = parts.length > 1 ? Integer.parseInt(parts[1]) : WallpaperProfileManager.SOURCE_SHADER;
             int fps = parts.length > 2 ? Integer.parseInt(parts[2]) : wallpaperProfile.defaultFps;
-            liveWallpaperHost.applyConfig(en, src, fps);
+            int res = parts.length > 3 ? Integer.parseInt(parts[3]) : WallpaperProfileManager.RES_AUTO;
+            liveWallpaperResPreset = Math.max(WallpaperProfileManager.RES_AUTO,
+                    Math.min(WallpaperProfileManager.RES_4K, res));
+            liveWallpaperHost.applyConfig(en, src, fps, liveWallpaperResPreset);
             if (launcherView != null) {
                 launcherView.setLiveWallpaperOpaque(liveWallpaperHost.isLiveSurfaceVisible());
                 launcherView.invalidate();

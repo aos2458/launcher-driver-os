@@ -1,5 +1,18 @@
 # Changelog
 
+## vHL7 — Flexible 360p–4K & Original Fast-Path Live Wallpaper + MediaCodecList Hardware Capability Guard (2026-12-29)
+- **Version Update (`HL7-CarStereo` & `HL7-Standard`, `versionCode 37`, tag `vHL7`):**
+  - Updated versionName to `HL7` across build scripts, OTA manifest, About screen, and Rust/Java defaults (`minSdk 25` / Android 7.1+ through Android 16).
+- **Hardware Video Decoder Detection (`WallpaperProfileManager` + `MediaCodecList`):**
+  - Queries real hardware H.264 (`video/avc`) & H.265 (`video/hevc`) decoders via `MediaCodecList(REGULAR_CODECS)` + `VideoCapabilities.isSizeSupported()` (API 29+ `isHardwareAccelerated()`; API 25–28 software-codec filter).
+  - Auto-selects optimal recommended video resolution: `360p` on Low-RAM (`<= 1200MB`), `720p` on Standard (`2–3GB`), and `1080p` on `4GB+` devices (capped by hardware decode limit), displaying live Hardware Status (`RAM Profile | Max HW Decode`) in General Settings.
+- **Flexible Video Wallpaper (`360p` – `4K 2160p` + `Original` Lossless Fast-Path):**
+  - Added 7 selectable Video Resolution presets in **Settings → General**: **`Auto`**, **`Original`**, **`360p`**, **`480p`**, **`720p`**, **`1080p`**, **`4K (2160p)`** (persisted in `car_launcher.cfg` + `SharedPreferences`).
+  - **Strict No-Upscaling:** Never upscales videos above their native source dimensions.
+  - **Instant Fast-Path for `Original` (or target == source):** Strips audio via `MediaExtractor → MediaMuxer` with ZERO video re-encoding on compatible H.264/HEVC streams, preserving 100% original quality.
+  - **Hardware Safety Warning Dialog:** Warns before processing high-res (`1080p`/`4K`/high-res `Original`) videos exceeding hardware decode capability or Low-RAM limits, offering one-tap **Auto-Downscale** to max safe resolution or **Proceed Anyway**.
+  - **Adaptive H.264 Profile/Level:** Uses Baseline L3.1 (`<= 720p`), Main L4.0 (`1080p`), and High L5.1 (`4K`) with automatic vendor OMX fallback.
+
 ## vHL6 — Ultra-Lightweight In-App Live Wallpaper (OpenGL ES 2.0 Shader + Hardware MediaCodec Video) (2026-12-29)
 - **Version Update (`HL6-CarStereo` & `HL6-Standard`, `versionCode 36`, tag `vHL6`):**
   - Updated versionName to `HL6` across build scripts, OTA manifest, About screen, and Rust/Java defaults (`minSdk 25` / Android 7.1+ through Android 16).

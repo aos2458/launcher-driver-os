@@ -127,10 +127,12 @@ pub struct LauncherConfig {
     pub custom_virt_2: i32,
     /// Standard Edition Over-Volume ceiling: 0 = Auto (per-device), 100 = Off, or 150/200/250/300/400.
     pub over_volume_max_pct: i32,
-    /// Ultra-Lightweight Live Wallpaper (HL6): default OFF (0 overhead), source 0=Shader / 1=Video, fps 0=Auto / 30 / 60.
+    /// Ultra-Lightweight Live Wallpaper (HL7): default OFF (0 overhead), source 0=Shader / 1=Video,
+    /// fps 0=Auto / 30 / 60, res 0=Auto / 1=Original / 2=360p / 3=480p / 4=720p / 5=1080p / 6=4K.
     pub live_wp_enabled: bool,
     pub live_wp_source: i32,
     pub live_wp_fps: i32,
+    pub live_wp_res: i32,
 }
 
 impl Default for LauncherConfig {
@@ -176,6 +178,7 @@ impl Default for LauncherConfig {
             live_wp_enabled: false,
             live_wp_source: 0, // 0 = Built-in GLES2 Shader, 1 = Custom Transcoded Video
             live_wp_fps: 0,    // 0 = Auto from RAM profile (30 Low-RAM / 60 Standard), 30, or 60
+            live_wp_res: 0,    // 0=Auto, 1=Original, 2=360p, 3=480p, 4=720p, 5=1080p, 6=4K
         }
     }
 }
@@ -269,6 +272,7 @@ impl LauncherConfig {
         out.push_str(&format!("live_wp_enabled={}\n", if self.live_wp_enabled { 1 } else { 0 }));
         out.push_str(&format!("live_wp_source={}\n", self.live_wp_source.clamp(0, 1)));
         out.push_str(&format!("live_wp_fps={}\n", self.live_wp_fps));
+        out.push_str(&format!("live_wp_res={}\n", self.live_wp_res.clamp(0, 6)));
 
         for (i, slot) in self.home_slots.iter().enumerate() {
             if let Some(s) = slot {
@@ -405,6 +409,11 @@ impl LauncherConfig {
                 "live_wp_fps" => {
                     if let Ok(n) = v.parse::<i32>() {
                         cfg.live_wp_fps = if n == 30 || n == 60 { n } else { 0 };
+                    }
+                }
+                "live_wp_res" => {
+                    if let Ok(n) = v.parse::<i32>() {
+                        cfg.live_wp_res = n.clamp(0, 6);
                     }
                 }
                 _ => {

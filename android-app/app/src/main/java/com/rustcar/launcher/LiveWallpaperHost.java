@@ -31,6 +31,7 @@ public final class LiveWallpaperHost extends FrameLayout {
     private boolean enabled = false;
     private int source = WallpaperProfileManager.SOURCE_SHADER;
     private int targetFps;
+    private int resPreset = WallpaperProfileManager.RES_AUTO;
     private boolean hostResumed = false;
     private boolean hostStopped = false;
     private boolean displayBlackout = false;
@@ -57,11 +58,13 @@ public final class LiveWallpaperHost extends FrameLayout {
                 && (shaderView != null || videoView != null);
     }
 
-    public void applyConfig(boolean enable, int src, int fps) {
+    public void applyConfig(boolean enable, int src, int fps, int res) {
         int clampedSrc = (src == WallpaperProfileManager.SOURCE_VIDEO)
                 ? WallpaperProfileManager.SOURCE_VIDEO
                 : WallpaperProfileManager.SOURCE_SHADER;
         int clampedFps = (fps <= 30) ? 30 : 60;
+        int clampedRes = Math.max(WallpaperProfileManager.RES_AUTO,
+                Math.min(WallpaperProfileManager.RES_4K, res));
 
         if (enable && clampedSrc == WallpaperProfileManager.SOURCE_VIDEO
                 && !WallpaperProfileManager.hasOptimizedVideo(getContext())) {
@@ -72,9 +75,10 @@ public final class LiveWallpaperHost extends FrameLayout {
         this.enabled = enable;
         this.source = clampedSrc;
         this.targetFps = clampedFps;
+        this.resPreset = clampedRes;
         this.trimFallbackActive = false;
 
-        WallpaperProfileManager.saveState(getContext(), enabled, source, targetFps);
+        WallpaperProfileManager.saveState(getContext(), enabled, source, targetFps, resPreset);
 
         if (!enabled) {
             teardownAllViews();

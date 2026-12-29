@@ -78,7 +78,7 @@ public final class LauncherView extends View {
     // Pre-allocated JNI transfer buffers (0 allocations per frame)
     private final float[] rects = new float[468];
     private final float[] fState = new float[16];
-    private final int[] iState = new int[72];
+    private final int[] iState = new int[73];
     private final float[] settingsItems = new float[240];
     private int settingsItemCount = 0;
 
@@ -3534,14 +3534,14 @@ public final class LauncherView extends View {
                 } else if (id == 210) {
                     float hdrBaseY = rTmp2.top - secBaseOff;
                     drawSettingsSectionHeader(canvas, content.left, hdrBaseY, secFontSz, "Live Wallpaper");
-                    // Right-aligned Auto-Optimize RAM Profile indicator badge
+                    // Right-aligned Hardware Status Info pill (RAM Profile + Max HW Decode resolution)
                     String ramBadge = (strSnap[37] != null && !strSnap[37].isEmpty())
                             ? strSnap[37]
-                            : (iState[70] == 1 ? "Low-RAM · 360p" : "Standard · 720p");
+                            : (iState[70] == 1 ? "Low-RAM | Max HW: 720p" : "Standard | Max HW: 4K");
                     float badgeH = Math.max(17f, secFontSz * 1.24f);
                     textPaint.setTypeface(tfBold);
-                    textPaint.setTextSize(Math.max(9.5f, secFontSz * 0.78f));
-                    float badgeW = Math.min(content.width() * 0.46f, textPaint.measureText(ramBadge) + badgeH * 1.05f);
+                    textPaint.setTextSize(Math.max(9.2f, secFontSz * 0.76f));
+                    float badgeW = Math.min(content.width() * 0.60f, textPaint.measureText(ramBadge) + badgeH * 1.05f);
                     float badgeCy = hdrBaseY - secFontSz * 0.32f;
                     rTmp3.set(content.right - badgeW, badgeCy - badgeH * 0.5f, content.right, badgeCy + badgeH * 0.5f);
                     fillPaint.setShader(null);
@@ -3698,7 +3698,7 @@ public final class LauncherView extends View {
         if (strSnap[32] != null && !strSnap[32].isEmpty()) {
             otaSb.append(strSnap[32]);
         } else {
-            otaSb.append("HL6");
+            otaSb.append("HL7");
         }
         boolean hasDsp = (iState[65] == 1 && strSnap[35] != null && !strSnap[35].isEmpty());
         float bh = Math.max(26f, cardH * (hasDsp ? 0.096f : 0.105f));
@@ -4272,7 +4272,7 @@ public final class LauncherView extends View {
             return;
         }
 
-        // 4. Display, Live Wallpaper & System Tiles (211..213, 300..307, 309, 310)
+        // 4. Display, Live Wallpaper & System Tiles (211..214, 300..307, 309, 310)
         String label;
         String badge = null;
         boolean brightBadge = false;
@@ -4283,19 +4283,22 @@ public final class LauncherView extends View {
                 label = "Source";
                 badge = (iState[68] == 1) ? "Video" : "Shader";
                 brightBadge = (iState[67] == 1);
-                showChev = true;
                 break;
             case 212:
                 label = "Video";
                 badge = (iState[71] == 1) ? "Change" : "Select";
                 brightBadge = (iState[71] == 1);
-                showChev = true;
+                break;
+            case 214:
+                label = "Res";
+                badge = WallpaperProfileManager.presetShortLabel(iState[72]);
+                brightBadge = (iState[72] == WallpaperProfileManager.RES_ORIGINAL
+                        || iState[72] >= WallpaperProfileManager.RES_1080P);
                 break;
             case 213:
                 label = "FPS";
                 badge = (iState[69] <= 30) ? "30 FPS" : "60 FPS";
                 brightBadge = true;
-                showChev = true;
                 break;
             case 300:
                 label = "Edit Home Dock";
@@ -4374,6 +4377,9 @@ public final class LauncherView extends View {
             case 212:
                 drawPlayOutlineIcon(c, icx, r.centerY(), iconSz);
                 break;
+            case 214:
+                drawSettingsTabIcon(c, 1, icx, r.centerY(), iconSz, 0xFF7CE2FF);
+                break;
             case 213:
                 drawSpeedoIcon(c, icx, r.centerY(), iconSz);
                 break;
@@ -4421,11 +4427,11 @@ public final class LauncherView extends View {
         if (badge != null) {
             float bh = r.height() * 0.49f;
             textPaint.setTypeface(tfBold);
-            textPaint.setTextSize(Math.max(10.0f, Math.min(bh * 0.54f, 16.5f * sc)));
-            float badgeCapFrac = (id == 211 || id == 212 || id == 213) ? 0.44f : 0.36f;
-            float maxBadgeW = Math.max(bh * 1.6f, r.width() * badgeCapFrac);
-            CharSequence ellB = TextUtils.ellipsize(badge, textPaint, maxBadgeW - bh * 0.48f, TextUtils.TruncateAt.END);
-            float bw = Math.max(bh * 1.60f, textPaint.measureText(ellB, 0, ellB.length()) + bh * 0.72f);
+            textPaint.setTextSize(Math.max(9.6f, Math.min(bh * 0.53f, 16.0f * sc)));
+            float badgeCapFrac = (id == 211 || id == 212 || id == 213 || id == 214) ? 0.56f : 0.36f;
+            float maxBadgeW = Math.max(bh * 1.55f, r.width() * badgeCapFrac);
+            CharSequence ellB = TextUtils.ellipsize(badge, textPaint, maxBadgeW - bh * 0.44f, TextUtils.TruncateAt.END);
+            float bw = Math.max(bh * 1.55f, textPaint.measureText(ellB, 0, ellB.length()) + bh * 0.66f);
             float bLeft = rightLimit - bw;
             rTmp3.set(bLeft, r.centerY() - bh * 0.5f, rightLimit, r.centerY() + bh * 0.5f);
             applyUnitShader(brightBadge ? settingsBlueBadgeBrightGrad : settingsBlueBadgeGrad, rTmp3);
