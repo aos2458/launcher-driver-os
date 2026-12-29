@@ -3,14 +3,14 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${OTA_REPO_SLUG:-aos2458/launcher-driver-os}"
-RELEASE_TAG="${OTA_RELEASE_TAG:-vHL7}"
+RELEASE_TAG="${OTA_RELEASE_TAG:-vHL8}"
 LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-v1.3-android7.1+.apk}"
 STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-v1.3-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-vHL7 (Car Stereo Edition): อัปเกรด Live Wallpaper รองรับความละเอียด 360p – 4K (2160p) และโหมด Original (ตามไฟล์ต้นฉบับแบบ Fast-Path ตัดเสียงไม่เข้ารหัสใหม่) พร้อมตรวจเช็คสเปคตัวถอดรหัสฮาร์ดแวร์ MediaCodecList + แจ้งเตือนหากความละเอียดเกินสเปคจอหรือ RAM <= 1GB และตัวเลือกความละเอียด Auto/Original/360p/480p/720p/1080p/4K ในการตั้งค่าทั่วไป}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-vHL7 (Standard Android Edition): อัปเกรด Live Wallpaper รองรับความละเอียด 360p – 4K (2160p) และโหมด Original (ตามไฟล์ต้นฉบับแบบ Fast-Path ตัดเสียงไม่เข้ารหัสใหม่) พร้อมตรวจเช็คสเปคฮาร์ดแวร์ MediaCodecList + แจ้งเตือนลดความละเอียดอัตโนมัติ และตัวเลือก Auto/Original/360p/480p/720p/1080p/4K ในการตั้งค่าทั่วไป}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-vHL8 (Car Stereo Edition): ย้ายการตั้งค่า Live Wallpaper ไปไว้ในแท็บ Display และตัดปุ่ม Source ออกให้ใช้จากวิดีโอโดยตรง (เลือกไฟล์วิดีโอ / ความละเอียด Auto-4K-Original / 30-60 FPS พร้อมแสดงสถานะ RAM & Max HW Decode) ทำให้หน้า General สะอาดและกดง่ายขึ้น}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-vHL8 (Standard Android Edition): ย้ายการตั้งค่า Live Wallpaper ไปไว้ในแท็บ Display และตัดปุ่ม Source ออกให้ใช้จากวิดีโอโดยตรง (เลือกไฟล์วิดีโอ / ความละเอียด Auto-4K-Original / 30-60 FPS พร้อมแสดงสถานะ RAM & Max HW Decode) ทำให้หน้า General สะอาดและกดง่ายขึ้น}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-รองรับอัปเดต OTA ผ่าน GitHub ในตัวแอพ (ตรวจ SHA-256 + อัปเดตทับได้ทันที)}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"

@@ -1,5 +1,12 @@
 # Changelog
 
+## vHL8 — Move Video-Only Live Wallpaper Controls to `Settings → Display` (2026-12-29)
+- **Moved `// Live Wallpaper (Video)` to `Settings → Display` (`HL8-CarStereo` & `HL8-Standard`, `versionCode 38`, tag `vHL8`):**
+  - Relocated all Live Wallpaper controls out of `Settings → General` into `Settings → Display` directly beneath `Custom Gallery Wallpaper` and above `Display & System` — keeping `General` clean and spacious with zero scroll across all car screens (`1024x600` to `2400x1080`).
+- **Removed `Source` Selector (Video-Only Mode):**
+  - Removed the `Source` (`Shader` / `Video`) button so Live Wallpaper exclusively uses user-selected Video (`360p`–`4K` & `Original` Fast-Path via `SurfaceView`).
+  - Tapping the **`Live Wallpaper`** switch when no video has been chosen yet immediately opens the Video File Picker; once optimized/remuxed, playback starts automatically.
+
 ## vHL7 — Flexible 360p–4K & Original Fast-Path Live Wallpaper + MediaCodecList Hardware Capability Guard (2026-12-29)
 - **Version Update (`HL7-CarStereo` & `HL7-Standard`, `versionCode 37`, tag `vHL7`):**
   - Updated versionName to `HL7` across build scripts, OTA manifest, About screen, and Rust/Java defaults (`minSdk 25` / Android 7.1+ through Android 16).

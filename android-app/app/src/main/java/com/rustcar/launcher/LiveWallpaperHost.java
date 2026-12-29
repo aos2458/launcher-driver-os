@@ -29,7 +29,7 @@ public final class LiveWallpaperHost extends FrameLayout {
     private VideoWallpaperView videoView;
 
     private boolean enabled = false;
-    private int source = WallpaperProfileManager.SOURCE_SHADER;
+    private int source = WallpaperProfileManager.SOURCE_VIDEO;
     private int targetFps;
     private int resPreset = WallpaperProfileManager.RES_AUTO;
     private boolean hostResumed = false;
@@ -59,26 +59,21 @@ public final class LiveWallpaperHost extends FrameLayout {
     }
 
     public void applyConfig(boolean enable, int src, int fps, int res) {
-        int clampedSrc = (src == WallpaperProfileManager.SOURCE_VIDEO)
-                ? WallpaperProfileManager.SOURCE_VIDEO
-                : WallpaperProfileManager.SOURCE_SHADER;
+        // Video-only Live Wallpaper (HL8+): stay cleanly detached unless an optimized video file exists
         int clampedFps = (fps <= 30) ? 30 : 60;
         int clampedRes = Math.max(WallpaperProfileManager.RES_AUTO,
                 Math.min(WallpaperProfileManager.RES_4K, res));
+        boolean hasVideo = WallpaperProfileManager.hasOptimizedVideo(getContext());
+        boolean effectiveEnable = enable && hasVideo;
 
-        if (enable && clampedSrc == WallpaperProfileManager.SOURCE_VIDEO
-                && !WallpaperProfileManager.hasOptimizedVideo(getContext())) {
-            clampedSrc = WallpaperProfileManager.SOURCE_SHADER;
-        }
-
-        boolean changed = (this.enabled != enable) || (this.source != clampedSrc) || trimFallbackActive;
-        this.enabled = enable;
-        this.source = clampedSrc;
+        boolean changed = (this.enabled != effectiveEnable) || trimFallbackActive;
+        this.enabled = effectiveEnable;
+        this.source = WallpaperProfileManager.SOURCE_VIDEO;
         this.targetFps = clampedFps;
         this.resPreset = clampedRes;
         this.trimFallbackActive = false;
 
-        WallpaperProfileManager.saveState(getContext(), enabled, source, targetFps, resPreset);
+        WallpaperProfileManager.saveState(getContext(), enabled, WallpaperProfileManager.SOURCE_VIDEO, targetFps, resPreset);
 
         if (!enabled) {
             teardownAllViews();
@@ -89,8 +84,6 @@ public final class LiveWallpaperHost extends FrameLayout {
 
         if (changed) {
             rebuildActiveLayerIfAllowed();
-        } else if (shaderView != null) {
-            shaderView.setTargetFps(targetFps);
         }
         syncPlaybackState();
     }
@@ -190,9 +183,7 @@ public final class LiveWallpaperHost extends FrameLayout {
         if (hostStopped && profile.destroyOnStop) {
             return;
         }
-        setVisibility(View.VISIBLE);
-        if (source == WallpaperProfileManager.SOURCE_VIDEO
-                && WallpaperProfileManager.hasOptimizedVideo(getContext())) {
+        if (WallpaperProfileManager.hasOptimizedVideo(getContext())) {
             destroyShaderView();
             if (videoView == null) {
                 videoView = new VideoWallpaperView(getContext());
@@ -200,16 +191,13 @@ public final class LiveWallpaperHost extends FrameLayout {
             } else {
                 videoView.exitStaticFallback();
             }
+            setVisibility(View.VISIBLE);
+            notifyVisibility(true);
         } else {
-            destroyVideoView();
-            if (shaderView == null) {
-                shaderView = new ProceduralShaderWallpaperView(getContext(), profile, targetFps);
-                addView(shaderView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-            } else {
-                shaderView.setTargetFps(targetFps);
-            }
+            teardownAllViews();
+            setVisibility(View.GONE);
+            notifyVisibility(false);
         }
-        notifyVisibility(true);
     }
 
     private void syncPlaybackState() {

@@ -3531,9 +3531,15 @@ public final class LauncherView extends View {
                 if (id == 100) {
                     float hdr1Cy = (content.top + rTmp2.top - Math.max(5f, ch * 0.012f)) * 0.5f;
                     drawSettingsSectionHeader(canvas, content.left, hdr1Cy + secFontSz * 0.34f, secFontSz, "Appearance & Wallpaper");
+                } else if (id == 200) {
+                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Automation & Apps");
+                }
+            } else if (activeTab == 1) {
+                if (id == 100) {
+                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Appearance & Wallpaper");
                 } else if (id == 210) {
                     float hdrBaseY = rTmp2.top - secBaseOff;
-                    drawSettingsSectionHeader(canvas, content.left, hdrBaseY, secFontSz, "Live Wallpaper");
+                    drawSettingsSectionHeader(canvas, content.left, hdrBaseY, secFontSz, "Live Wallpaper (Video)");
                     // Right-aligned Hardware Status Info pill (RAM Profile + Max HW Decode resolution)
                     String ramBadge = (strSnap[37] != null && !strSnap[37].isEmpty())
                             ? strSnap[37]
@@ -3541,7 +3547,7 @@ public final class LauncherView extends View {
                     float badgeH = Math.max(17f, secFontSz * 1.24f);
                     textPaint.setTypeface(tfBold);
                     textPaint.setTextSize(Math.max(9.2f, secFontSz * 0.76f));
-                    float badgeW = Math.min(content.width() * 0.60f, textPaint.measureText(ramBadge) + badgeH * 1.05f);
+                    float badgeW = Math.min(content.width() * 0.58f, textPaint.measureText(ramBadge) + badgeH * 1.05f);
                     float badgeCy = hdrBaseY - secFontSz * 0.32f;
                     rTmp3.set(content.right - badgeW, badgeCy - badgeH * 0.5f, content.right, badgeCy + badgeH * 0.5f);
                     fillPaint.setShader(null);
@@ -3556,12 +3562,6 @@ public final class LauncherView extends View {
                     CharSequence ellRam = TextUtils.ellipsize(ramBadge, textPaint, badgeW - badgeH * 0.55f, TextUtils.TruncateAt.END);
                     canvasDrawCenteredText(canvas, ellRam.toString(), rTmp3.centerX(), rTmp3.centerY());
                     textPaint.setTypeface(tfRegular);
-                } else if (id == 200) {
-                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Automation & Apps");
-                }
-            } else if (activeTab == 1) {
-                if (id == 100) {
-                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Appearance & Wallpaper");
                 } else if (id == 300) {
                     drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Display & System");
                 }
@@ -3698,7 +3698,7 @@ public final class LauncherView extends View {
         if (strSnap[32] != null && !strSnap[32].isEmpty()) {
             otaSb.append(strSnap[32]);
         } else {
-            otaSb.append("HL7");
+            otaSb.append("HL8");
         }
         boolean hasDsp = (iState[65] == 1 && strSnap[35] != null && !strSnap[35].isEmpty());
         float bh = Math.max(26f, cardH * (hasDsp ? 0.096f : 0.105f));
@@ -4272,18 +4272,13 @@ public final class LauncherView extends View {
             return;
         }
 
-        // 4. Display, Live Wallpaper & System Tiles (211..214, 300..307, 309, 310)
+        // 4. Display, Video Live Wallpaper & System Tiles (212..214, 300..307, 309, 310)
         String label;
         String badge = null;
         boolean brightBadge = false;
         boolean showChev = false;
         boolean danger = false;
         switch (id) {
-            case 211:
-                label = "Source";
-                badge = (iState[68] == 1) ? "Video" : "Shader";
-                brightBadge = (iState[67] == 1);
-                break;
             case 212:
                 label = "Video";
                 badge = (iState[71] == 1) ? "Change" : "Select";
@@ -4371,9 +4366,6 @@ public final class LauncherView extends View {
         float tilePad = Math.max(10f, r.height() * 0.24f);
         float icx = r.left + tilePad + iconSz * 0.44f;
         switch (id) {
-            case 211:
-                drawSettingsTabIcon(c, 1, icx, r.centerY(), iconSz, 0xFF66CCFF);
-                break;
             case 212:
                 drawPlayOutlineIcon(c, icx, r.centerY(), iconSz);
                 break;

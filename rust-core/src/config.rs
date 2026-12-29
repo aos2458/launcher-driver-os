@@ -127,7 +127,7 @@ pub struct LauncherConfig {
     pub custom_virt_2: i32,
     /// Standard Edition Over-Volume ceiling: 0 = Auto (per-device), 100 = Off, or 150/200/250/300/400.
     pub over_volume_max_pct: i32,
-    /// Ultra-Lightweight Live Wallpaper (HL7): default OFF (0 overhead), source 0=Shader / 1=Video,
+    /// Ultra-Lightweight Video Live Wallpaper (HL8): default OFF (0 overhead), video-only,
     /// fps 0=Auto / 30 / 60, res 0=Auto / 1=Original / 2=360p / 3=480p / 4=720p / 5=1080p / 6=4K.
     pub live_wp_enabled: bool,
     pub live_wp_source: i32,
@@ -176,7 +176,7 @@ impl Default for LauncherConfig {
             custom_virt_2: 0,
             over_volume_max_pct: 0, // Auto per-model ceiling
             live_wp_enabled: false,
-            live_wp_source: 0, // 0 = Built-in GLES2 Shader, 1 = Custom Transcoded Video
+            live_wp_source: 1, // Video-only Live Wallpaper
             live_wp_fps: 0,    // 0 = Auto from RAM profile (30 Low-RAM / 60 Standard), 30, or 60
             live_wp_res: 0,    // 0=Auto, 1=Original, 2=360p, 3=480p, 4=720p, 5=1080p, 6=4K
         }
@@ -402,9 +402,9 @@ impl LauncherConfig {
                 }
                 "live_wp_enabled" => cfg.live_wp_enabled = v == "1",
                 "live_wp_source" => {
-                    if let Ok(n) = v.parse::<i32>() {
-                        cfg.live_wp_source = n.clamp(0, 1);
-                    }
+                    // Video-only mode in HL8+
+                    let _ = v;
+                    cfg.live_wp_source = 1;
                 }
                 "live_wp_fps" => {
                     if let Ok(n) = v.parse::<i32>() {

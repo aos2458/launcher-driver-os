@@ -122,7 +122,7 @@ impl Default for OtaState {
         Self {
             status: ota_status::IDLE,
             progress: 0,
-            current_version: "HL7".to_string(),
+            current_version: "HL8".to_string(),
             latest_version: String::new(),
             message: "GitHub OTA · Tap to check".to_string(),
         }
@@ -1510,23 +1510,22 @@ impl LauncherEngine {
 
         match self.settings_tab {
             0 => {
-                // === TAB 0: GENERAL (Appearance & Wallpaper + Live Wallpaper + Automation & Apps + GitHub OTA) ===
-                let sec1_hdr_0 = (h * 0.095).max(37.0).min(h * 0.114);
-                let gal_gap = (h * 0.010).max(4.0);
-                let gal_h = (sec1_hdr_0 - gal_gap).max(32.5).min(sec1_hdr_0 - 2.0);
+                // === TAB 0: GENERAL (Appearance & Wallpaper + Automation & Apps + GitHub OTA) ===
+                let sec1_hdr_0 = (h * 0.098).max(38.0).min(h * 0.118);
+                let gal_gap = (h * 0.012).max(5.0);
+                let gal_h = (sec1_hdr_0 - gal_gap).max(32.0).min(sec1_hdr_0 - 2.0);
                 let gal_w_min = (gal_h * 3.6).min(c.w * 0.34);
                 let gal_w_max = (gal_h * 5.2).min(c.w * 0.34).max(gal_w_min);
                 let gal_w = (c.w * 0.25).max(gal_w_min).min(gal_w_max);
-                let gal_y = y + ((sec1_hdr_0 - gal_h - gal_gap * 0.5).max(0.0) * 0.5);
-                let wp_h_0 = h * 0.158;
-                let sw_h_0 = h * 0.058;
-                let gap_y_0 = (h * 0.015).max(5.0);
-                let sec_gap_0 = h * 0.022;
-                let sec_hdr_0 = h * 0.042;
-                let lw_h_0 = h * 0.105;
-                let row_h_0 = h * 0.102;
-                let ota_gap_0 = h * 0.022;
-                let ota_h_0 = h * 0.128;
+                let gal_y = y + ((sec1_hdr_0 - gal_h - gal_gap * 0.6).max(0.0) * 0.5);
+                let wp_h_0 = h * 0.228;
+                let sw_h_0 = h * 0.082;
+                let gap_y_0 = (h * 0.020).max(6.0);
+                let sec_gap_0 = h * 0.036;
+                let sec_hdr_0 = h * 0.050;
+                let row_h_0 = h * 0.116;
+                let ota_gap_0 = h * 0.040;
+                let ota_h_0 = h * 0.146;
 
                 items.push(SettingsHitItem {
                     id: settings_id::BG_GALLERY,
@@ -1566,33 +1565,7 @@ impl LauncherEngine {
                 }
                 y += sw_h_0 + sec_gap_0 + sec_hdr_0;
 
-                // Section 2: Live Wallpaper (Master Toggle, Source Shader/Video, Video Picker, Resolution Auto..4K, FPS 30/60)
-                let lw_gap = (c.w * 0.011).max(6.0);
-                let lw_avail = c.w - lw_gap * 4.0;
-                let lw_weights = [0.275_f32, 0.195, 0.175, 0.185, 0.170];
-                let lw_ids = [
-                    settings_id::TOGGLE_LIVE_WP,
-                    settings_id::CYCLE_LIVE_WP_SOURCE,
-                    settings_id::PICK_LIVE_WP_VIDEO,
-                    settings_id::CYCLE_LIVE_WP_RES,
-                    settings_id::CYCLE_LIVE_WP_FPS,
-                ];
-                let mut lwx = c.x;
-                for i in 0..5 {
-                    let w_i = if i == 4 {
-                        (c.right() - lwx).max(68.0)
-                    } else {
-                        lw_avail * lw_weights[i]
-                    };
-                    items.push(SettingsHitItem {
-                        id: lw_ids[i],
-                        rect: Rect::new(lwx, y, w_i, lw_h_0),
-                    });
-                    lwx += w_i + lw_gap;
-                }
-                y += lw_h_0 + sec_gap_0 + sec_hdr_0;
-
-                // Section 3: Automation & Apps
+                // Section 2: Automation & Apps
                 // Row 1: 3 equal-width switch cards (Auto-Open DSP, Auto-Open Map, Auto Check Update)
                 let auto_gap = (c.w * 0.014).max(8.0);
                 let third_w = (c.w - auto_gap * 2.0) / 3.0;
@@ -1654,14 +1627,15 @@ impl LauncherEngine {
                 y += ota_h_0;
             }
             1 => {
-                // === TAB 1: DISPLAY (Appearance & Wallpaper + Custom Gallery + Full 2x4 Display & System Grid) ===
-                let wp_h_1 = h * 0.205;
-                let sw_h_1 = h * 0.072;
-                let gap_y_1 = (h * 0.020).max(6.0);
-                let gal_h_1 = h * 0.126;
-                let sec_gap_1 = h * 0.032;
-                let sec_hdr_1 = h * 0.048;
-                let row_h_1 = h * 0.126;
+                // === TAB 1: DISPLAY (Appearance & Wallpaper + Custom Gallery + Video Live Wallpaper + 2x4 Display & System) ===
+                let wp_h_1 = h * 0.158;
+                let sw_h_1 = h * 0.058;
+                let gap_y_1 = (h * 0.015).max(5.0);
+                let gal_h_1 = h * 0.118;
+                let sec_gap_1 = h * 0.024;
+                let sec_hdr_1 = h * 0.042;
+                let lw_h_1 = h * 0.108;
+                let row_h_1 = h * 0.105;
 
                 y += sec1_hdr;
                 let card_w = (c.w - gap_x * 5.0) / 6.0;
@@ -1696,7 +1670,32 @@ impl LauncherEngine {
                 });
                 y += gal_h_1 + sec_gap_1 + sec_hdr_1;
 
-                // Section 2: Display & System (2 rows x 4 proportional columns moved cleanly from General tab)
+                // Section 2: Video Live Wallpaper (Master Toggle, Video Picker, Resolution Auto..4K, FPS 30/60)
+                let lw_gap = (c.w * 0.012).max(7.0);
+                let lw_avail = c.w - lw_gap * 3.0;
+                let lw_weights = [0.34_f32, 0.24, 0.22, 0.20];
+                let lw_ids = [
+                    settings_id::TOGGLE_LIVE_WP,
+                    settings_id::PICK_LIVE_WP_VIDEO,
+                    settings_id::CYCLE_LIVE_WP_RES,
+                    settings_id::CYCLE_LIVE_WP_FPS,
+                ];
+                let mut lwx = c.x;
+                for i in 0..4 {
+                    let w_i = if i == 3 {
+                        (c.right() - lwx).max(72.0)
+                    } else {
+                        lw_avail * lw_weights[i]
+                    };
+                    items.push(SettingsHitItem {
+                        id: lw_ids[i],
+                        rect: Rect::new(lwx, y, w_i, lw_h_1),
+                    });
+                    lwx += w_i + lw_gap;
+                }
+                y += lw_h_1 + sec_gap_1 + sec_hdr_1;
+
+                // Section 3: Display & System (2 rows x 4 proportional columns)
                 let d_gap = (c.w * 0.0116).max(7.0);
                 let d_avail = c.w - d_gap * 3.0;
                 let d_weights = [0.276_f32, 0.244, 0.238, 0.242];
@@ -2194,39 +2193,24 @@ impl LauncherEngine {
                 self.show_toast("Background color updated");
             }
             settings_id::TOGGLE_LIVE_WP => {
-                self.config.live_wp_enabled = !self.config.live_wp_enabled;
                 self.live_wp_trim_fallback = false;
-                if self.config.live_wp_enabled && self.config.live_wp_source == 1 && !self.live_wp_has_video {
-                    self.config.live_wp_source = 0;
-                }
-                self.save_config();
-                self.emit_live_wallpaper_state();
-                if self.config.live_wp_enabled {
-                    let src = if self.config.live_wp_source == 1 { "Custom Video" } else { "Built-in Shader" };
-                    self.show_toast(format!("Live Wallpaper: ON ({} · {} FPS)", src, self.effective_live_wp_fps()));
+                if !self.config.live_wp_enabled && !self.live_wp_has_video {
+                    // Video-only mode: open video picker directly if no video has been selected yet
+                    self.push_action(action_kind::PICK_LIVE_VIDEO, String::new());
+                    self.show_toast("Select a video for Live Wallpaper...");
                 } else {
-                    self.show_toast("Live Wallpaper: OFF (Static Wallpaper)");
-                }
-            }
-            settings_id::CYCLE_LIVE_WP_SOURCE => {
-                self.live_wp_trim_fallback = false;
-                if self.config.live_wp_source == 0 {
-                    if self.live_wp_has_video {
-                        self.config.live_wp_source = 1;
-                        self.config.live_wp_enabled = true;
-                        self.save_config();
-                        self.emit_live_wallpaper_state();
-                        self.show_toast("Live Wallpaper Source: Custom Video");
-                    } else {
-                        self.push_action(action_kind::PICK_LIVE_VIDEO, String::new());
-                        self.show_toast("Select a video (max 30s) to optimize...");
-                    }
-                } else {
-                    self.config.live_wp_source = 0;
-                    self.config.live_wp_enabled = true;
+                    self.config.live_wp_enabled = !self.config.live_wp_enabled;
+                    self.config.live_wp_source = 1;
                     self.save_config();
                     self.emit_live_wallpaper_state();
-                    self.show_toast("Live Wallpaper Source: Built-in Shader");
+                    if self.config.live_wp_enabled {
+                        self.show_toast(format!(
+                            "Live Wallpaper: ON (Video · {} FPS)",
+                            self.effective_live_wp_fps()
+                        ));
+                    } else {
+                        self.show_toast("Live Wallpaper: OFF (Static Wallpaper)");
+                    }
                 }
             }
             settings_id::PICK_LIVE_WP_VIDEO => {
@@ -2414,7 +2398,7 @@ impl LauncherEngine {
                 self.config.auto_launch_map = false;
                 self.config.auto_check_ota = true;
                 self.config.live_wp_enabled = false;
-                self.config.live_wp_source = 0;
+                self.config.live_wp_source = 1;
                 self.config.live_wp_fps = 0;
                 self.config.live_wp_res = 0;
                 self.live_wp_trim_fallback = false;
@@ -2521,11 +2505,10 @@ impl LauncherEngine {
     }
 
     pub fn emit_live_wallpaper_state(&mut self) {
-        let active = self.config.live_wp_enabled && !self.live_wp_trim_fallback;
+        let active = self.config.live_wp_enabled && self.live_wp_has_video && !self.live_wp_trim_fallback;
         let payload = format!(
-            "{}|{}|{}|{}",
+            "{}|1|{}|{}",
             if active { 1 } else { 0 },
-            self.config.live_wp_source.clamp(0, 1),
             self.effective_live_wp_fps(),
             self.config.live_wp_res.clamp(0, 6)
         );
@@ -2545,8 +2528,8 @@ impl LauncherEngine {
         }
         self.live_wp_has_video = has_video;
         self.live_wp_trim_fallback = trim_fallback;
-        if self.config.live_wp_enabled && self.config.live_wp_source == 1 && !has_video {
-            self.config.live_wp_source = 0;
+        if self.config.live_wp_enabled && !has_video {
+            self.config.live_wp_enabled = false;
         }
         if trim_fallback && self.config.live_wp_enabled {
             self.show_toast("Low RAM: Live Wallpaper paused (Static fallback)");
