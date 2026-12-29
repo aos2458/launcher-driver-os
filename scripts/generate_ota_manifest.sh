@@ -3,14 +3,14 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${OTA_REPO_SLUG:-aos2458/launcher-driver-os}"
-RELEASE_TAG="${OTA_RELEASE_TAG:-v1.3.5-H4}"
+RELEASE_TAG="${OTA_RELEASE_TAG:-v1.3.5-H5}"
 LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-v1.3-android7.1+.apk}"
 STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-v1.3-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-v1.3.5 H4 (Car Stereo Edition): เอาปุ่ม Open DSP / EQ ในหน้า Equalizer ออก และเปลี่ยนให้กดที่โลโก้แอพ EQ ด้านซ้ายเพื่อเปิดแอพ EQ ที่เลือกไว้ได้โดยตรง (จัดหน้าส่วนหัวสะอาดและกดง่ายขึ้น)}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-v1.3.5 H4 (Standard Android Edition): เอาปุ่ม Open DSP / EQ ในหน้า Equalizer ออก และเปลี่ยนให้กดที่โลโก้แอพ EQ ด้านซ้ายเพื่อเปิดแอพ EQ ที่เลือกไว้ได้โดยตรง (จัดหน้าส่วนหัวสะอาดและกดง่ายขึ้น)}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-v1.3.5 H5 (Car Stereo Edition): เพิ่มสวิตช์เปิด-ปิด Auto Check Update ในการตั้งค่าทั่วไป + ระบบเช็คอัปเดตอัตโนมัติแบบ Zero-Body HEAD ทุก 60 วินาที (~0.35 KB/ครั้ง กินเน็ตและ CPU น้อยที่สุด หยุดเช็คทันทีเมื่อดับจอ/พักเครื่องหรือพบอัปเดตแล้ว เปลี่ยนไอคอน Settings เป็น Update ● อัตโนมัติ)}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-v1.3.5 H5 (Standard Android Edition): เพิ่มสวิตช์เปิด-ปิด Auto Check Update ในการตั้งค่าทั่วไป + ระบบเช็คอัปเดตอัตโนมัติแบบ Zero-Body HEAD ทุก 60 วินาที (~0.35 KB/ครั้ง กินเน็ตและ CPU น้อยที่สุด หยุดเช็คทันทีเมื่อดับจอ/พักเครื่องหรือพบอัปเดตแล้ว เปลี่ยนไอคอน Settings เป็น Update ● อัตโนมัติ)}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-รองรับอัปเดต OTA ผ่าน GitHub ในตัวแอพ (ตรวจ SHA-256 + อัปเดตทับได้ทันที)}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"

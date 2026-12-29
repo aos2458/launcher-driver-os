@@ -78,7 +78,7 @@ public final class LauncherView extends View {
     // Pre-allocated JNI transfer buffers (0 allocations per frame)
     private final float[] rects = new float[468];
     private final float[] fState = new float[16];
-    private final int[] iState = new int[66];
+    private final int[] iState = new int[67];
     private final float[] settingsItems = new float[240];
     private int settingsItemCount = 0;
 
@@ -3663,7 +3663,7 @@ public final class LauncherView extends View {
         if (strSnap[32] != null && !strSnap[32].isEmpty()) {
             otaSb.append(strSnap[32]);
         } else {
-            otaSb.append("1.3.5 H4");
+            otaSb.append("1.3.5 H5");
         }
         boolean hasDsp = (iState[65] == 1 && strSnap[35] != null && !strSnap[35].isEmpty());
         float bh = Math.max(26f, cardH * (hasDsp ? 0.096f : 0.105f));
@@ -3925,12 +3925,21 @@ public final class LauncherView extends View {
         float txtSz = Math.max(12f, Math.min(r.height() * 0.315f, 19.5f * sc));
         float iconSz = Math.max(16f, Math.min(r.height() * 0.45f, 28f * sc));
 
-        // 1. Toggle Switch Cards (Auto-Open DSP, Auto-Open Map, Built-in Equalizer ON/OFF)
-        if (id == 200 || id == 202 || id == 207) {
+        // 1. Toggle Switch Cards (Auto-Open DSP, Auto-Open Map, Built-in Equalizer ON/OFF, Auto Check Update)
+        if (id == 200 || id == 202 || id == 207 || id == 209) {
             boolean on = (id == 207) ? (iState[64] == 1)
-                    : ((id == 200) ? (iState[15] == 1) : (iState[16] == 1));
-            String title = (id == 207) ? "Built-in Equalizer"
-                    : ((id == 200) ? "Auto-Open DSP (Page 2)" : "Auto-Open Map (Page 3)");
+                    : ((id == 209) ? (iState[66] == 1)
+                    : ((id == 200) ? (iState[15] == 1) : (iState[16] == 1)));
+            String title;
+            if (id == 207) {
+                title = "Built-in Equalizer";
+            } else if (id == 209) {
+                title = "Auto Check Update";
+            } else if (id == 200) {
+                title = (activeTab == 0) ? "Auto-Open DSP" : "Auto-Open DSP (Page 2)";
+            } else {
+                title = (activeTab == 0) ? "Auto-Open Map" : "Auto-Open Map (Page 3)";
+            }
 
             applyUnitShader(settingsCardGrad, r);
             c.drawRoundRect(r, rad, rad, fillPaint);
@@ -3940,9 +3949,10 @@ public final class LauncherView extends View {
             strokePaint.setStrokeWidth(Math.max(1.05f, 1.15f * sc));
             c.drawRoundRect(r, rad, rad, strokePaint);
 
-            // Left icon (EQ sliders for Equalizer ON/OFF, Speedometer for DSP, Map Pin for Map)
+            // Left icon (EQ sliders for Equalizer ON/OFF, OTA sync for Auto Update, Speedo for DSP, Map Pin for Map)
             float icx = r.left + padX + iconSz * 0.45f;
             if (id == 207) drawEqSlidersIcon(c, icx, r.centerY(), iconSz);
+            else if (id == 209) drawOtaSyncIcon(c, icx, r.centerY(), iconSz, on ? 0xFF76D4FF : 0xFFA0B2C8);
             else if (id == 200) drawSpeedoIcon(c, icx, r.centerY(), iconSz);
             else drawMapPinRingIcon(c, icx, r.centerY(), iconSz);
 
@@ -3977,12 +3987,17 @@ public final class LauncherView extends View {
             fillPaint.setColor(on ? 0xFFFFFFFF : 0xB8B8C6DA);
             c.drawCircle(knobCx, r.centerY(), knobR, fillPaint);
 
-            float txtLeft = icx + iconSz * 0.52f + Math.max(8f, padX * 0.65f);
-            float avail = Math.max(40f, swLeft - txtLeft - padX * 0.5f);
+            float txtLeft = icx + iconSz * 0.52f + Math.max(7f, padX * 0.55f);
+            float avail = Math.max(40f, swLeft - txtLeft - padX * 0.45f);
             textPaint.setTypeface(tfRegular);
             textPaint.setTextAlign(Paint.Align.LEFT);
             textPaint.setColor(0xFFEEF3FA);
-            textPaint.setTextSize(txtSz);
+            float fitSz = txtSz;
+            textPaint.setTextSize(fitSz);
+            while (fitSz > 10.2f && textPaint.measureText(title) > avail) {
+                fitSz -= 0.4f;
+                textPaint.setTextSize(fitSz);
+            }
             CharSequence ell = TextUtils.ellipsize(title, textPaint, avail, TextUtils.TruncateAt.END);
             canvasDrawCenteredText(c, ell.toString(), txtLeft, r.centerY());
             return;

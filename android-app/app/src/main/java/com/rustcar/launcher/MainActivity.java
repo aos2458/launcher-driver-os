@@ -117,6 +117,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         super.onResume();
         NativeBridge.nativeWakeScreen();
         applyDisplayBlackout(false);
+        if (launcherView != null) {
+            launcherView.drainRustActions();
+        }
         if (systemBridge != null) {
             systemBridge.resume();
             systemBridge.onActivityResumedOta(this);
@@ -411,6 +414,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
                 try {
                     systemBridge.setOverVolumeMaxPct(Integer.parseInt(arg));
                 } catch (Throwable ignored) {}
+                break;
+            case NativeBridge.ACTION_SET_AUTO_OTA:
+                systemBridge.setAutoCheckOtaEnabled("1".equals(arg));
                 break;
             default:
                 break;

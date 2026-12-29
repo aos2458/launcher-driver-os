@@ -130,13 +130,21 @@ public final class SystemBridge {
     private final LocalDeviceTelemetry localTelemetry;
     private final OverVolumeController overVolume;
     private final GitHubOtaUpdater otaUpdater;
-    private static final long OTA_POLL_INTERVAL_MS = 3L * 60L * 1000L;
+    // Ultra-low-resource 60s zero-body HEAD probe (~350 bytes/min = ~21 KB/hr; 0% CPU when paused/sleep/update found)
+    private static final long OTA_POLL_INTERVAL_MS = 60_000L;
+    private volatile boolean autoCheckOtaEnabled = true;
     private final Runnable otaAutoCheckRunnable = new Runnable() {
         @Override
         public void run() {
-            if (isResumed && !displayBlackout && isDeviceScreenInteractive()) {
-                otaUpdater.checkQuietlyIfDue();
-                mainHandler.removeCallbacks(this);
+            if (!autoCheckOtaEnabled || !isResumed || displayBlackout || !isDeviceScreenInteractive()) {
+                return;
+            }
+            if (otaUpdater.isUpdateAlreadyDetected()) {
+                return;
+            }
+            otaUpdater.checkQuietlyIfDue();
+            mainHandler.removeCallbacks(this);
+            if (autoCheckOtaEnabled && !otaUpdater.isUpdateAlreadyDetected()) {
                 mainHandler.postDelayed(this, OTA_POLL_INTERVAL_MS);
             }
         }
@@ -682,8 +690,7 @@ public final class SystemBridge {
                         if (!weatherSyncedOnce || lastWeatherFetchMs == 0L || elapsed >= WEATHER_SYNC_INTERVAL_MS) {
                             refreshWeatherAsync(false);
                         }
-                        mainHandler.removeCallbacks(otaAutoCheckRunnable);
-                        mainHandler.postDelayed(otaAutoCheckRunnable, 2_000L);
+                        scheduleOtaAutoCheck(1_500L);
                     }
                 }
             };
@@ -904,8 +911,7 @@ public final class SystemBridge {
         startWeatherSync(true);
         syncVolumeToRust(false);
         otaUpdater.pushCurrentState();
-        mainHandler.removeCallbacks(otaAutoCheckRunnable);
-        mainHandler.postDelayed(otaAutoCheckRunnable, 2_000L);
+        scheduleOtaAutoCheck(1_500L);
     }
 
     public void resume() {
@@ -941,8 +947,30 @@ public final class SystemBridge {
                     || (System.currentTimeMillis() - lastWeatherFetchMs) >= WEATHER_SYNC_INTERVAL_MS) {
                 refreshWeatherAsync(false);
             }
-            mainHandler.removeCallbacks(otaAutoCheckRunnable);
-            mainHandler.postDelayed(otaAutoCheckRunnable, 2_000L);
+            scheduleOtaAutoCheck(1_500L);
+        }
+    }
+
+    public void setAutoCheckOtaEnabled(boolean enabled) {
+        boolean turnedOn = (!autoCheckOtaEnabled && enabled);
+        autoCheckOtaEnabled = enabled;
+        mainHandler.removeCallbacks(otaAutoCheckRunnable);
+        if (enabled && isResumed && !displayBlackout && isDeviceScreenInteractive()
+                && !otaUpdater.isUpdateAlreadyDetected()) {
+            if (turnedOn) {
+                otaUpdater.checkQuietlyIfDue(true);
+                mainHandler.postDelayed(otaAutoCheckRunnable, OTA_POLL_INTERVAL_MS);
+            } else {
+                mainHandler.postDelayed(otaAutoCheckRunnable, 1_500L);
+            }
+        }
+    }
+
+    private void scheduleOtaAutoCheck(long delayMs) {
+        mainHandler.removeCallbacks(otaAutoCheckRunnable);
+        if (autoCheckOtaEnabled && isResumed && !displayBlackout && isDeviceScreenInteractive()
+                && !otaUpdater.isUpdateAlreadyDetected()) {
+            mainHandler.postDelayed(otaAutoCheckRunnable, delayMs);
         }
     }
 
@@ -1065,8 +1093,7 @@ public final class SystemBridge {
             pushCurrentMediaState();
             refreshBluetoothAsync();
             refreshWifiAsync();
-            mainHandler.removeCallbacks(otaAutoCheckRunnable);
-            mainHandler.postDelayed(otaAutoCheckRunnable, 2_000L);
+            scheduleOtaAutoCheck(1_500L);
         }
     }
 
@@ -3597,6 +3624,7 @@ public final class SystemBridge {
 
     private void onPowerOrScreenOff() {
         mainHandler.removeCallbacks(mediaProgressTicker);
+        mainHandler.removeCallbacks(otaAutoCheckRunnable);
         carStereoBridge.onLauncherPause();
         stopWeatherSync();
         pauseLocationUpdates();
@@ -3616,6 +3644,7 @@ public final class SystemBridge {
         if (isResumed) {
             refreshMediaController();
             refreshWifiAsync();
+            scheduleOtaAutoCheck(1_500L);
         }
     }
 

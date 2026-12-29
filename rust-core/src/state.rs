@@ -93,6 +93,7 @@ pub mod action_kind {
     pub const OPEN_WIFI: i32 = 24;
     pub const OTA_ACTION: i32 = 25;
     pub const SET_OVER_VOLUME_MAX: i32 = 26;
+    pub const SET_AUTO_OTA: i32 = 27;
 }
 
 pub mod ota_status {
@@ -119,7 +120,7 @@ impl Default for OtaState {
         Self {
             status: ota_status::IDLE,
             progress: 0,
-            current_version: "1.3.5 H4".to_string(),
+            current_version: "1.3.5 H5".to_string(),
             latest_version: String::new(),
             message: "GitHub OTA · Tap to check".to_string(),
         }
@@ -352,6 +353,7 @@ pub mod settings_id {
     pub const LAUNCH_WAVELET_EQ: i32 = 206;
     pub const TOGGLE_EQ_ENABLED: i32 = 207;
     pub const DETECTED_DSP_CARD: i32 = 208;
+    pub const TOGGLE_AUTO_OTA: i32 = 209;
 
     pub const EDIT_HOME_GRID: i32 = 300;
     pub const EDIT_PAGE3_GRID: i32 = 301;
@@ -479,9 +481,13 @@ impl LauncherEngine {
             pressed_sidebar: -1,
             actions: VecDeque::with_capacity(8),
         };
-        // Trigger initial background build (Pure Black #000000 on first launch!) and apply persisted EQ
+        // Trigger initial background build (Pure Black #000000 on first launch!), EQ state, and Auto-OTA setting
         engine.push_action(action_kind::REBUILD_BG, String::new());
         engine.emit_apply_eq();
+        engine.push_action(
+            action_kind::SET_AUTO_OTA,
+            if engine.config.auto_check_ota { "1".to_string() } else { "0".to_string() },
+        );
         engine
     }
 
@@ -1539,16 +1545,25 @@ impl LauncherEngine {
                 y += sw_h_0 + sec_gap_0 + sec_hdr_0;
 
                 // Section 2: Automation & Apps
-                // Row 1: 2 equal-width switch cards (Auto-Open DSP, Auto-Open Map)
-                let auto_gap = (c.w * 0.019).max(10.0);
-                let half_w = (c.w - auto_gap) * 0.5;
+                // Row 1: 3 equal-width switch cards (Auto-Open DSP, Auto-Open Map, Auto Check Update)
+                let auto_gap = (c.w * 0.014).max(8.0);
+                let third_w = (c.w - auto_gap * 2.0) / 3.0;
                 items.push(SettingsHitItem {
                     id: settings_id::TOGGLE_AUTO_DSP,
-                    rect: Rect::new(c.x, y, half_w, row_h_0),
+                    rect: Rect::new(c.x, y, third_w, row_h_0),
                 });
                 items.push(SettingsHitItem {
                     id: settings_id::TOGGLE_AUTO_MAP,
-                    rect: Rect::new(c.x + half_w + auto_gap, y, half_w, row_h_0),
+                    rect: Rect::new(c.x + third_w + auto_gap, y, third_w, row_h_0),
+                });
+                items.push(SettingsHitItem {
+                    id: settings_id::TOGGLE_AUTO_OTA,
+                    rect: Rect::new(
+                        c.x + (third_w + auto_gap) * 2.0,
+                        y,
+                        (c.right() - (c.x + (third_w + auto_gap) * 2.0)).max(80.0),
+                        row_h_0,
+                    ),
                 });
                 y += row_h_0 + gap_y_0;
 
@@ -2139,6 +2154,19 @@ impl LauncherEngine {
                 self.config.auto_launch_map = !self.config.auto_launch_map;
                 self.save_config();
             }
+            settings_id::TOGGLE_AUTO_OTA => {
+                self.config.auto_check_ota = !self.config.auto_check_ota;
+                self.save_config();
+                self.push_action(
+                    action_kind::SET_AUTO_OTA,
+                    if self.config.auto_check_ota { "1".to_string() } else { "0".to_string() },
+                );
+                self.show_toast(if self.config.auto_check_ota {
+                    "Auto Check Update: ON (Every 60s · Low Data)"
+                } else {
+                    "Auto Check Update: OFF"
+                });
+            }
             settings_id::PICK_MAP_APP => {
                 self.open_overlay(Overlay::AppPicker(PickerTarget::MapApp));
             }
@@ -2259,6 +2287,7 @@ impl LauncherEngine {
                 self.config.bg_image_path.clear();
                 self.config.auto_launch_dsp = false;
                 self.config.auto_launch_map = false;
+                self.config.auto_check_ota = true;
                 self.config.use_24h = true;
                 self.config.use_celsius = true;
                 self.config.over_volume_max_pct = 0;
@@ -2277,6 +2306,7 @@ impl LauncherEngine {
                 self.save_config();
                 self.push_action(action_kind::REBUILD_BG, String::new());
                 self.emit_apply_eq();
+                self.push_action(action_kind::SET_AUTO_OTA, "1".to_string());
                 if self.local_device_telemetry {
                     self.push_action(action_kind::SET_OVER_VOLUME_MAX, eff.to_string());
                 }

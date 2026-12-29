@@ -105,6 +105,7 @@ pub struct LauncherConfig {
     pub map_package: String,
     pub map_label: String,
     pub auto_launch_map: bool,
+    pub auto_check_ota: bool,
     pub bt_phone_package: String,
     pub bt_phone_label: String,
     pub bt_music_package: String,
@@ -145,6 +146,8 @@ impl Default for LauncherConfig {
             map_package: String::new(),
             map_label: String::new(),
             auto_launch_map: false,
+            // Lightweight zero-body HEAD auto update check enabled by default (toggleable in Settings -> General)
+            auto_check_ota: true,
             bt_phone_package: String::new(),
             bt_phone_label: String::new(),
             bt_music_package: String::new(),
@@ -235,6 +238,7 @@ impl LauncherConfig {
         out.push_str(&format!("map_package={}\n", escape(&self.map_package)));
         out.push_str(&format!("map_label={}\n", escape(&self.map_label)));
         out.push_str(&format!("auto_launch_map={}\n", if self.auto_launch_map { 1 } else { 0 }));
+        out.push_str(&format!("auto_check_ota={}\n", if self.auto_check_ota { 1 } else { 0 }));
         out.push_str(&format!("bt_phone_package={}\n", escape(&self.bt_phone_package)));
         out.push_str(&format!("bt_phone_label={}\n", escape(&self.bt_phone_label)));
         out.push_str(&format!("bt_music_package={}\n", escape(&self.bt_music_package)));
@@ -308,6 +312,7 @@ impl LauncherConfig {
                 "map_package" => cfg.map_package = unescape(v),
                 "map_label" => cfg.map_label = unescape(v),
                 "auto_launch_map" => cfg.auto_launch_map = v == "1",
+                "auto_check_ota" => cfg.auto_check_ota = v == "1",
                 "bt_phone_package" => cfg.bt_phone_package = unescape(v),
                 "bt_phone_label" => cfg.bt_phone_label = unescape(v),
                 "bt_music_package" => cfg.bt_music_package = unescape(v),

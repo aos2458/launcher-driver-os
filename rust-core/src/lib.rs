@@ -657,9 +657,10 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetFrameSt
             // Redesigned 7-tab Settings state [62..64]
             e.settings_tab as i32,
             if e.reset_confirm_open { 1 } else { 0 },
-            // Built-in EQ power & universal DSP auto-detection [64..66]
+            // Built-in EQ power, universal DSP auto-detection & Auto-OTA setting [64..67]
             if e.config.eq_enabled { 1 } else { 0 },
             if e.dsp_detected { 1 } else { 0 },
+            if e.config.auto_check_ota { 1 } else { 0 },
         ];
         (f, i)
     });
@@ -1576,10 +1577,11 @@ mod tests {
                 let shell = engine.settings_shell_rect();
                 let c = engine.settings_content_rect();
 
-                // Verify Tab 0 (General): 7 rail tabs + 1 Close + 1 Gallery pill + 20 General controls = 29 items
+                // Verify Tab 0 (General): 7 rail tabs + 1 Close + 1 Gallery pill + 21 General controls (incl. Auto Check Update) = 30 items
                 // (8 Display & System tiles moved cleanly to Tab 1 Display!)
                 let (items, total_h) = engine.compute_settings_layout();
-                assert_eq!(items.len(), 29, "{}x{} (std={}): expected 29 General settings controls", w, h, local_telem);
+                assert_eq!(items.len(), 30, "{}x{} (std={}): expected 30 General settings controls", w, h, local_telem);
+                assert!(items.iter().any(|i| i.id == state::settings_id::TOGGLE_AUTO_OTA));
                 assert!(!items.iter().any(|i| i.id == state::settings_id::EDIT_HOME_GRID));
                 assert!(!items.iter().any(|i| i.id == state::settings_id::SET_DEFAULT_LAUNCHER));
 
@@ -2498,10 +2500,10 @@ mod tests {
         assert_eq!(a_init.kind, state::action_kind::SET_OVER_VOLUME_MAX);
         assert_eq!(a_init.arg, "300");
 
-        // Standard Settings Tab 0 (General) includes CYCLE_OVER_VOLUME tile + Gallery pill (29 items after Display & System moved to Display tab)
+        // Standard Settings Tab 0 (General) includes CYCLE_OVER_VOLUME + TOGGLE_AUTO_OTA + Gallery pill (30 items)
         engine.open_overlay(state::Overlay::Settings);
         let (items, _) = engine.compute_settings_layout();
-        assert_eq!(items.len(), 29);
+        assert_eq!(items.len(), 30);
         let ov = items
             .iter()
             .find(|i| i.id == state::settings_id::CYCLE_OVER_VOLUME)
@@ -2636,5 +2638,44 @@ mod tests {
         assert!(!engine.config.eq_enabled);
         assert_eq!(engine.config.bass_boost, 0);
         assert_eq!(engine.config.virtualizer, 0);
+    }
+
+    #[test]
+    fn test_auto_check_ota_toggle_in_general_settings() {
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1280.0, 720.0, 1.5);
+
+        // Default ON for automatic low-data background update checks
+        assert!(engine.config.auto_check_ota);
+        while engine.pop_action().is_some() {}
+
+        engine.open_overlay(state::Overlay::Settings);
+        let (items, _) = engine.compute_settings_layout();
+        let auto_ota = items
+            .iter()
+            .find(|i| i.id == state::settings_id::TOGGLE_AUTO_OTA)
+            .expect("Expected TOGGLE_AUTO_OTA in General Settings")
+            .rect;
+
+        // Tap OFF -> persists false & emits SET_AUTO_OTA("0")
+        engine.on_touch(0, auto_ota.cx(), auto_ota.cy(), 100);
+        engine.on_touch(2, auto_ota.cx(), auto_ota.cy(), 140);
+        assert!(!engine.config.auto_check_ota);
+        let off_act = engine.pop_action().expect("Expected SET_AUTO_OTA OFF");
+        assert_eq!(off_act.kind, state::action_kind::SET_AUTO_OTA);
+        assert_eq!(off_act.arg, "0");
+
+        // Config roundtrip preserves auto_check_ota = false; legacy config without key defaults true
+        let raw = engine.config.serialize();
+        assert!(!LauncherConfig::deserialize(&raw).auto_check_ota);
+        assert!(LauncherConfig::deserialize("bg_mode=0\n").auto_check_ota);
+
+        // Tap ON -> persists true & emits SET_AUTO_OTA("1")
+        engine.on_touch(0, auto_ota.cx(), auto_ota.cy(), 200);
+        engine.on_touch(2, auto_ota.cx(), auto_ota.cy(), 240);
+        assert!(engine.config.auto_check_ota);
+        let on_act = engine.pop_action().expect("Expected SET_AUTO_OTA ON");
+        assert_eq!(on_act.kind, state::action_kind::SET_AUTO_OTA);
+        assert_eq!(on_act.arg, "1");
     }
 }

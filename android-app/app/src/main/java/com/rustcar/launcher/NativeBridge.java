@@ -40,6 +40,7 @@ public final class NativeBridge {
     public static final int ACTION_OPEN_WIFI = 24;
     public static final int ACTION_OTA_ACTION = 25;
     public static final int ACTION_SET_OVER_VOLUME_MAX = 26;
+    public static final int ACTION_SET_AUTO_OTA = 27;
 
     public static final String INTERNAL_CARPLAY_PKG = "internal://carplay";
     public static final String INTERNAL_ANDROID_AUTO_PKG = "internal://android_auto";

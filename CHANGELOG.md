@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.3.5 H5 — Auto Check Update Toggle (General Settings) & Zero-Body 60s HEAD OTA Probe (2026-12-29)
+- **User-Controllable `Auto Check Update` Switch in `Settings → General` (BOTH Editions — `1.3.5 H5-CarStereo` & `1.3.5 H5-Standard`, `versionCode 35`):**
+  - Added a dedicated **`Auto Check Update`** ON/OFF toggle card right in `Settings → General` (`Automation & Apps` row alongside `Auto-Open DSP` and `Auto-Open Map`), persisted atomically in `car_launcher.cfg` (`auto_check_ota=1|0`, default ON) and restored on Factory Reset.
+  - Turning OFF immediately cancels all periodic OTA timers (0 network bytes, 0% CPU); turning ON triggers an instant zero-body check.
+- **Lowest-Resource Automatic Update Detection (Zero-Body `HEAD` Redirect Probe Every 60 Seconds):**
+  - Replaced periodic full JSON downloads with a single no-redirect HTTPS **`HEAD`** probe against `.../releases/latest/download/ota.json` with `Cache-Control: no-cache, no-store, max-age=0` + `Pragma: no-cache`.
+  - GitHub returns `302 Found` with `Location: .../releases/download/<tag>/ota.json` (~350 bytes total, ZERO response body, ZERO JSON download/parsing, `< 0.01%` CPU, ~21 KB/hour while foregrounded).
+  - Whenever a new release tag is published, it downloads `ota.json` directly from the resolved `Location` URL within `≤ 60s` (or `+1.5s` on launch/resume/network/ACC wake), immediately flips the Home Dock `Settings` icon to **`Update ●`** (glossy blue Update icon + orange circle) with a Home toast, and **stops polling completely (`0 bytes / 0% CPU`)** once detected or whenever paused, screen OFF, display blackout, or ACC OFF.
+
 ## v1.3.5 H4 — Cleaner EQ Header: Tap Selected EQ App Logo Directly (2026-12-29)
 - **Removed `Open DSP / EQ` Button on Page 2 (BOTH Editions — `1.3.5 H4-CarStereo` & `1.3.5 H4-Standard`, `versionCode 34`):**
   - Replaced the right-hand `Open DSP / EQ` text button with a crisp smoked-glass tappable **DSP/EQ App Logo** on the left side of the Page 2 EQ header (`eq_launch_btn`), leaving only **`EQ: ON / OFF`** and **`Select App`** on the right for a cleaner, more spacious header.
