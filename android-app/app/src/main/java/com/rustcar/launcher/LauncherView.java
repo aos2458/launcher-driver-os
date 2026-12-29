@@ -2599,20 +2599,29 @@ public final class LauncherView extends View {
         float hdrH = rTmp.height();
         drawSmokedGlass(canvas, rTmp, hdrH * 0.16f, tileGlassGrad, 0x42FFFFFF);
 
-        float iconSz = hdrH * 0.58f;
-        rTmp2.set(rTmp.left + hdrH * 0.22f, rTmp.centerY() - iconSz * 0.5f,
-                rTmp.left + hdrH * 0.22f + iconSz, rTmp.centerY() + iconSz * 0.5f);
+        // Left tappable EQ/DSP App Logo button (replaces the removed "Open DSP / EQ" button)
+        setRect(rTmp2, 196);
+        float logoBoxSz = rTmp2.width();
+        float logoRad = logoBoxSz * 0.22f;
+        fillPaint.setShader(null);
+        fillPaint.setColor(0x1EFFFFFF);
+        canvas.drawRoundRect(rTmp2, logoRad, logoRad, fillPaint);
+        strokePaint.setShader(null);
+        strokePaint.setColor(0x5238B6FF);
+        strokePaint.setStrokeWidth(Math.max(1.1f, 1.25f * sc));
+        canvas.drawRoundRect(rTmp2, logoRad, logoRad, strokePaint);
+
+        float iconInset = logoBoxSz * 0.09f;
+        rTmp3.set(rTmp2.left + iconInset, rTmp2.top + iconInset, rTmp2.right - iconInset, rTmp2.bottom - iconInset);
         Bitmap dspIcon = bridge.getAppIcon(strSnap[8]);
         if (dspIcon != null && !dspIcon.isRecycled()) {
-            canvas.drawBitmap(dspIcon, null, rTmp2, bmpPaint);
+            canvas.drawBitmap(dspIcon, null, rTmp3, bmpPaint);
         } else {
-            fillPaint.setColor(0x24FFFFFF);
-            canvas.drawRoundRect(rTmp2, iconSz * 0.20f, iconSz * 0.20f, fillPaint);
             strokePaint.setColor(0xE8FFFFFF);
-            strokePaint.setStrokeWidth(Math.max(1.8f, iconSz * 0.045f));
+            strokePaint.setStrokeWidth(Math.max(1.8f, logoBoxSz * 0.048f));
             for (int b = -1; b <= 1; b++) {
-                float bx = rTmp2.centerX() + b * iconSz * 0.22f;
-                canvas.drawLine(bx, rTmp2.top + iconSz * 0.24f, bx, rTmp2.bottom - iconSz * 0.24f, strokePaint);
+                float bx = rTmp2.centerX() + b * logoBoxSz * 0.21f;
+                canvas.drawLine(bx, rTmp2.top + logoBoxSz * 0.26f, bx, rTmp2.bottom - logoBoxSz * 0.26f, strokePaint);
             }
         }
 
@@ -2638,9 +2647,6 @@ public final class LauncherView extends View {
 
         setRect(rTmp2, 204);
         drawGlassButton(canvas, rTmp2, "Select App", false, false);
-
-        setRect(rTmp2, 196);
-        drawGlassButton(canvas, rTmp2, "Open DSP / EQ", true, true);
 
         setRect(rTmp, 208);
         drawSmokedGlass(canvas, rTmp, rTmp.height() * 0.045f, mediaGlassGrad, 0x42FFFFFF);
@@ -3657,7 +3663,7 @@ public final class LauncherView extends View {
         if (strSnap[32] != null && !strSnap[32].isEmpty()) {
             otaSb.append(strSnap[32]);
         } else {
-            otaSb.append("1.3.5 H3");
+            otaSb.append("1.3.5 H4");
         }
         boolean hasDsp = (iState[65] == 1 && strSnap[35] != null && !strSnap[35].isEmpty());
         float bh = Math.max(26f, cardH * (hasDsp ? 0.096f : 0.105f));

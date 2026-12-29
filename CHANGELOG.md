@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.3.5 H4 — Cleaner EQ Header: Tap Selected EQ App Logo Directly (2026-12-29)
+- **Removed `Open DSP / EQ` Button on Page 2 (BOTH Editions — `1.3.5 H4-CarStereo` & `1.3.5 H4-Standard`, `versionCode 34`):**
+  - Replaced the right-hand `Open DSP / EQ` text button with a crisp smoked-glass tappable **DSP/EQ App Logo** on the left side of the Page 2 EQ header (`eq_launch_btn`), leaving only **`EQ: ON / OFF`** and **`Select App`** on the right for a cleaner, more spacious header.
+
 ## v1.3.5 H3 — Truly Automatic Home Dock `Update ●` Auto-Detection (2026-12-29)
 - **Instant & Periodic Automatic OTA Detection (BOTH Editions — `1.3.5 H3-CarStereo` & `1.3.5 H3-Standard`, `versionCode 33`):**
   - Fixed `GitHubOtaUpdater` so the Settings dock icon automatically transforms into **`Update ●`** without requiring a manual "Check Update" tap: forces an unthrottled live check (`+2s`) on cold start / post-upgrade / Wi-Fi connect / screen wake, re-polls silently every **3 minutes** while foregrounded (0% background/sleep CPU), disables HTTP response caching (`setUseCaches(false)` + `Cache-Control: no-cache`), uses modern `NetworkCapabilities` internet detection, and persists pending `AVAILABLE` update state across restarts.

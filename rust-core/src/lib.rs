@@ -1425,9 +1425,11 @@ mod tests {
             let l = layout::Layout::compute(w, h, d);
             assert_eq!(l.eq_auto_toggle.w, 0.0, "{}x{}: Page 2 Auto must be removed", w, h);
             assert_eq!(l.map_auto_toggle.w, 0.0, "{}x{}: Page 3 Auto must be removed", w, h);
+            assert!((l.eq_launch_btn.w - l.eq_launch_btn.h).abs() < 1.0, "{}x{}: eq_launch_btn must be square app logo on left", w, h);
+            assert!(l.eq_launch_btn.x >= l.eq_header_card.x && l.eq_launch_btn.right() < l.eq_power_toggle.x);
             assert!(l.eq_power_toggle.w > 60.0 && l.eq_power_toggle.h > 24.0);
             assert!(l.eq_power_toggle.right() < l.eq_pick_btn.x);
-            assert!(l.eq_pick_btn.right() < l.eq_launch_btn.x);
+            assert!(l.eq_pick_btn.right() < l.eq_header_card.right());
             for i in 0..7 {
                 assert!(l.eq_presets[i].right() < l.eq_presets[i + 1].x);
             }
@@ -1541,6 +1543,14 @@ mod tests {
         assert_eq!(loaded.custom_eq_2[6], 100);
         assert_eq!(loaded.custom_bass_2, 22);
         assert_eq!(loaded.custom_virt_2, 88);
+
+        // Tapping the selected EQ/DSP app logo on the left launches the selected DSP app directly!
+        while engine.pop_action().is_some() {}
+        let logo_btn = engine.layout.eq_launch_btn;
+        engine.on_touch(0, logo_btn.cx(), logo_btn.cy(), 960);
+        engine.on_touch(2, logo_btn.cx(), logo_btn.cy(), 980);
+        let dsp_act = engine.pop_action().expect("Expected LAUNCH_DSP when tapping EQ app logo");
+        assert_eq!(dsp_act.kind, state::action_kind::LAUNCH_DSP);
 
         // Settings overlay STILL exposes TOGGLE_AUTO_DSP (200) and TOGGLE_AUTO_MAP (202)
         let (items, _) = engine.compute_settings_layout();

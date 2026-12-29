@@ -315,13 +315,19 @@ impl Layout {
 
         let eq_btn_h = eq_hdr_h * 0.58;
         let eq_btn_y = eq_header_card.cy() - eq_btn_h * 0.5;
-        let eq_btn_gap = h * 0.013;
-        let eq_launch_w = eq_header_card.w * 0.175;
-        let eq_pick_w = eq_header_card.w * 0.145;
-        let eq_power_w = eq_header_card.w * 0.135;
+        let eq_btn_gap = h * 0.015;
+        let eq_pick_w = eq_header_card.w * 0.165;
+        let eq_power_w = eq_header_card.w * 0.145;
 
-        let eq_launch_btn = Rect::new(eq_header_card.right() - eq_launch_w - eq_btn_gap * 1.4, eq_btn_y, eq_launch_w, eq_btn_h);
-        let eq_pick_btn = Rect::new(eq_launch_btn.x - eq_pick_w - eq_btn_gap, eq_btn_y, eq_pick_w, eq_btn_h);
+        // Left DSP App Logo IS the launch button (Open DSP / EQ text button removed!)
+        let eq_logo_sz = eq_hdr_h * 0.68;
+        let eq_launch_btn = Rect::new(
+            eq_header_card.x + eq_hdr_h * 0.16,
+            eq_header_card.cy() - eq_logo_sz * 0.5,
+            eq_logo_sz,
+            eq_logo_sz,
+        );
+        let eq_pick_btn = Rect::new(eq_header_card.right() - eq_pick_w - eq_btn_gap * 1.4, eq_btn_y, eq_pick_w, eq_btn_h);
         let eq_power_toggle = Rect::new(eq_pick_btn.x - eq_power_w - eq_btn_gap, eq_btn_y, eq_power_w, eq_btn_h);
         let eq_auto_toggle = Rect::default();
 
