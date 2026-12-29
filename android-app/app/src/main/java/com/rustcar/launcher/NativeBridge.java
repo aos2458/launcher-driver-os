@@ -126,6 +126,12 @@ public final class NativeBridge {
             String latestVersion,
             String message);
 
+    public static native void nativeUpdateDetectedDsp(
+            boolean detected,
+            String name,
+            String detail,
+            String pkg);
+
     public static native String nativePollAction();
 
     public static native int nativeGetLayoutRects(float[] outRects);

@@ -191,6 +191,20 @@ public final class SystemBridge {
     private Equalizer equalizer;
     private BassBoost bassBoost;
     private Virtualizer virtualizer;
+    private volatile boolean eqEnabled = false;
+    private volatile String lastMediaSourcePkg = "";
+
+    private static final long CAR_BT_KEEPALIVE_MS = 15_000L;
+    private final Runnable carBtKeepaliveRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!EditionConfig.IS_CAR_STEREO || !isResumed || displayBlackout) return;
+            carStereoBridge.refreshNwdStateAsync();
+            refreshBluetoothAsync();
+            mainHandler.removeCallbacks(this);
+            mainHandler.postDelayed(this, CAR_BT_KEEPALIVE_MS);
+        }
+    };
 
     // Universal MediaSession observer (tracks ALL active app sessions simultaneously!)
     private MediaSessionManager mediaSessionManager;
@@ -625,14 +639,21 @@ public final class SystemBridge {
                 } else if (profState == BluetoothProfile.STATE_CONNECTED && dev != null) {
                     rememberStandardBtDevice(dev);
                 } else if (profState == BluetoothProfile.STATE_DISCONNECTED) {
-                    if (dev == null || isSameBtDevice(lastStandardBtDevice, dev)) {
-                        lastStandardBtDevice = null;
-                        lastStandardBtName = "";
-                    }
-                    if (!addr.isEmpty()) {
-                        btBatteryByAddr.remove(addr);
-                        btHfpSignalByAddr.remove(addr);
-                        btRssiSignalByAddr.remove(addr);
+                    // On Car Stereo head units, playing a local streaming app (Spotify, YT Music, JOOX)
+                    // can disconnect/suspend A2DP while the phone remains connected over HFP/Phone Bridge.
+                    // Never wipe phone battery/signal/name on an A2DP-only disconnect!
+                    boolean isCarA2dpOnly = EditionConfig.IS_CAR_STEREO
+                            && BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED.equals(act);
+                    if (!isCarA2dpOnly) {
+                        if (dev == null || isSameBtDevice(lastStandardBtDevice, dev)) {
+                            lastStandardBtDevice = null;
+                            lastStandardBtName = "";
+                        }
+                        if (!addr.isEmpty()) {
+                            btBatteryByAddr.remove(addr);
+                            btHfpSignalByAddr.remove(addr);
+                            btRssiSignalByAddr.remove(addr);
+                        }
                     }
                 }
                 refreshBluetoothAsync();
@@ -850,11 +871,13 @@ public final class SystemBridge {
         displayBlackout = false;
         registerLauncherAppsCallback();
         loadInstalledAppsAsync();
-        initAudioEffects();
+        // NEVER attach session-0 AudioEffects at startup! Built-in EQ stays 100% bypassed until
+        // explicitly enabled so native hardware/system DSPs are never dropped or over-driven.
         if (overVolume != null) {
-            overVolume.start(eq13Engine);
+            overVolume.start(null);
             NativeBridge.nativeSetDetectedOverVolumeMax(overVolume.getDetectedMaxPct());
         }
+        refreshDetectedDspAsync();
         registerPowerAndAccReceiver();
         registerMediaBroadcastReceiver();
         registerBluetoothTelemetryReceiver();
@@ -862,6 +885,8 @@ public final class SystemBridge {
         initBluetoothProfiles();
         if (EditionConfig.IS_CAR_STEREO) {
             carStereoBridge.start();
+            mainHandler.removeCallbacks(carBtKeepaliveRunnable);
+            mainHandler.postDelayed(carBtKeepaliveRunnable, CAR_BT_KEEPALIVE_MS);
         } else if (localTelemetry != null) {
             localTelemetry.start(bgExec);
         }
@@ -892,6 +917,8 @@ public final class SystemBridge {
             carStereoBridge.onLauncherResume();
             carStereoBridge.initCarSinkProfiles();
             carStereoBridge.refreshNwdStateAsync();
+            mainHandler.removeCallbacks(carBtKeepaliveRunnable);
+            mainHandler.postDelayed(carBtKeepaliveRunnable, CAR_BT_KEEPALIVE_MS);
         } else if (localTelemetry != null) {
             bgExec.execute(localTelemetry::refreshNow);
         }
@@ -936,6 +963,7 @@ public final class SystemBridge {
         isResumed = false;
         mainHandler.removeCallbacks(mediaProgressTicker);
         mainHandler.removeCallbacks(otaAutoCheckRunnable);
+        mainHandler.removeCallbacks(carBtKeepaliveRunnable);
         closeActiveBtGatt();
         if (!isDeviceScreenInteractive()) {
             wasAccOrScreenOff = true;
@@ -1007,6 +1035,7 @@ public final class SystemBridge {
         displayBlackout = blackout;
         if (blackout) {
             mainHandler.removeCallbacks(mediaProgressTicker);
+            mainHandler.removeCallbacks(carBtKeepaliveRunnable);
             closeActiveBtGatt();
             if (EditionConfig.IS_CAR_STEREO) {
                 carStereoBridge.onLauncherPause();
@@ -1016,6 +1045,8 @@ public final class SystemBridge {
         } else if (isDeviceScreenInteractive()) {
             if (EditionConfig.IS_CAR_STEREO) {
                 carStereoBridge.onLauncherResume();
+                mainHandler.removeCallbacks(carBtKeepaliveRunnable);
+                mainHandler.postDelayed(carBtKeepaliveRunnable, CAR_BT_KEEPALIVE_MS);
             }
             weatherSyncAllowed = true;
             startLocationUpdates();
@@ -1039,6 +1070,7 @@ public final class SystemBridge {
         mainHandler.removeCallbacks(returnToHomeIfGuardedRunnable);
         mainHandler.removeCallbacks(btBannerEndRunnable);
         mainHandler.removeCallbacks(otaAutoCheckRunnable);
+        mainHandler.removeCallbacks(carBtKeepaliveRunnable);
         otaUpdater.destroy();
         if (localTelemetry != null) {
             localTelemetry.stop();
@@ -1191,6 +1223,7 @@ public final class SystemBridge {
             }
             installedApps = sorted;
             NativeBridge.nativeSetInstalledApps(serialized);
+            refreshDetectedDspAsync();
 
             mainHandler.post(listener::onAppsLoaded);
         });
@@ -1529,11 +1562,23 @@ public final class SystemBridge {
         } catch (Throwable ignored) {}
     }
 
-    private void initAudioEffects() {
-        if (Build.VERSION.SDK_INT >= 28) {
-            eq13Engine = Api28EqHelper.tryCreate();
+    public void refreshDetectedDspAsync() {
+        bgExec.execute(() -> {
+            try {
+                DspDetector.Result res = DspDetector.detect(appCtx, audioManager);
+                mainHandler.post(() -> {
+                    NativeBridge.nativeUpdateDetectedDsp(res.detected, res.name, res.detail, res.packageName);
+                    listener.onSystemStateUpdated();
+                });
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    private void ensureAudioEffectsCreated() {
+        if (eq13Engine == null && Build.VERSION.SDK_INT >= 28) {
+            eq13Engine = Api28EqHelper.tryCreate(EditionConfig.IS_CAR_STEREO);
         }
-        if (eq13Engine == null) {
+        if (eq13Engine == null && equalizer == null) {
             try {
                 equalizer = new Equalizer(0, 0);
                 equalizer.setEnabled(true);
@@ -1541,16 +1586,23 @@ public final class SystemBridge {
                 equalizer = null;
             }
         }
-        try {
-            bassBoost = new BassBoost(0, 0);
-            bassBoost.setEnabled(true);
-        } catch (Throwable ignored) {
+        if (overVolume != null) {
+            overVolume.setEqHelper(eq13Engine);
+        }
+    }
+
+    private void releaseBassBoost() {
+        if (bassBoost != null) {
+            try { bassBoost.setEnabled(false); } catch (Throwable ignored) {}
+            try { bassBoost.release(); } catch (Throwable ignored) {}
             bassBoost = null;
         }
-        try {
-            virtualizer = new Virtualizer(0, 0);
-            virtualizer.setEnabled(true);
-        } catch (Throwable ignored) {
+    }
+
+    private void releaseVirtualizer() {
+        if (virtualizer != null) {
+            try { virtualizer.setEnabled(false); } catch (Throwable ignored) {}
+            try { virtualizer.release(); } catch (Throwable ignored) {}
             virtualizer = null;
         }
     }
@@ -1560,21 +1612,45 @@ public final class SystemBridge {
         String[] parts = csv.split(",");
         if (parts.length < 7) return;
         try {
+            boolean wantEnabled;
+            int offset;
+            if (parts.length >= 16) {
+                wantEnabled = "1".equals(parts[0].trim());
+                offset = 1;
+            } else {
+                wantEnabled = true;
+                offset = 0;
+            }
+
+            // ZERO-TOUCH BYPASS when Equalizer is OFF: release ALL session-0 AudioEffects so native
+            // hardware/software DSP frequency curves pass through 100% untouched with ZERO drop or clipping!
+            if (!wantEnabled) {
+                eqEnabled = false;
+                releaseAudioEffects();
+                if (overVolume != null) {
+                    overVolume.setEqHelper(null);
+                }
+                return;
+            }
+
+            eqEnabled = true;
+            ensureAudioEffectsCreated();
+
             float[] gainsDb = new float[13];
             int bassIdx;
             int virtIdx;
-            if (parts.length >= 15) {
+            if (parts.length - offset >= 15) {
                 for (int i = 0; i < 13; i++) {
-                    int val = Math.max(-100, Math.min(100, Integer.parseInt(parts[i].trim())));
+                    int val = Math.max(-100, Math.min(100, Integer.parseInt(parts[offset + i].trim())));
                     gainsDb[i] = val * 0.12f; // -12dB .. +12dB
                 }
-                bassIdx = 13;
-                virtIdx = 14;
+                bassIdx = offset + 13;
+                virtIdx = offset + 14;
             } else {
                 // Legacy 5-band fallback
                 float[] old = new float[5];
                 for (int i = 0; i < 5; i++) {
-                    int val = Math.max(-100, Math.min(100, Integer.parseInt(parts[i].trim())));
+                    int val = Math.max(-100, Math.min(100, Integer.parseInt(parts[offset + i].trim())));
                     old[i] = val * 0.12f;
                 }
                 for (int i = 0; i < 13; i++) {
@@ -1584,33 +1660,80 @@ public final class SystemBridge {
                     float frac = pos - lo;
                     gainsDb[i] = old[lo] + (old[hi] - old[lo]) * frac;
                 }
-                bassIdx = 5;
-                virtIdx = 6;
+                bassIdx = offset + 5;
+                virtIdx = offset + 6;
             }
 
+            int bass = Math.max(0, Math.min(100, Integer.parseInt(parts[bassIdx].trim())));
+            int virt = Math.max(0, Math.min(100, Integer.parseInt(parts[virtIdx].trim())));
+
             if (eq13Engine != null && Build.VERSION.SDK_INT >= 28) {
-                ((Api28EqHelper) eq13Engine).applyGainsDb(gainsDb);
+                // API 28+: Stereo DynamicsProcessing with automatic negative preamp headroom compensation,
+                // integrated smooth low-shelf Bass Boost (eliminating buggy Q11/TQ9 BassBoost HAL clipping!),
+                // and soft mastering limiter. Never stack legacy BassBoost(0, 0) on top.
+                releaseBassBoost();
+                ((Api28EqHelper) eq13Engine).applyGainsAndBass(gainsDb, bass);
             } else if (equalizer != null) {
+                // API 25-27 legacy Equalizer: subtractive anti-clipping normalization keeps max band <= 0 mB
+                // (plus extra -1.5 dB safety margin on Car Stereo) so 16-bit mixer never clips!
                 short bands = equalizer.getNumberOfBands();
                 short[] range = equalizer.getBandLevelRange();
                 short minLvl = range[0];
                 short maxLvl = range[1];
+                float[] sampledDb = new float[bands];
+                float maxSampledDb = 0f;
                 for (short b = 0; b < bands; b++) {
                     float freqHz = Math.max(20f, equalizer.getCenterFreq(b) / 1000f);
                     float db = sampleEq13AtFreqHz(gainsDb, freqHz);
-                    float norm = Math.max(0f, Math.min(1f, (db + 12f) / 24f));
-                    short target = (short) (minLvl + Math.round(norm * (maxLvl - minLvl)));
+                    if (EditionConfig.IS_CAR_STEREO && db > 8f) db = 8f;
+                    sampledDb[b] = db;
+                    if (db > maxSampledDb) maxSampledDb = db;
+                }
+                float shiftDb = maxSampledDb + (EditionConfig.IS_CAR_STEREO ? 1.5f : 0f);
+                for (short b = 0; b < bands; b++) {
+                    float safeDb = Math.max(-12f, Math.min(0f, sampledDb[b] - shiftDb));
+                    int targetMb = Math.round(safeDb * 100f);
+                    short target = (short) Math.max(minLvl, Math.min(maxLvl, targetMb));
                     equalizer.setBandLevel(b, target);
+                }
+
+                // Legacy BassBoost only when > 0, softly capped on Car Stereo to prevent distortion
+                if (bass > 0) {
+                    if (bassBoost == null) {
+                        try {
+                            bassBoost = new BassBoost(0, 0);
+                            bassBoost.setEnabled(true);
+                        } catch (Throwable ignored) {
+                            bassBoost = null;
+                        }
+                    }
+                    if (bassBoost != null && bassBoost.getStrengthSupported()) {
+                        int cap = EditionConfig.IS_CAR_STEREO ? 450 : 800;
+                        short strength = (short) Math.max(0, Math.min(cap, Math.round(bass * (cap / 100f))));
+                        bassBoost.setStrength(strength);
+                    }
+                } else {
+                    releaseBassBoost();
                 }
             }
 
-            if (bassBoost != null && bassBoost.getStrengthSupported()) {
-                int bass = Integer.parseInt(parts[bassIdx].trim()); // 0..100
-                bassBoost.setStrength((short) Math.max(0, Math.min(1000, bass * 10)));
-            }
-            if (virtualizer != null && virtualizer.getStrengthSupported()) {
-                int virt = Integer.parseInt(parts[virtIdx].trim()); // 0..100
-                virtualizer.setStrength((short) Math.max(0, Math.min(1000, virt * 10)));
+            // Virtualizer: lazy attach ONLY when > 0, softly capped on Car Stereo to avoid phase clipping
+            if (virt > 0) {
+                if (virtualizer == null) {
+                    try {
+                        virtualizer = new Virtualizer(0, 0);
+                        virtualizer.setEnabled(true);
+                    } catch (Throwable ignored) {
+                        virtualizer = null;
+                    }
+                }
+                if (virtualizer != null && virtualizer.getStrengthSupported()) {
+                    int cap = EditionConfig.IS_CAR_STEREO ? 450 : 800;
+                    short strength = (short) Math.max(0, Math.min(cap, Math.round(virt * (cap / 100f))));
+                    virtualizer.setStrength(strength);
+                }
+            } else {
+                releaseVirtualizer();
             }
         } catch (Throwable ignored) {}
     }
@@ -1636,12 +1759,13 @@ public final class SystemBridge {
             try { ((Api28EqHelper) eq13Engine).release(); } catch (Throwable ignored) {}
             eq13Engine = null;
         }
-        try { if (equalizer != null) equalizer.release(); } catch (Throwable ignored) {}
-        try { if (bassBoost != null) bassBoost.release(); } catch (Throwable ignored) {}
-        try { if (virtualizer != null) virtualizer.release(); } catch (Throwable ignored) {}
-        equalizer = null;
-        bassBoost = null;
-        virtualizer = null;
+        if (equalizer != null) {
+            try { equalizer.setEnabled(false); } catch (Throwable ignored) {}
+            try { equalizer.release(); } catch (Throwable ignored) {}
+            equalizer = null;
+        }
+        releaseBassBoost();
+        releaseVirtualizer();
     }
 
     // -------------------------------------------------------------------------
@@ -1876,6 +2000,10 @@ public final class SystemBridge {
 
             NativeBridge.nativeUpdateMedia(title, artist, album, pkg, playing, progress, livePosMs, duration);
             resolveAlbumArtAsync(pkg, title, meta, notifInfo != null ? notifInfo.artwork : null);
+            if (EditionConfig.IS_CAR_STEREO && !pkg.equals(lastMediaSourcePkg)) {
+                lastMediaSourcePkg = pkg;
+                refreshBluetoothAsync();
+            }
             listener.onSystemStateUpdated();
 
             if (isResumed && playing && duration > 0L) {
@@ -1924,6 +2052,10 @@ public final class SystemBridge {
                     pos,
                     btAudio.durationMs);
             resolveAlbumArtAsync(btAudio.packageName, btAudio.title, null, null);
+            if (EditionConfig.IS_CAR_STEREO && !safeStr(btAudio.packageName).equals(lastMediaSourcePkg)) {
+                lastMediaSourcePkg = safeStr(btAudio.packageName);
+                refreshBluetoothAsync();
+            }
             listener.onSystemStateUpdated();
             if (isResumed && playing && btAudio.durationMs > 0L) {
                 mainHandler.postDelayed(mediaProgressTicker, 1000L);

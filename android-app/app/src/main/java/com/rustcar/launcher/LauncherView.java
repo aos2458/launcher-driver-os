@@ -76,14 +76,14 @@ public final class LauncherView extends View {
     private final float density;
 
     // Pre-allocated JNI transfer buffers (0 allocations per frame)
-    private final float[] rects = new float[464];
+    private final float[] rects = new float[468];
     private final float[] fState = new float[16];
-    private final int[] iState = new int[64];
+    private final int[] iState = new int[66];
     private final float[] settingsItems = new float[240];
     private int settingsItemCount = 0;
 
     // Cached strings snapshot
-    private final String[] strSnap = new String[35];
+    private final String[] strSnap = new String[37];
     private final String[] homePkgs = new String[7];
     private final String[] homeLabels = new String[7];
     private final String[] page3Pkgs = new String[7];
@@ -2517,17 +2517,25 @@ public final class LauncherView extends View {
             }
         }
 
+        boolean eqOn = iState[64] == 1;
+        boolean dspDetected = iState[65] == 1 && strSnap[35] != null && !strSnap[35].isEmpty();
+
         float tx = rTmp2.right + hdrH * 0.18f;
         textPaint.setTextAlign(Paint.Align.LEFT);
         textPaint.setColor(0x98CFD6DE);
         textPaint.setTextSize(hdrH * 0.18f);
-        canvas.drawText("13-Band Graphic EQ / DSP", tx, rTmp.top + hdrH * 0.38f, textPaint);
+        canvas.drawText(eqOn ? "13-Band Graphic EQ · ON" : "13-Band Graphic EQ · Bypassed",
+                tx, rTmp.top + hdrH * 0.38f, textPaint);
 
         textPaint.setColor(0xFFFFFFFF);
         textPaint.setTextSize(hdrH * 0.26f);
-        float maxW = Math.max(80f, rects[204] - tx - 16f * sc);
+        float hdrRightLimit = (rects[460] > tx + 40f) ? rects[460] : rects[204];
+        float maxW = Math.max(70f, hdrRightLimit - tx - 14f * sc);
         CharSequence ellDsp = TextUtils.ellipsize(strSnap[9], textPaint, maxW, TextUtils.TruncateAt.END);
         canvas.drawText(ellDsp, 0, ellDsp.length(), tx, rTmp.top + hdrH * 0.74f, textPaint);
+
+        setRect(rTmp2, 460);
+        drawGlassButton(canvas, rTmp2, eqOn ? "EQ: ON" : "EQ: OFF", eqOn, eqOn);
 
         setRect(rTmp2, 204);
         drawGlassButton(canvas, rTmp2, "Select App", false, false);
@@ -2548,7 +2556,7 @@ public final class LauncherView extends View {
             } else if (eqSaveMode && i == 7) {
                 drawGlassButton(canvas, rTmp2, "Save -> C2", true, true);
             } else {
-                drawGlassButton(canvas, rTmp2, EQ_PRESETS[i], activePreset == i, false);
+                drawGlassButton(canvas, rTmp2, EQ_PRESETS[i], eqOn && activePreset == i, false);
             }
         }
 
@@ -2580,15 +2588,17 @@ public final class LauncherView extends View {
                 eqCurvePath.lineTo(cx, ky);
             }
         }
-        pathTmp.set(eqCurvePath);
-        pathTmp.lineTo(lastBandCx, slBot);
-        pathTmp.lineTo(firstBandCx, slBot);
-        pathTmp.close();
-        fillPaint.setShader(eqFillGrad);
-        canvas.drawPath(pathTmp, fillPaint);
-        fillPaint.setShader(null);
+        if (eqOn) {
+            pathTmp.set(eqCurvePath);
+            pathTmp.lineTo(lastBandCx, slBot);
+            pathTmp.lineTo(firstBandCx, slBot);
+            pathTmp.close();
+            fillPaint.setShader(eqFillGrad);
+            canvas.drawPath(pathTmp, fillPaint);
+            fillPaint.setShader(null);
+        }
 
-        strokePaint.setColor(0xE838B6FF);
+        strokePaint.setColor(eqOn ? 0xE838B6FF : 0x528094A8);
         strokePaint.setStrokeWidth(Math.max(1.8f, 2.0f * sc));
         canvas.drawPath(eqCurvePath, strokePaint);
 
@@ -2608,29 +2618,60 @@ public final class LauncherView extends View {
             float knobY = slBot - norm * (slBot - slTop);
 
             fillPaint.setShader(null);
-            fillPaint.setColor(0x30FFFFFF);
+            fillPaint.setColor(eqOn ? 0x30FFFFFF : 0x1EFFFFFF);
             canvas.drawRect(cx - 1.2f * sc, slTop, cx + 1.2f * sc, slBot, fillPaint);
 
-            fillPaint.setColor(0xFF38B6FF);
+            fillPaint.setColor(eqOn ? 0xFF38B6FF : 0x4C7C90A4);
             canvas.drawRect(cx - 1.5f * sc, knobY, cx + 1.5f * sc, slBot, fillPaint);
 
-            fillPaint.setColor(0xEA14181F);
+            fillPaint.setColor(eqOn ? 0xEA14181F : 0xCC14181F);
             canvas.drawRoundRect(cx - capW, knobY - capH, cx + capW, knobY + capH, 3f * sc, 3f * sc, fillPaint);
-            strokePaint.setColor(0xD8FFFFFF);
+            strokePaint.setColor(eqOn ? 0xD8FFFFFF : 0x70A8B4C2);
             strokePaint.setStrokeWidth(Math.max(1.1f, 1.2f * sc));
             canvas.drawRoundRect(cx - capW, knobY - capH, cx + capW, knobY + capH, 3f * sc, 3f * sc, strokePaint);
             canvas.drawLine(cx - capW * 0.45f, knobY, cx + capW * 0.45f, knobY, strokePaint);
 
             textPaint.setTypeface(tfRegular);
             textPaint.setTextAlign(Paint.Align.CENTER);
-            textPaint.setColor(val == 0 ? 0x90B8C4D0 : 0xD8E2EEF8);
+            textPaint.setColor(eqOn ? (val == 0 ? 0x90B8C4D0 : 0xD8E2EEF8) : 0x6A90A0B0);
             textPaint.setTextSize(dbFont);
             formatDbValue(Math.round(val * 0.12f), showDbUnit);
             canvas.drawText(timeSb, 0, timeSb.length(), cx, rTmp2.top + slotH * 0.062f, textPaint);
 
-            textPaint.setColor(0xE0E4EAEF);
+            textPaint.setColor(eqOn ? 0xE0E4EAEF : 0x8AA0B0C0);
             textPaint.setTextSize(freqFont);
             canvas.drawText(EQ_BAND_LABELS[i], cx, rTmp2.bottom - slotH * 0.022f, textPaint);
+        }
+
+        // Subtle passthrough banner when EQ is OFF so user knows native DSP / audio is 100% untouched
+        if (!eqOn) {
+            otaSb.setLength(0);
+            if (dspDetected) {
+                otaSb.append("EQ OFF · ").append(strSnap[35]).append(" Active (No Drop)");
+            } else {
+                otaSb.append("EQ OFF · Native Audio / DSP Passthrough");
+            }
+            float bH = Math.max(24f, slotH * 0.115f);
+            float bFont = Math.max(11f, Math.min(bH * 0.48f, 16f * sc));
+            textPaint.setTypeface(tfBold);
+            textPaint.setTextSize(bFont);
+            float bandsMidX = (firstBandCx + lastBandCx) * 0.5f;
+            float maxPillW = Math.max(120f, (lastBandCx - firstBandCx) * 0.88f);
+            CharSequence ellBypass = TextUtils.ellipsize(otaSb, textPaint, maxPillW - bH, TextUtils.TruncateAt.END);
+            float bW = Math.min(maxPillW, textPaint.measureText(ellBypass, 0, ellBypass.length()) + bH * 1.15f);
+            float bCy = slTop + (slBot - slTop) * 0.24f;
+            rTmp3.set(bandsMidX - bW * 0.5f, bCy - bH * 0.5f, bandsMidX + bW * 0.5f, bCy + bH * 0.5f);
+            fillPaint.setShader(null);
+            fillPaint.setColor(0xD80A111D);
+            canvas.drawRoundRect(rTmp3, bH * 0.5f, bH * 0.5f, fillPaint);
+            strokePaint.setShader(null);
+            strokePaint.setColor(0x8A38B6FF);
+            strokePaint.setStrokeWidth(Math.max(1.0f, 1.2f * sc));
+            canvas.drawRoundRect(rTmp3, bH * 0.5f, bH * 0.5f, strokePaint);
+            textPaint.setTextAlign(Paint.Align.CENTER);
+            textPaint.setColor(0xFFE6F6FF);
+            canvasDrawCenteredText(canvas, ellBypass.toString(), bandsMidX, bCy);
+            textPaint.setTypeface(tfRegular);
         }
 
         // Right Column: Bass Boost, Surround, and unified full-width Save button
@@ -3374,8 +3415,10 @@ public final class LauncherView extends View {
                     drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Format & Home Dock");
                 }
             } else if (activeTab == 2) {
-                if (id == 200) {
+                if (id == 207) {
                     drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "DSP & Equalizer");
+                } else if (id == 208) {
+                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Detected Hardware / System DSP");
                 } else if (id == 205 || id == 306) {
                     drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz,
                             (id == 205) ? "Universal Over-Volume Boost" : "Android Sound Settings");
@@ -3504,9 +3547,10 @@ public final class LauncherView extends View {
         if (strSnap[32] != null && !strSnap[32].isEmpty()) {
             otaSb.append(strSnap[32]);
         } else {
-            otaSb.append(EditionConfig.IS_CAR_STEREO ? "1.3.4.h8" : "1.3.4.h6");
+            otaSb.append("1.3.5");
         }
-        float bh = Math.max(26f, cardH * 0.105f);
+        boolean hasDsp = (iState[65] == 1 && strSnap[35] != null && !strSnap[35].isEmpty());
+        float bh = Math.max(26f, cardH * (hasDsp ? 0.096f : 0.105f));
         textPaint.setTypeface(tfBold);
         textPaint.setTextSize(bh * 0.52f);
         float bw = Math.max(bh * 4.8f, textPaint.measureText(otaSb, 0, otaSb.length()) + bh * 1.1f);
@@ -3525,8 +3569,8 @@ public final class LauncherView extends View {
 
         // Feature summary line (auto-fitted, 0 allocs)
         final String tagLine = "Rust Native Core Engine · 13-Band Graphic EQ · GitHub OTA";
-        curY = rTmp3.bottom + cardH * 0.082f;
-        float tagSz = Math.max(12.5f, Math.min(cardH * 0.052f, 20f * sc));
+        curY = rTmp3.bottom + cardH * (hasDsp ? 0.068f : 0.082f);
+        float tagSz = Math.max(12.5f, Math.min(cardH * 0.050f, 20f * sc));
         textPaint.setTypeface(tfRegular);
         textPaint.setTextAlign(Paint.Align.CENTER);
         textPaint.setColor(0xFFD8E4F2);
@@ -3538,14 +3582,14 @@ public final class LauncherView extends View {
         canvasDrawCenteredText(c, tagLine, cx, curY);
 
         // Edition + Android OS environment line (built into otaSb for 0 per-frame allocs)
-        curY += cardH * 0.084f;
+        curY += cardH * (hasDsp ? 0.070f : 0.084f);
         otaSb.setLength(0);
         otaSb.append(EditionConfig.IS_CAR_STEREO
                 ? "Android Car Stereo Head Unit Edition"
                 : "Standard Android Edition (Over-Volume Ready)");
         otaSb.append("  ·  Android ").append(Build.VERSION.RELEASE)
                 .append(" (API ").append(Build.VERSION.SDK_INT).append(')');
-        float envSz = Math.max(11.5f, Math.min(cardH * 0.044f, 17f * sc));
+        float envSz = Math.max(11.5f, Math.min(cardH * 0.043f, 17f * sc));
         textPaint.setColor(0xFF8AA0BC);
         textPaint.setTextSize(envSz);
         while (envSz > 9.5f && textPaint.measureText(otaSb, 0, otaSb.length()) > maxTxtW) {
@@ -3556,8 +3600,28 @@ public final class LauncherView extends View {
         float envBaseY = curY - (fmTmp.ascent + fmTmp.descent) * 0.5f;
         c.drawText(otaSb, 0, otaSb.length(), cx, envBaseY, textPaint);
 
+        // Strictly conditional Audio DSP info row: shown ONLY when a real hardware/system DSP is detected!
+        if (hasDsp) {
+            curY += cardH * 0.072f;
+            otaSb.setLength(0);
+            otaSb.append("Audio DSP: ").append(strSnap[35]);
+            otaSb.append(iState[64] == 1 ? "  ·  Built-in EQ ON" : "  ·  Native Passthrough");
+            float dspSz = Math.max(11.5f, Math.min(cardH * 0.043f, 17f * sc));
+            textPaint.setTypeface(tfBold);
+            textPaint.setColor(0xFF6CD6FF);
+            textPaint.setTextSize(dspSz);
+            while (dspSz > 9.5f && textPaint.measureText(otaSb, 0, otaSb.length()) > maxTxtW) {
+                dspSz -= 0.5f;
+                textPaint.setTextSize(dspSz);
+            }
+            textPaint.getFontMetrics(fmTmp);
+            float dspBaseY = curY - (fmTmp.ascent + fmTmp.descent) * 0.5f;
+            c.drawText(otaSb, 0, otaSb.length(), cx, dspBaseY, textPaint);
+            textPaint.setTypeface(tfRegular);
+        }
+
         // Subtle luminous horizontal divider separating system info from Author / Source Credits
-        float divY = cardT + cardH * 0.700f;
+        float divY = cardT + cardH * (hasDsp ? 0.728f : 0.700f);
         float divHalfW = cardW * 0.34f;
         rTmp4.set(cx - divHalfW, divY, cx + divHalfW, divY + Math.max(1f, 1.2f * sc));
         applyUnitShader(settingsHeaderDivGrad, rTmp4);
@@ -3745,10 +3809,12 @@ public final class LauncherView extends View {
         float txtSz = Math.max(12f, Math.min(r.height() * 0.315f, 19.5f * sc));
         float iconSz = Math.max(16f, Math.min(r.height() * 0.45f, 28f * sc));
 
-        // 1. Toggle Switch Cards (Auto-Open DSP & Auto-Open Map)
-        if (id == 200 || id == 202) {
-            boolean on = (id == 200) ? (iState[15] == 1) : (iState[16] == 1);
-            String title = (id == 200) ? "Auto-Open DSP (Page 2)" : "Auto-Open Map (Page 3)";
+        // 1. Toggle Switch Cards (Auto-Open DSP, Auto-Open Map, Built-in Equalizer ON/OFF)
+        if (id == 200 || id == 202 || id == 207) {
+            boolean on = (id == 207) ? (iState[64] == 1)
+                    : ((id == 200) ? (iState[15] == 1) : (iState[16] == 1));
+            String title = (id == 207) ? "Built-in Equalizer"
+                    : ((id == 200) ? "Auto-Open DSP (Page 2)" : "Auto-Open Map (Page 3)");
 
             applyUnitShader(settingsCardGrad, r);
             c.drawRoundRect(r, rad, rad, fillPaint);
@@ -3758,9 +3824,10 @@ public final class LauncherView extends View {
             strokePaint.setStrokeWidth(Math.max(1.05f, 1.15f * sc));
             c.drawRoundRect(r, rad, rad, strokePaint);
 
-            // Left icon (Speedometer for DSP / Map Pin on Ring for Map)
+            // Left icon (EQ sliders for Equalizer ON/OFF, Speedometer for DSP, Map Pin for Map)
             float icx = r.left + padX + iconSz * 0.45f;
-            if (id == 200) drawSpeedoIcon(c, icx, r.centerY(), iconSz);
+            if (id == 207) drawEqSlidersIcon(c, icx, r.centerY(), iconSz);
+            else if (id == 200) drawSpeedoIcon(c, icx, r.centerY(), iconSz);
             else drawMapPinRingIcon(c, icx, r.centerY(), iconSz);
 
             // Right glowing electric-blue ON / sleek dark OFF pill switch
@@ -3802,6 +3869,61 @@ public final class LauncherView extends View {
             textPaint.setTextSize(txtSz);
             CharSequence ell = TextUtils.ellipsize(title, textPaint, avail, TextUtils.TruncateAt.END);
             canvasDrawCenteredText(c, ell.toString(), txtLeft, r.centerY());
+            return;
+        }
+
+        // 1.5 Strictly Conditional Detected Hardware / System DSP Status Card (208)
+        if (id == 208) {
+            boolean eqOn = (iState[64] == 1);
+            applyUnitShader(settingsSwatchSelGrad, r);
+            c.drawRoundRect(r, rad, rad, fillPaint);
+            fillPaint.setShader(null);
+            strokePaint.setShader(null);
+            strokePaint.setColor(eqOn ? 0x99FFA726 : 0x8C38B6FF);
+            strokePaint.setStrokeWidth(Math.max(1.15f, 1.3f * sc));
+            c.drawRoundRect(r, rad, rad, strokePaint);
+
+            float icx = r.left + padX + iconSz * 0.45f;
+            drawWaveletPulseIcon(c, icx, r.centerY(), iconSz);
+
+            float chCx = r.right - padX * 0.72f;
+            drawChevronRight(c, chCx, r.centerY(), Math.max(4.5f, r.height() * 0.135f),
+                    0xFF7CD4FF, Math.max(1.5f, 1.8f * sc));
+
+            String statusLbl = eqOn ? "Active · Dual EQ" : "Active · Bypass";
+            float bh = r.height() * 0.50f;
+            textPaint.setTypeface(tfBold);
+            textPaint.setTextSize(Math.max(10.5f, Math.min(bh * 0.52f, 16f * sc)));
+            float bw = Math.max(bh * 2.4f, textPaint.measureText(statusLbl) + bh * 0.85f);
+            float bRight = chCx - Math.max(10f, padX * 0.78f);
+            float bLeft = bRight - bw;
+            rTmp3.set(bLeft, r.centerY() - bh * 0.5f, bRight, r.centerY() + bh * 0.5f);
+            applyUnitShader(eqOn ? settingsAmberPillGrad : settingsBlueBadgeBrightGrad, rTmp3);
+            c.drawRoundRect(rTmp3, bh * 0.5f, bh * 0.5f, fillPaint);
+            fillPaint.setShader(null);
+            strokePaint.setColor(eqOn ? 0x90F8D276 : 0xA670C4FF);
+            strokePaint.setStrokeWidth(Math.max(0.95f, 1.05f * sc));
+            c.drawRoundRect(rTmp3, bh * 0.5f, bh * 0.5f, strokePaint);
+            textPaint.setTextAlign(Paint.Align.CENTER);
+            textPaint.setColor(0xFFFFFFFF);
+            canvasDrawCenteredText(c, statusLbl, rTmp3.centerX(), rTmp3.centerY());
+
+            float txtLeft = icx + iconSz * 0.52f + Math.max(8f, padX * 0.60f);
+            float avail = Math.max(40f, bLeft - txtLeft - Math.max(8f, padX * 0.50f));
+            String dspTitle = (strSnap[35] != null && !strSnap[35].isEmpty()) ? strSnap[35] : "Hardware DSP";
+            String dspSub = (strSnap[36] != null && !strSnap[36].isEmpty()) ? strSnap[36] : "Tap to open DSP";
+            textPaint.setTypeface(tfBold);
+            textPaint.setTextAlign(Paint.Align.LEFT);
+            textPaint.setColor(0xFFFFFFFF);
+            textPaint.setTextSize(txtSz * 0.96f);
+            CharSequence ellT = TextUtils.ellipsize(dspTitle, textPaint, avail, TextUtils.TruncateAt.END);
+            canvasDrawCenteredText(c, ellT.toString(), txtLeft, r.top + r.height() * 0.36f);
+
+            textPaint.setTypeface(tfRegular);
+            textPaint.setColor(0xFF9AC8EA);
+            textPaint.setTextSize(Math.max(10f, txtSz * 0.74f));
+            CharSequence ellS = TextUtils.ellipsize(dspSub, textPaint, avail, TextUtils.TruncateAt.END);
+            canvasDrawCenteredText(c, ellS.toString(), txtLeft, r.top + r.height() * 0.72f);
             return;
         }
 

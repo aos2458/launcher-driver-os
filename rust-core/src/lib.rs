@@ -340,6 +340,21 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeUpdateOta(
     with_engine(|e| e.update_ota(status, progress, cur, lat, msg));
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeUpdateDetectedDsp(
+    env: *mut JNIEnv,
+    _class: jclass,
+    detected: jboolean,
+    name: jstring,
+    detail: jstring,
+    pkg: jstring,
+) {
+    let n = jstring_to_string(env, name);
+    let d = jstring_to_string(env, detail);
+    let p = jstring_to_string(env, pkg);
+    with_engine(|e| e.update_detected_dsp(detected != JNI_FALSE, n, d, p));
+}
+
 /// Poll next pending OS action: returns "kind|arg" or empty string if queue is empty.
 #[no_mangle]
 pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativePollAction(
@@ -410,7 +425,7 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetLayoutR
 ) -> jint {
     let buf = with_engine(|e| {
         let l = &e.layout;
-        let mut v = Vec::with_capacity(456);
+        let mut v = Vec::with_capacity(464);
         push_rect(&mut v, l.sidebar);
         for i in 0..8 {
             if i < l.sidebar_items.len() {
@@ -491,6 +506,7 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetLayoutR
         push_rect(&mut v, l.eq_save_custom2_btn);
         push_rect(&mut v, l.wifi_status_btn);
         push_rect(&mut v, e.settings_content_rect());
+        push_rect(&mut v, l.eq_power_toggle);
         v
     });
     write_float_array(env, out_arr, &buf)
@@ -641,6 +657,9 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetFrameSt
             // Redesigned 7-tab Settings state [62..64]
             e.settings_tab as i32,
             if e.reset_confirm_open { 1 } else { 0 },
+            // Built-in EQ power & universal DSP auto-detection [64..66]
+            if e.config.eq_enabled { 1 } else { 0 },
+            if e.dsp_detected { 1 } else { 0 },
         ];
         (f, i)
     });
@@ -763,6 +782,8 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetStrings
         push(&mut out, &e.ota.current_version);
         push(&mut out, &e.ota.latest_version);
         push(&mut out, &e.ota.message);
+        push(&mut out, &e.dsp_name);
+        push(&mut out, &e.dsp_detail);
         out
     });
     string_to_jstring(env, &s)
@@ -1404,6 +1425,8 @@ mod tests {
             let l = layout::Layout::compute(w, h, d);
             assert_eq!(l.eq_auto_toggle.w, 0.0, "{}x{}: Page 2 Auto must be removed", w, h);
             assert_eq!(l.map_auto_toggle.w, 0.0, "{}x{}: Page 3 Auto must be removed", w, h);
+            assert!(l.eq_power_toggle.w > 60.0 && l.eq_power_toggle.h > 24.0);
+            assert!(l.eq_power_toggle.right() < l.eq_pick_btn.x);
             assert!(l.eq_pick_btn.right() < l.eq_launch_btn.x);
             for i in 0..7 {
                 assert!(l.eq_presets[i].right() < l.eq_presets[i + 1].x);
@@ -1438,7 +1461,12 @@ mod tests {
 
         let eq_act = engine.pop_action().expect("Expected APPLY_EQ action");
         assert_eq!(eq_act.kind, state::action_kind::APPLY_EQ);
-        assert_eq!(eq_act.arg.split(',').count(), 15, "APPLY_EQ must carry 13 bands + bass + virt");
+        assert_eq!(
+            eq_act.arg.split(',').count(),
+            16,
+            "APPLY_EQ must carry eq_enabled + 13 bands + bass + virt"
+        );
+        assert!(eq_act.arg.starts_with("0,"), "EQ must remain bypassed (0) until explicitly toggled ON");
 
         engine.on_touch(0, s12.cx(), s12.bottom() - 4.0, 300);
         engine.on_touch(2, s12.cx(), s12.bottom() - 4.0, 330);
@@ -2446,5 +2474,131 @@ mod tests {
         engine.on_touch(2, ov.rect.cx(), ov.rect.cy(), 3040);
         assert_eq!(engine.config.over_volume_max_pct, 150);
         assert_eq!(engine.effective_volume_max_pct(), 150);
+    }
+
+    #[test]
+    fn test_eq_power_toggle_default_off_and_conditional_dsp_detection_ui() {
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1280.0, 720.0, 1.5);
+
+        // 1. Built-in EQ MUST default to OFF with zero artificial BassBoost/Virtualizer
+        assert!(!engine.config.eq_enabled);
+        assert_eq!(engine.config.bass_boost, 0);
+        assert_eq!(engine.config.virtualizer, 0);
+        assert!(!engine.dsp_detected);
+
+        // Initial APPLY_EQ emitted on startup must signal bypassed (0,...)
+        let mut saw_bypass_eq = false;
+        while let Some(act) = engine.pop_action() {
+            if act.kind == state::action_kind::APPLY_EQ {
+                assert!(act.arg.starts_with("0,"), "Startup EQ must be OFF (0,...), got {}", act.arg);
+                saw_bypass_eq = true;
+            }
+        }
+        assert!(saw_bypass_eq);
+
+        // 2. Page 2 EQ Power Toggle switches ON -> emits "1,..." and OFF -> emits "0,..."
+        engine.pager.snap_to(1);
+        engine.pager.scroll_x = 1.0;
+        let pwr = engine.layout.eq_power_toggle;
+        engine.on_touch(0, pwr.cx(), pwr.cy(), 100);
+        engine.on_touch(2, pwr.cx(), pwr.cy(), 140);
+        assert!(engine.config.eq_enabled);
+        let on_act = engine.pop_action().expect("Expected APPLY_EQ ON");
+        assert_eq!(on_act.kind, state::action_kind::APPLY_EQ);
+        assert!(on_act.arg.starts_with("1,"));
+
+        // Config roundtrip persists eq_enabled = true; legacy config without eq_enabled defaults false
+        let saved = engine.config.serialize();
+        assert!(LauncherConfig::deserialize(&saved).eq_enabled);
+        assert!(!LauncherConfig::deserialize("bg_mode=0\neq_preset=1\n").eq_enabled);
+
+        engine.on_touch(0, pwr.cx(), pwr.cy(), 200);
+        engine.on_touch(2, pwr.cx(), pwr.cy(), 240);
+        assert!(!engine.config.eq_enabled);
+        let off_act = engine.pop_action().expect("Expected APPLY_EQ OFF");
+        assert_eq!(off_act.kind, state::action_kind::APPLY_EQ);
+        assert!(off_act.arg.starts_with("0,"));
+
+        // 3. Settings -> Audio: NO DSP card when dsp_detected == false; SHOWS DSP card when dsp_detected == true!
+        for &local_telem in &[false, true] {
+            for &(w, h, d) in &[
+                (1024.0_f32, 600.0_f32, 1.0_f32),
+                (1280.0, 720.0, 1.5),
+                (1920.0, 1080.0, 2.0),
+                (2400.0, 1080.0, 2.5),
+            ] {
+                let mut e = LauncherEngine::new(String::new());
+                e.set_device_telemetry_mode(local_telem);
+                e.resize(w, h, d);
+                e.open_overlay(state::Overlay::Settings);
+                e.settings_tab = 2; // Audio tab
+
+                let (items_no_dsp, _) = e.compute_settings_layout();
+                assert!(items_no_dsp.iter().any(|i| i.id == state::settings_id::TOGGLE_EQ_ENABLED));
+                assert!(
+                    !items_no_dsp.iter().any(|i| i.id == state::settings_id::DETECTED_DSP_CARD),
+                    "DETECTED_DSP_CARD must be hidden when no DSP is detected"
+                );
+
+                // Now detect a hardware/system DSP -> card MUST appear cleanly with zero overlap!
+                e.update_detected_dsp(
+                    true,
+                    "AKM AK7604 Hardware DSP".to_string(),
+                    "Hardware DSP · Native Audio".to_string(),
+                    "com.syu.eq".to_string(),
+                );
+                let c = e.settings_content_rect();
+                let (items_dsp, total_h) = e.compute_settings_layout();
+                assert!(
+                    items_dsp.iter().any(|i| i.id == state::settings_id::DETECTED_DSP_CARD),
+                    "DETECTED_DSP_CARD must appear in Audio tab when DSP is detected"
+                );
+                assert!(
+                    total_h <= c.h * 1.02,
+                    "{}x{} (std={}): Audio tab with DSP overflowed c.h (total_h={} vs c.h={})",
+                    w, h, local_telem, total_h, c.h
+                );
+                for i in 0..items_dsp.len() {
+                    let a = items_dsp[i].rect;
+                    for j in (i + 1)..items_dsp.len() {
+                        let b = items_dsp[j].rect;
+                        let overlap = a.x < b.right() - 0.5
+                            && a.right() > b.x + 0.5
+                            && a.y < b.bottom() - 0.5
+                            && a.bottom() > b.y + 0.5;
+                        assert!(
+                            !overlap,
+                            "{}x{} (std={}): Audio tab items {} and {} overlap with DSP card",
+                            w, h, local_telem, items_dsp[i].id, items_dsp[j].id
+                        );
+                    }
+                }
+            }
+        }
+
+        // 4. Tapping TOGGLE_EQ_ENABLED inside Settings -> Audio toggles EQ ON, and Factory Reset turns EQ OFF
+        engine.open_overlay(state::Overlay::Settings);
+        engine.settings_tab = 2;
+        while engine.pop_action().is_some() {}
+        let (aud_items, _) = engine.compute_settings_layout();
+        let eq_sw = aud_items
+            .iter()
+            .find(|i| i.id == state::settings_id::TOGGLE_EQ_ENABLED)
+            .unwrap()
+            .rect;
+        engine.on_touch(0, eq_sw.cx(), eq_sw.cy(), 300);
+        engine.on_touch(2, eq_sw.cx(), eq_sw.cy(), 340);
+        assert!(engine.config.eq_enabled);
+        assert_eq!(engine.pop_action().unwrap().kind, state::action_kind::APPLY_EQ);
+
+        engine.settings_tab = 5;
+        engine.reset_confirm_open = true;
+        let (_, confirm_btn) = engine.reset_dialog_buttons();
+        engine.on_touch(0, confirm_btn.cx(), confirm_btn.cy(), 400);
+        engine.on_touch(2, confirm_btn.cx(), confirm_btn.cy(), 440);
+        assert!(!engine.config.eq_enabled);
+        assert_eq!(engine.config.bass_boost, 0);
+        assert_eq!(engine.config.virtualizer, 0);
     }
 }

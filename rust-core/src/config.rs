@@ -113,6 +113,7 @@ pub struct LauncherConfig {
     pub brand_title: String,
     pub use_24h: bool,
     pub use_celsius: bool,
+    pub eq_enabled: bool,
     pub eq_preset: i32,
     pub eq_bands: [i32; EQ_BAND_COUNT], // -100 to +100 (-12dB..+12dB)
     pub bass_boost: i32,                // 0 to 100
@@ -152,16 +153,18 @@ impl Default for LauncherConfig {
             brand_title: "Driver-os".to_string(),
             use_24h: true,
             use_celsius: true,
+            // Built-in EQ defaults to OFF so native hardware/software DSP curves are NEVER dropped or over-driven on launch!
+            eq_enabled: false,
             eq_preset: 0,
             eq_bands: [0; EQ_BAND_COUNT],
-            bass_boost: 30,
-            virtualizer: 20,
+            bass_boost: 0,
+            virtualizer: 0,
             custom_eq_1: [0; EQ_BAND_COUNT],
-            custom_bass_1: 30,
-            custom_virt_1: 20,
+            custom_bass_1: 0,
+            custom_virt_1: 0,
             custom_eq_2: [0; EQ_BAND_COUNT],
-            custom_bass_2: 30,
-            custom_virt_2: 20,
+            custom_bass_2: 0,
+            custom_virt_2: 0,
             over_volume_max_pct: 0, // Auto per-model ceiling
         }
     }
@@ -240,6 +243,7 @@ impl LauncherConfig {
         out.push_str(&format!("brand_title={}\n", escape(&self.brand_title)));
         out.push_str(&format!("use_24h={}\n", if self.use_24h { 1 } else { 0 }));
         out.push_str(&format!("use_celsius={}\n", if self.use_celsius { 1 } else { 0 }));
+        out.push_str(&format!("eq_enabled={}\n", if self.eq_enabled { 1 } else { 0 }));
         out.push_str(&format!("eq_preset={}\n", self.eq_preset));
         out.push_str(&format!("eq_bands={}\n", format_eq_bands(&self.eq_bands)));
         out.push_str(&format!("bass_boost={}\n", self.bass_boost));
@@ -321,6 +325,7 @@ impl LauncherConfig {
                 }
                 "use_24h" => cfg.use_24h = v == "1",
                 "use_celsius" => cfg.use_celsius = v == "1",
+                "eq_enabled" => cfg.eq_enabled = v == "1",
                 "eq_preset" => {
                     if let Ok(n) = v.parse::<i32>() {
                         cfg.eq_preset = n.clamp(0, 8);

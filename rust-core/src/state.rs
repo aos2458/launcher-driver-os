@@ -119,7 +119,7 @@ impl Default for OtaState {
         Self {
             status: ota_status::IDLE,
             progress: 0,
-            current_version: "1.3.4.h6".to_string(),
+            current_version: "1.3.5".to_string(),
             latest_version: String::new(),
             message: "GitHub OTA · Tap to check".to_string(),
         }
@@ -350,6 +350,8 @@ pub mod settings_id {
     pub const PICK_BT_PHONE_APP: i32 = 204;
     pub const CYCLE_OVER_VOLUME: i32 = 205;
     pub const LAUNCH_WAVELET_EQ: i32 = 206;
+    pub const TOGGLE_EQ_ENABLED: i32 = 207;
+    pub const DETECTED_DSP_CARD: i32 = 208;
 
     pub const EDIT_HOME_GRID: i32 = 300;
     pub const EDIT_PAGE3_GRID: i32 = 301;
@@ -395,6 +397,10 @@ pub struct LauncherEngine {
     pub gps: GpsState,
     pub ota: OtaState,
     pub local_device_telemetry: bool,
+    pub dsp_detected: bool,
+    pub dsp_name: String,
+    pub dsp_detail: String,
+    pub dsp_detected_pkg: String,
 
     pub volume_pct: i32,
     pub detected_over_volume_max_pct: i32,
@@ -448,6 +454,10 @@ impl LauncherEngine {
             gps: GpsState::default(),
             ota: OtaState::default(),
             local_device_telemetry: false,
+            dsp_detected: false,
+            dsp_name: String::new(),
+            dsp_detail: String::new(),
+            dsp_detected_pkg: String::new(),
             volume_pct: 50,
             detected_over_volume_max_pct: 200,
             volume_osd_timer: 0.0,
@@ -1226,7 +1236,27 @@ impl LauncherEngine {
         }
     }
 
+    fn toggle_eq_enabled(&mut self) {
+        self.config.eq_enabled = !self.config.eq_enabled;
+        self.save_config();
+        self.emit_apply_eq();
+        if self.config.eq_enabled {
+            if self.dsp_detected {
+                self.show_toast("Equalizer ON · Clip-Safe Headroom (External DSP Active)");
+            } else {
+                self.show_toast("Equalizer ON (13-Band Clip-Safe)");
+            }
+        } else {
+            self.show_toast("Equalizer OFF · Native DSP Passthrough");
+        }
+    }
+
     fn handle_page2_tap(&mut self, x: f32, y: f32) {
+        if self.layout.eq_power_toggle.contains(x, y) {
+            self.eq_save_mode = false;
+            self.toggle_eq_enabled();
+            return;
+        }
         if self.layout.eq_launch_btn.contains(x, y) {
             self.eq_save_mode = false;
             self.show_toast("Launching System DSP / EQ...");
@@ -1275,6 +1305,9 @@ impl LauncherEngine {
                 }
                 self.save_config();
                 self.emit_apply_eq();
+                if !self.config.eq_enabled {
+                    self.show_toast("Preset saved · Tap EQ: OFF to enable");
+                }
                 return;
             }
         }
@@ -1653,16 +1686,23 @@ impl LauncherEngine {
                 y += row_h2 * 1.04;
             }
             2 => {
-                // === TAB 2: AUDIO (DSP Auto-Open, DSP Picker, Wavelet, 13-Band EQ, Over-Volume) ===
+                // === TAB 2: AUDIO (EQ ON/OFF, Auto-Open DSP, DSP Picker, Wavelet, 13-Band EQ, Conditional Detected DSP, Over-Volume) ===
                 y += sec1_hdr;
                 let half_w = (c.w - gap_x * 1.4) * 0.5;
-                let r_big = row_h * 1.16;
+                let r_big = if self.dsp_detected { row_h * 1.04 } else { row_h * 1.12 };
+                let g_y = if self.dsp_detected { gap_y * 1.05 } else { gap_y * 1.35 };
+                let s_gap = if self.dsp_detected { sec_gap * 0.72 } else { sec_gap };
+                let s_hdr = if self.dsp_detected { sec_hdr * 0.90 } else { sec_hdr };
 
                 items.push(SettingsHitItem {
-                    id: settings_id::TOGGLE_AUTO_DSP,
-                    rect: Rect::new(c.x, y, c.w, r_big),
+                    id: settings_id::TOGGLE_EQ_ENABLED,
+                    rect: Rect::new(c.x, y, half_w, r_big),
                 });
-                y += r_big + gap_y * 1.4;
+                items.push(SettingsHitItem {
+                    id: settings_id::TOGGLE_AUTO_DSP,
+                    rect: Rect::new(c.x + half_w + gap_x * 1.4, y, half_w, r_big),
+                });
+                y += r_big + g_y;
 
                 items.push(SettingsHitItem {
                     id: settings_id::PICK_DSP_APP,
@@ -1672,20 +1712,30 @@ impl LauncherEngine {
                     id: settings_id::LAUNCH_WAVELET_EQ,
                     rect: Rect::new(c.x + half_w + gap_x * 1.4, y, half_w, r_big),
                 });
-                y += r_big + gap_y * 1.4;
+                y += r_big + g_y;
 
                 items.push(SettingsHitItem {
                     id: settings_id::OPEN_PAGE2_EQ,
                     rect: Rect::new(c.x, y, c.w, r_big),
                 });
-                y += r_big + sec_gap + sec_hdr;
+                y += r_big + s_gap + s_hdr;
+
+                // Strictly conditional: ONLY show Detected Hardware / System DSP card when a real DSP is detected!
+                if self.dsp_detected {
+                    let dsp_h = r_big * 1.08;
+                    items.push(SettingsHitItem {
+                        id: settings_id::DETECTED_DSP_CARD,
+                        rect: Rect::new(c.x, y, c.w, dsp_h),
+                    });
+                    y += dsp_h + s_gap + s_hdr;
+                }
 
                 if self.local_device_telemetry {
                     items.push(SettingsHitItem {
                         id: settings_id::CYCLE_OVER_VOLUME,
-                        rect: Rect::new(c.x, y, c.w, r_big * 1.08),
+                        rect: Rect::new(c.x, y, c.w, r_big * 1.04),
                     });
-                    y += r_big * 1.08;
+                    y += r_big * 1.04;
                 } else {
                     items.push(SettingsHitItem {
                         id: settings_id::SYSTEM_SETTINGS,
@@ -2085,6 +2135,19 @@ impl LauncherEngine {
                 self.config.auto_launch_dsp = !self.config.auto_launch_dsp;
                 self.save_config();
             }
+            settings_id::TOGGLE_EQ_ENABLED => {
+                self.toggle_eq_enabled();
+            }
+            settings_id::DETECTED_DSP_CARD => {
+                self.overlay = Overlay::None;
+                if !self.dsp_detected_pkg.is_empty() {
+                    self.push_action(action_kind::LAUNCH_PACKAGE, self.dsp_detected_pkg.clone());
+                } else if !self.config.dsp_package.is_empty() {
+                    self.push_action(action_kind::LAUNCH_DSP, self.config.dsp_package.clone());
+                } else {
+                    self.push_action(action_kind::OPEN_SYSTEM_SETTINGS, String::new());
+                }
+            }
             settings_id::PICK_DSP_APP => {
                 self.open_overlay(Overlay::AppPicker(PickerTarget::DspApp));
             }
@@ -2215,10 +2278,11 @@ impl LauncherEngine {
                 self.config.use_24h = true;
                 self.config.use_celsius = true;
                 self.config.over_volume_max_pct = 0;
+                self.config.eq_enabled = false;
                 self.config.eq_preset = 0;
                 self.config.eq_bands = [0; EQ_BAND_COUNT];
-                self.config.bass_boost = 30;
-                self.config.virtualizer = 20;
+                self.config.bass_boost = 0;
+                self.config.virtualizer = 0;
                 self.config.home_slots = build_default_home_slots(&self.installed_apps);
                 self.config.page3_slots =
                     build_default_page3_slots(&self.installed_apps, &self.config.map_package);
@@ -2289,7 +2353,8 @@ impl LauncherEngine {
     }
 
     fn emit_apply_eq(&mut self) {
-        let mut arg = String::with_capacity(64);
+        let mut arg = String::with_capacity(72);
+        arg.push_str(if self.config.eq_enabled { "1," } else { "0," });
         for i in 0..EQ_BAND_COUNT {
             arg.push_str(&self.config.eq_bands[i].to_string());
             arg.push(',');
@@ -2298,6 +2363,21 @@ impl LauncherEngine {
         arg.push(',');
         arg.push_str(&self.config.virtualizer.to_string());
         self.push_action(action_kind::APPLY_EQ, arg);
+    }
+
+    pub fn update_detected_dsp(&mut self, detected: bool, name: String, detail: String, pkg: String) {
+        let clean_name = name.trim().to_string();
+        self.dsp_detected = detected && !clean_name.is_empty();
+        if self.dsp_detected {
+            self.dsp_name = clean_name;
+            self.dsp_detail = detail.trim().to_string();
+            self.dsp_detected_pkg = pkg.trim().to_string();
+        } else {
+            self.dsp_name.clear();
+            self.dsp_detail.clear();
+            self.dsp_detected_pkg.clear();
+        }
+        self.update_overlay_max_scroll();
     }
 
     pub fn set_device_telemetry_mode(&mut self, local_device: bool) {

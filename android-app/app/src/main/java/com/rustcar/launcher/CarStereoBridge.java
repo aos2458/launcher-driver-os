@@ -778,13 +778,11 @@ public final class CarStereoBridge {
                 return;
             }
             if ("com.bt.ACTION_A2DP_RELEASE".equals(act)) {
+                // Switching to a local streaming app (Spotify, YouTube Music, JOOX) on Android head units
+                // releases A2DP audio focus while the phone stays connected over HFP / Phone Bridge!
+                // Never wipe connected phone status here — only clear BT music metadata & re-verify HFP/device link.
                 nwdBtA2dpConnected = false;
                 clearOemMediaState();
-                if (!nwdBtHfpConnected) {
-                    nwdBtDevConnected = false;
-                    clearOemBtDisconnectedState();
-                }
-                callback.onCarBtTelemetryUpdated();
                 pushOemBtMediaUpdate();
                 refreshNwdStateAsync();
                 return;
@@ -956,7 +954,18 @@ public final class CarStereoBridge {
                         if (!ma.isEmpty()) oemBtDeviceAddr = ma;
                     }
                 } else if (st == BluetoothProfile.STATE_DISCONNECTED) {
-                    clearOemBtDisconnectedState();
+                    // Switching to a local streaming app disconnects/suspends A2DP_SINK while phone HFP stays live!
+                    // Only clear connected phone state when HFP_CLIENT disconnects AND no other phone link remains.
+                    boolean isA2dpOnly = ACTION_A2DP_SINK_CONN.equals(act);
+                    boolean otherLinkAlive = nwdBtHfpConnected
+                            || nwdBtDevConnected
+                            || hasConnectedHfpClientDevice()
+                            || phoneBridge.isFresh();
+                    if (!isA2dpOnly && !otherLinkAlive) {
+                        clearOemBtDisconnectedState();
+                    } else if (isA2dpOnly) {
+                        clearOemMediaState();
+                    }
                 }
                 callback.onCarBtTelemetryUpdated();
                 pushOemBtMediaUpdate();
@@ -1006,7 +1015,9 @@ public final class CarStereoBridge {
                 parseOemMusicExtras(ex);
             }
             if (isBtIntent) {
-                parseOemBtExtras(ex);
+                // Music intents (e.g. com.syu.bt.music / com.ts.bt.music / com.xyauto.bt.music) send state=0
+                // when BT Music pauses for local Spotify/YouTube Music — NEVER treat music pause as BT phone disconnect!
+                parseOemBtExtras(ex, !isMusicIntent);
                 if (isCallIntent) {
                     parseOemCallExtras(ex);
                 }
@@ -1863,9 +1874,11 @@ public final class CarStereoBridge {
             }
         }
 
-        // 6. Optional DriveOS Phone Bridge telemetry (strictly optional — head-unit BT app name always wins!)
+        // 6. DriveOS Phone Bridge live telemetry (Wi-Fi Hotspot UDP OR BT SPP):
+        //    Keep phone status (name, battery %, cellular signal) live continuously even when playing
+        //    local head-unit streaming apps (Spotify, YouTube Music, JOOX) that pause A2DP BT audio!
         PhoneBridgeReceiver.Snapshot br = phoneBridge.getSnapshot();
-        if (br.fresh && (out.connected || (!oemBtKnown && "BT SPP".equals(br.transport)))) {
+        if (br.fresh) {
             out.connected = true;
             if (br.batteryPct >= 0) {
                 out.batteryPct = br.batteryPct;
@@ -2837,7 +2850,18 @@ public final class CarStereoBridge {
     // Internal Broadcast Parsing & Platform Detection Helpers
     // -------------------------------------------------------------------------
 
-    private void parseOemBtExtras(Bundle ex) {
+    @SuppressLint("MissingPermission")
+    private boolean hasConnectedHfpClientDevice() {
+        if (!hasBluetoothPermission() || hfpClientProxy == null) return false;
+        try {
+            List<BluetoothDevice> devs = hfpClientProxy.getConnectedDevices();
+            return devs != null && !devs.isEmpty();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void parseOemBtExtras(Bundle ex, boolean allowDisconnect) {
         boolean changed = false;
         String name = firstStringExtra(ex, "extra_bt_device_name", "device_name", "bt_name", "dev_name", "phone_name", "remote_name", "name");
         if (!isPlaceholderBtName(name)) {
@@ -2849,26 +2873,39 @@ public final class CarStereoBridge {
             oemBtDeviceAddr = addr;
         }
 
+        boolean looksLikeMusicPayload = ex.containsKey("play_state")
+                || ex.containsKey("is_playing")
+                || ex.containsKey("playing")
+                || ex.containsKey("title")
+                || ex.containsKey("track")
+                || ex.containsKey("song");
+
         if (ex.containsKey("connected") || ex.containsKey("bt_connected") || ex.containsKey("is_connected")) {
             boolean c = ex.getBoolean("connected",
                     ex.getBoolean("bt_connected", ex.getBoolean("is_connected", oemBtConnected)));
-            oemBtKnown = true;
-            if (!c) {
-                clearOemBtDisconnectedState();
-            } else {
-                oemBtConnected = true;
-            }
-            changed = true;
-        } else {
-            int st = firstIntExtra(ex, -1, "connect_state", "bt_state", "state", "status");
-            if (st >= 0) {
+            if (c) {
                 oemBtKnown = true;
-                if (st < 1) {
-                    clearOemBtDisconnectedState();
-                } else {
-                    oemBtConnected = true;
-                }
+                oemBtConnected = true;
                 changed = true;
+            } else if (allowDisconnect) {
+                oemBtKnown = true;
+                clearOemBtDisconnectedState();
+                changed = true;
+            }
+        } else {
+            int st = firstIntExtra(ex, -1,
+                    looksLikeMusicPayload ? new String[]{"connect_state"}
+                            : new String[]{"connect_state", "bt_state", "state", "status"});
+            if (st >= 0) {
+                if (st >= 1) {
+                    oemBtKnown = true;
+                    oemBtConnected = true;
+                    changed = true;
+                } else if (allowDisconnect && !looksLikeMusicPayload) {
+                    oemBtKnown = true;
+                    clearOemBtDisconnectedState();
+                    changed = true;
+                }
             }
         }
 

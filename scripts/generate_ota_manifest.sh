@@ -3,14 +3,14 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${OTA_REPO_SLUG:-aos2458/launcher-driver-os}"
-RELEASE_TAG="${OTA_RELEASE_TAG:-v1.3.4.h8}"
+RELEASE_TAG="${OTA_RELEASE_TAG:-v1.3.5}"
 LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-v1.3-android7.1+.apk}"
 STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-v1.3-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-v1.3.4.h8 (เฉพาะเวอร์ชันจอ Android ติดรถ): เพิ่มหน้าต่าง BT Diagnostics ใน Settings → Bluetooth สำหรับแสดงข้อมูลจริงจาก com.bt.bc03, Settings.System, getprop, Android Bluetooth และ Notification เพื่อตรวจหาต้นตอชื่ออุปกรณ์บนจอ LEXIA K2401 ให้ตรงจุด 100%}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-v1.3.4.h6 hotfix: เพิ่มขนาดปุ่มเลือกรูปวอลเปเปอร์จาก Gallery (+ Gallery ในหน้า General ใหญ่ขึ้น ~3.5 เท่า และการ์ด Custom Gallery Wallpaper ในหน้า Display สูงขึ้น) ให้กดง่ายบนจอสัมผัสทุกขนาด}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-v1.3.5 (Car Stereo Edition): แก้เสียงแตกบนจอ Android Q11/TQ9 และทุกรุ่นด้วย Stereo Clip-Safe EQ + Auto Negative Preamp Headroom, เพิ่มปุ่มเปิด/ปิด Equalizer (ค่าเริ่มต้นปิดเพื่อไม่ให้ Drop เสียง DSP และไม่ Over Sound), เพิ่มระบบตรวจจับ DSP ทุกรุ่นอัตโนมัติ (แสดงใน Settings -> Audio และ About เมื่อตรวจพบเท่านั้น) และแก้สถานะโทรศัพท์ (ชื่อ/แบต/สัญญาณ) ให้แสดงตลอดไม่ว่าจะฟังเพลงผ่าน Bluetooth หรือแอพสตรีมมิ่งในจอ}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-v1.3.5 (Standard Android Edition): เพิ่มปุ่มเปิด/ปิด Equalizer (ค่าเริ่มต้นปิดเพื่อไม่ให้ Drop ย่านความถี่ DSP และไม่ Over Sound), อัปเกรด Stereo Clip-Safe EQ + Auto Negative Preamp Headroom และเพิ่มระบบตรวจจับ DSP ทุกรุ่นอัตโนมัติ (แสดงใน Settings -> Audio และ About เมื่อตรวจพบเท่านั้น)}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-รองรับอัปเดต OTA ผ่าน GitHub ในตัวแอพ (ตรวจ SHA-256 + อัปเดตทับได้ทันที)}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"
