@@ -2,12 +2,15 @@ package com.rustcar.launcher;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
+import android.content.ComponentCallbacks2;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.graphics.Color;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
@@ -17,10 +20,17 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Ultra-lightweight Fullscreen Immersive Car Home Launcher Activity.
@@ -30,9 +40,16 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
 
     private static final int REQ_PICK_WALLPAPER = 401;
     private static final int REQ_PERMISSIONS = 402;
+    private static final int REQ_PICK_LIVE_VIDEO = 403;
 
     private LauncherView launcherView;
+    private LiveWallpaperHost liveWallpaperHost;
+    private WallpaperProfileManager.Profile wallpaperProfile;
     private SystemBridge systemBridge;
+    private AlertDialog videoProgressDialog;
+    private ProgressBar videoProgressBar;
+    private TextView videoProgressText;
+    private AtomicBoolean videoOptCancelled;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean receiversRegistered = false;
 
@@ -78,13 +95,52 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         NativeBridge.nativeInit(getFilesDir().getAbsolutePath());
         NativeBridge.nativeSetDeviceTelemetryMode(!EditionConfig.IS_CAR_STEREO);
 
+        // Auto-detect hardware RAM profile (<= 1200MB Low-RAM vs Standard) before rendering
+        wallpaperProfile = WallpaperProfileManager.detect(this);
+        NativeBridge.nativeUpdateLiveWallpaperHardware(
+                wallpaperProfile.isLowRam,
+                wallpaperProfile.shortLabel,
+                WallpaperProfileManager.hasOptimizedVideo(this),
+                false);
+
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         applyImmersiveMode();
 
         systemBridge = new SystemBridge(this, this);
+        liveWallpaperHost = new LiveWallpaperHost(this, wallpaperProfile, new LiveWallpaperHost.StateCallback() {
+            @Override
+            public void onLiveWallpaperVisibilityChanged(boolean liveLayerOpaque) {
+                if (launcherView != null) {
+                    launcherView.setLiveWallpaperOpaque(liveLayerOpaque);
+                }
+            }
+
+            @Override
+            public void onLowMemoryFallbackTriggered() {
+                NativeBridge.nativeUpdateLiveWallpaperHardware(
+                        wallpaperProfile.isLowRam,
+                        wallpaperProfile.shortLabel,
+                        WallpaperProfileManager.hasOptimizedVideo(MainActivity.this),
+                        true);
+                if (launcherView != null) {
+                    launcherView.syncFromRust();
+                    launcherView.invalidate();
+                }
+            }
+        });
+
         launcherView = new LauncherView(this, systemBridge, this::dispatchRustAction);
-        setContentView(launcherView);
+        launcherView.setBackgroundColor(Color.TRANSPARENT);
+
+        // Zero-waste layered root: bottom-most LiveWallpaperHost behind transparent LauncherView
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
+        root.addView(liveWallpaperHost, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(launcherView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(root);
 
         registerSystemReceivers();
         systemBridge.start();
@@ -120,6 +176,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         if (launcherView != null) {
             launcherView.drainRustActions();
         }
+        if (liveWallpaperHost != null) {
+            liveWallpaperHost.onHostResume();
+        }
         if (systemBridge != null) {
             systemBridge.resume();
             systemBridge.onActivityResumedOta(this);
@@ -137,15 +196,43 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
     protected void onPause() {
         super.onPause();
         handler.removeCallbacks(clockTicker);
+        if (liveWallpaperHost != null) {
+            liveWallpaperHost.onHostPause();
+        }
         if (systemBridge != null) {
             systemBridge.pause();
         }
     }
 
     @Override
+    protected void onStop() {
+        super.onStop();
+        if (liveWallpaperHost != null) {
+            liveWallpaperHost.onHostStop();
+        }
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (liveWallpaperHost != null
+                && (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+                || level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE)) {
+            liveWallpaperHost.enterLowMemoryFallback();
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        if (videoOptCancelled != null) {
+            videoOptCancelled.set(true);
+        }
+        dismissVideoProgressDialog();
         unregisterSystemReceivers();
+        if (liveWallpaperHost != null) {
+            liveWallpaperHost.onHostDestroy();
+        }
         if (systemBridge != null) {
             systemBridge.destroy();
         }
@@ -297,13 +384,158 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
                     } else {
                         handler.post(() -> {
                             try {
-                                android.widget.Toast.makeText(MainActivity.this,
-                                        "Failed to load image", android.widget.Toast.LENGTH_SHORT).show();
+                                Toast.makeText(MainActivity.this,
+                                        "Failed to load image", Toast.LENGTH_SHORT).show();
                             } catch (Throwable ignored) {}
                         });
                     }
                 }).start();
             }
+        } else if (requestCode == REQ_PICK_LIVE_VIDEO && resultCode == RESULT_OK && data != null) {
+            final Uri uri = data.getData();
+            if (uri != null) {
+                startVideoWallpaperOptimization(uri);
+            }
+        }
+    }
+
+    private void openLiveVideoPicker() {
+        if (systemBridge != null) systemBridge.clearAccWakeGuard();
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("video/*");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(intent, REQ_PICK_LIVE_VIDEO);
+        } catch (Throwable e1) {
+            try {
+                Intent pick = new Intent(Intent.ACTION_PICK, android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI);
+                pick.setType("video/*");
+                pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivityForResult(pick, REQ_PICK_LIVE_VIDEO);
+            } catch (Throwable e2) {
+                try {
+                    Intent fallback = new Intent(Intent.ACTION_GET_CONTENT);
+                    fallback.setType("video/*");
+                    fallback.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivityForResult(fallback, REQ_PICK_LIVE_VIDEO);
+                } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    private void startVideoWallpaperOptimization(final Uri uri) {
+        if (videoOptCancelled != null) {
+            videoOptCancelled.set(true);
+        }
+        final AtomicBoolean cancelFlag = new AtomicBoolean(false);
+        videoOptCancelled = cancelFlag;
+        showVideoProgressDialog(cancelFlag);
+
+        VideoWallpaperOptimizer.optimizeAsync(
+                this,
+                uri,
+                wallpaperProfile,
+                cancelFlag,
+                new VideoWallpaperOptimizer.ProgressCallback() {
+                    @Override
+                    public void onProgress(final int percent, final String statusText) {
+                        handler.post(() -> {
+                            if (videoProgressBar != null) {
+                                videoProgressBar.setProgress(Math.max(0, Math.min(100, percent)));
+                            }
+                            if (videoProgressText != null && statusText != null) {
+                                videoProgressText.setText(statusText + " (" + percent + "%)");
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onCompleted(final boolean trimmedTo30s) {
+                        handler.post(() -> {
+                            dismissVideoProgressDialog();
+                            if (isFinishing() || isDestroyed()) return;
+                            if (liveWallpaperHost != null) {
+                                liveWallpaperHost.onOptimizedVideoUpdated();
+                            }
+                            NativeBridge.nativeUpdateLiveWallpaperHardware(
+                                    wallpaperProfile.isLowRam,
+                                    wallpaperProfile.shortLabel,
+                                    WallpaperProfileManager.hasOptimizedVideo(MainActivity.this),
+                                    false);
+                            NativeBridge.nativeOnLiveVideoReady(true);
+                            if (launcherView != null) {
+                                launcherView.drainRustActions();
+                                launcherView.syncFromRust();
+                                launcherView.invalidate();
+                            }
+                            if (trimmedTo30s) {
+                                try {
+                                    Toast.makeText(MainActivity.this,
+                                            "Video exceeded 30s · Auto-trimmed to first 30s",
+                                            Toast.LENGTH_LONG).show();
+                                } catch (Throwable ignored) {}
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onError(final String message) {
+                        handler.post(() -> {
+                            dismissVideoProgressDialog();
+                            if (isFinishing() || isDestroyed()) return;
+                            try {
+                                Toast.makeText(MainActivity.this,
+                                        "Video optimization failed: " + message,
+                                        Toast.LENGTH_LONG).show();
+                            } catch (Throwable ignored) {}
+                        });
+                    }
+                });
+    }
+
+    private void showVideoProgressDialog(final AtomicBoolean cancelFlag) {
+        dismissVideoProgressDialog();
+        try {
+            float d = getResources().getDisplayMetrics().density;
+            int pad = Math.round(20f * d);
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setPadding(pad, Math.round(14f * d), pad, Math.round(10f * d));
+
+            videoProgressText = new TextView(this);
+            videoProgressText.setText("Optimizing video (" + wallpaperProfile.shortLabel + ")...");
+            videoProgressText.setTextSize(14f);
+            videoProgressText.setPadding(0, 0, 0, Math.round(10f * d));
+            box.addView(videoProgressText);
+
+            videoProgressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            videoProgressBar.setIndeterminate(false);
+            videoProgressBar.setMax(100);
+            videoProgressBar.setProgress(2);
+            box.addView(videoProgressBar, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            AlertDialog.Builder builder = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert);
+            builder.setTitle("Optimizing Video Wallpaper");
+            builder.setView(box);
+            builder.setCancelable(false);
+            builder.setNegativeButton("Cancel", (dlg, which) -> {
+                cancelFlag.set(true);
+                dlg.dismiss();
+            });
+            videoProgressDialog = builder.create();
+            videoProgressDialog.show();
+        } catch (Throwable ignored) {}
+    }
+
+    private void dismissVideoProgressDialog() {
+        AlertDialog dlg = videoProgressDialog;
+        videoProgressDialog = null;
+        videoProgressBar = null;
+        videoProgressText = null;
+        if (dlg != null) {
+            try { dlg.dismiss(); } catch (Throwable ignored) {}
         }
     }
 
@@ -418,9 +650,30 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             case NativeBridge.ACTION_SET_AUTO_OTA:
                 systemBridge.setAutoCheckOtaEnabled("1".equals(arg));
                 break;
+            case NativeBridge.ACTION_SET_LIVE_WALLPAPER:
+                applyLiveWallpaperAction(arg);
+                break;
+            case NativeBridge.ACTION_PICK_LIVE_VIDEO:
+                openLiveVideoPicker();
+                break;
             default:
                 break;
         }
+    }
+
+    private void applyLiveWallpaperAction(String arg) {
+        if (liveWallpaperHost == null || arg == null) return;
+        try {
+            String[] parts = arg.split("\\|");
+            boolean en = parts.length > 0 && "1".equals(parts[0]);
+            int src = parts.length > 1 ? Integer.parseInt(parts[1]) : WallpaperProfileManager.SOURCE_SHADER;
+            int fps = parts.length > 2 ? Integer.parseInt(parts[2]) : wallpaperProfile.defaultFps;
+            liveWallpaperHost.applyConfig(en, src, fps);
+            if (launcherView != null) {
+                launcherView.setLiveWallpaperOpaque(liveWallpaperHost.isLiveSurfaceVisible());
+                launcherView.invalidate();
+            }
+        } catch (Throwable ignored) {}
     }
 
     private void applyDisplayBlackout(boolean off) {
@@ -437,6 +690,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             }
             applyImmersiveMode();
         } catch (Throwable ignored) {}
+        if (liveWallpaperHost != null) {
+            liveWallpaperHost.onDisplayBlackoutChanged(off);
+        }
         if (systemBridge != null) {
             systemBridge.onDisplayBlackoutChanged(off);
         }
@@ -471,6 +727,16 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             launcherView.syncFromRust();
             launcherView.drainRustActions();
             launcherView.invalidate();
+        }
+    }
+
+    @Override
+    public void onPowerStateChanged(boolean powerOn) {
+        if (liveWallpaperHost == null) return;
+        if (powerOn) {
+            liveWallpaperHost.onHostResume();
+        } else {
+            liveWallpaperHost.onHostPause();
         }
     }
 }

@@ -1,5 +1,21 @@
 # Changelog
 
+## vHL6 — Ultra-Lightweight In-App Live Wallpaper (OpenGL ES 2.0 Shader + Hardware MediaCodec Video) (2026-12-29)
+- **Version Update (`HL6-CarStereo` & `HL6-Standard`, `versionCode 36`, tag `vHL6`):**
+  - Updated versionName to `HL6` across build scripts, OTA manifest, About screen, and Rust/Java defaults (`minSdk 25` / Android 7.1+ through Android 16).
+- **Zero-Waste In-App Background Layer (`LiveWallpaperHost` inside `MainActivity`, zero `WallpaperService`):**
+  - Bottom-most hardware background layer behind a transparent `LauncherView`, completely detached when OFF (0% CPU/GPU, 0 VRAM).
+  - Strict lifecycle management: pauses rendering immediately in `onPause()`, Display Blackout, and ACC OFF / Screen OFF; destroys GL context and releases `MediaPlayer` in `onStop()` on Low-RAM (`<= 1200MB`) head units and restores cleanly in `onResume()`.
+  - Low-memory failsafe (`onTrimMemory(TRIM_MEMORY_RUNNING_CRITICAL)`): immediately stops Live Wallpaper and falls back to the cached static first-frame JPEG / static launcher wallpaper to prevent LMK crashes.
+- **Auto-Detect Hardware RAM Profile (`WallpaperProfileManager`):**
+  - **Low-RAM (`<= 1200MB` or `isLowRamDevice()`):** defaults to `30 FPS`, `0.25x` GL resolution scale, `RGB_565` (`5-6-5-0`), `640x360` (360p) @ `24fps` `~900kbps` H.264 Baseline Profile, aggressive `onStop()` teardown.
+  - **Standard (`> 1200MB`):** defaults to `60 FPS`, `0.50x` GL resolution scale, `RGB_888` (`8-8-8-0`), `1280x720` (720p) @ `30fps` `~2.5Mbps` H.264.
+- **Two Live Wallpaper Modes + Smooth 30/60 FPS Controller:**
+  - **Mode A (`ProceduralShaderWallpaperView` + `ChoreographerFpsController`):** Zero-allocation OpenGL ES 2.0 dark Pioneer automotive speed-wave fragment shader with `SurfaceHolder.setFixedSize()` scaling and `RENDERMODE_WHEN_DIRTY` paced strictly by `Choreographer.FrameCallback` (`30` / `60 FPS`).
+  - **Mode B (`VideoWallpaperOptimizer` + `VideoWallpaperView`):** Zero-FFmpeg hardware `MediaCodec` + `MediaExtractor` + `MediaMuxer` + EGL14 Surface-to-Surface transcoder (strips audio 100%, scales 360p/720p H.264, auto-trims >30s with warning, extracts & caches first-frame JPEG thumbnail behind a hardware `SurfaceView` — never `TextureView` — with seamless muted looping and zero black-screen flicker).
+- **General Settings (`Settings → General`) Live Wallpaper Section:**
+  - Added Master `Live Wallpaper` ON/OFF switch, `Source` selector (`Shader` / `Video`), `Video` file picker + live optimization progress dialog, `FPS` selector (`30 FPS` / `60 FPS`), and right-aligned Auto-Optimize RAM Profile badge (`Low-RAM · 360p` / `Standard · 720p`).
+
 ## v1.3.5 H5 — Auto Check Update Toggle (General Settings) & Zero-Body 60s HEAD OTA Probe (2026-12-29)
 - **User-Controllable `Auto Check Update` Switch in `Settings → General` (BOTH Editions — `1.3.5 H5-CarStereo` & `1.3.5 H5-Standard`, `versionCode 35`):**
   - Added a dedicated **`Auto Check Update`** ON/OFF toggle card right in `Settings → General` (`Automation & Apps` row alongside `Auto-Open DSP` and `Auto-Open Map`), persisted atomically in `car_launcher.cfg` (`auto_check_ota=1|0`, default ON) and restored on Factory Reset.

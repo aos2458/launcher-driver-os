@@ -78,12 +78,13 @@ public final class LauncherView extends View {
     // Pre-allocated JNI transfer buffers (0 allocations per frame)
     private final float[] rects = new float[468];
     private final float[] fState = new float[16];
-    private final int[] iState = new int[67];
+    private final int[] iState = new int[72];
     private final float[] settingsItems = new float[240];
     private int settingsItemCount = 0;
 
     // Cached strings snapshot
-    private final String[] strSnap = new String[37];
+    private final String[] strSnap = new String[38];
+    private boolean liveWallpaperOpaque = false;
     private final String[] homePkgs = new String[7];
     private final String[] homeLabels = new String[7];
     private final String[] page3Pkgs = new String[7];
@@ -513,6 +514,13 @@ public final class LauncherView extends View {
         invalidate();
     }
 
+    public void setLiveWallpaperOpaque(boolean opaque) {
+        if (this.liveWallpaperOpaque != opaque) {
+            this.liveWallpaperOpaque = opaque;
+            invalidate();
+        }
+    }
+
     public void syncFromRust() {
         NativeBridge.nativeGetFrameState(fState, iState);
         String raw = NativeBridge.nativeGetStringsSnapshot();
@@ -682,36 +690,38 @@ public final class LauncherView extends View {
             return;
         }
 
-        // 1. Background Layer (Pure Black #000000 by default on first launch)
-        int bgMode = iState[5];
-        if (bgMode == 0) {
-            canvas.drawColor(Color.BLACK);
-        } else if (bgMode == 5) {
-            canvas.drawColor(iState[6] | 0xFF000000);
-        } else if (bgBitmap != null && !bgBitmap.isRecycled()) {
-            // True aspect-fill (CENTER_CROP) so custom Gallery wallpapers ALWAYS fit any screen ratio with zero stretch
-            int bw = bgBitmap.getWidth();
-            int bh = bgBitmap.getHeight();
-            if (bw > 0 && bh > 0) {
-                float viewAspect = (float) w / h;
-                float bmpAspect = (float) bw / bh;
-                if (bmpAspect > viewAspect) {
-                    int cropW = Math.max(1, Math.round(bh * viewAspect));
-                    int left = (bw - cropW) / 2;
-                    bgSrcRect.set(left, 0, left + cropW, bh);
+        // 1. Background Layer (Transparent when Live Wallpaper renders underneath; Pure Black #000000 by default)
+        if (!liveWallpaperOpaque && iState[67] != 1) {
+            int bgMode = iState[5];
+            if (bgMode == 0) {
+                canvas.drawColor(Color.BLACK);
+            } else if (bgMode == 5) {
+                canvas.drawColor(iState[6] | 0xFF000000);
+            } else if (bgBitmap != null && !bgBitmap.isRecycled()) {
+                // True aspect-fill (CENTER_CROP) so custom Gallery wallpapers ALWAYS fit any screen ratio with zero stretch
+                int bw = bgBitmap.getWidth();
+                int bh = bgBitmap.getHeight();
+                if (bw > 0 && bh > 0) {
+                    float viewAspect = (float) w / h;
+                    float bmpAspect = (float) bw / bh;
+                    if (bmpAspect > viewAspect) {
+                        int cropW = Math.max(1, Math.round(bh * viewAspect));
+                        int left = (bw - cropW) / 2;
+                        bgSrcRect.set(left, 0, left + cropW, bh);
+                    } else {
+                        int cropH = Math.max(1, Math.round(bw / viewAspect));
+                        int top = (bh - cropH) / 2;
+                        bgSrcRect.set(0, top, bw, top + cropH);
+                    }
+                    rTmp.set(0, 0, w, h);
+                    canvas.drawBitmap(bgBitmap, bgSrcRect, rTmp, bmpPaint);
                 } else {
-                    int cropH = Math.max(1, Math.round(bw / viewAspect));
-                    int top = (bh - cropH) / 2;
-                    bgSrcRect.set(0, top, bw, top + cropH);
+                    rTmp.set(0, 0, w, h);
+                    canvas.drawBitmap(bgBitmap, null, rTmp, bmpPaint);
                 }
-                rTmp.set(0, 0, w, h);
-                canvas.drawBitmap(bgBitmap, bgSrcRect, rTmp, bmpPaint);
             } else {
-                rTmp.set(0, 0, w, h);
-                canvas.drawBitmap(bgBitmap, null, rTmp, bmpPaint);
+                canvas.drawColor(Color.BLACK);
             }
-        } else {
-            canvas.drawColor(Color.BLACK);
         }
 
         // 2. 5-Button Icon-Only Left Capacitive Rail
@@ -3521,6 +3531,31 @@ public final class LauncherView extends View {
                 if (id == 100) {
                     float hdr1Cy = (content.top + rTmp2.top - Math.max(5f, ch * 0.012f)) * 0.5f;
                     drawSettingsSectionHeader(canvas, content.left, hdr1Cy + secFontSz * 0.34f, secFontSz, "Appearance & Wallpaper");
+                } else if (id == 210) {
+                    float hdrBaseY = rTmp2.top - secBaseOff;
+                    drawSettingsSectionHeader(canvas, content.left, hdrBaseY, secFontSz, "Live Wallpaper");
+                    // Right-aligned Auto-Optimize RAM Profile indicator badge
+                    String ramBadge = (strSnap[37] != null && !strSnap[37].isEmpty())
+                            ? strSnap[37]
+                            : (iState[70] == 1 ? "Low-RAM · 360p" : "Standard · 720p");
+                    float badgeH = Math.max(17f, secFontSz * 1.24f);
+                    textPaint.setTypeface(tfBold);
+                    textPaint.setTextSize(Math.max(9.5f, secFontSz * 0.78f));
+                    float badgeW = Math.min(content.width() * 0.46f, textPaint.measureText(ramBadge) + badgeH * 1.05f);
+                    float badgeCy = hdrBaseY - secFontSz * 0.32f;
+                    rTmp3.set(content.right - badgeW, badgeCy - badgeH * 0.5f, content.right, badgeCy + badgeH * 0.5f);
+                    fillPaint.setShader(null);
+                    fillPaint.setColor(iState[70] == 1 ? 0x38FFA726 : 0x3238B6FF);
+                    canvas.drawRoundRect(rTmp3, badgeH * 0.5f, badgeH * 0.5f, fillPaint);
+                    strokePaint.setShader(null);
+                    strokePaint.setColor(iState[70] == 1 ? 0x88FFB74D : 0x7A56CCFF);
+                    strokePaint.setStrokeWidth(Math.max(0.9f, 1.0f * sc));
+                    canvas.drawRoundRect(rTmp3, badgeH * 0.5f, badgeH * 0.5f, strokePaint);
+                    textPaint.setTextAlign(Paint.Align.CENTER);
+                    textPaint.setColor(iState[70] == 1 ? 0xFFFFE0A3 : 0xFFC8ECFF);
+                    CharSequence ellRam = TextUtils.ellipsize(ramBadge, textPaint, badgeW - badgeH * 0.55f, TextUtils.TruncateAt.END);
+                    canvasDrawCenteredText(canvas, ellRam.toString(), rTmp3.centerX(), rTmp3.centerY());
+                    textPaint.setTypeface(tfRegular);
                 } else if (id == 200) {
                     drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Automation & Apps");
                 }
@@ -3663,7 +3698,7 @@ public final class LauncherView extends View {
         if (strSnap[32] != null && !strSnap[32].isEmpty()) {
             otaSb.append(strSnap[32]);
         } else {
-            otaSb.append("1.3.5 H5");
+            otaSb.append("HL6");
         }
         boolean hasDsp = (iState[65] == 1 && strSnap[35] != null && !strSnap[35].isEmpty());
         float bh = Math.max(26f, cardH * (hasDsp ? 0.096f : 0.105f));
@@ -3925,16 +3960,19 @@ public final class LauncherView extends View {
         float txtSz = Math.max(12f, Math.min(r.height() * 0.315f, 19.5f * sc));
         float iconSz = Math.max(16f, Math.min(r.height() * 0.45f, 28f * sc));
 
-        // 1. Toggle Switch Cards (Auto-Open DSP, Auto-Open Map, Built-in Equalizer ON/OFF, Auto Check Update)
-        if (id == 200 || id == 202 || id == 207 || id == 209) {
+        // 1. Toggle Switch Cards (Auto-Open DSP, Auto-Open Map, Built-in Equalizer ON/OFF, Auto Check Update, Live Wallpaper)
+        if (id == 200 || id == 202 || id == 207 || id == 209 || id == 210) {
             boolean on = (id == 207) ? (iState[64] == 1)
                     : ((id == 209) ? (iState[66] == 1)
-                    : ((id == 200) ? (iState[15] == 1) : (iState[16] == 1)));
+                    : ((id == 210) ? (iState[67] == 1)
+                    : ((id == 200) ? (iState[15] == 1) : (iState[16] == 1))));
             String title;
             if (id == 207) {
                 title = "Built-in Equalizer";
             } else if (id == 209) {
                 title = "Auto Check Update";
+            } else if (id == 210) {
+                title = "Live Wallpaper";
             } else if (id == 200) {
                 title = (activeTab == 0) ? "Auto-Open DSP" : "Auto-Open DSP (Page 2)";
             } else {
@@ -3949,10 +3987,11 @@ public final class LauncherView extends View {
             strokePaint.setStrokeWidth(Math.max(1.05f, 1.15f * sc));
             c.drawRoundRect(r, rad, rad, strokePaint);
 
-            // Left icon (EQ sliders for Equalizer ON/OFF, OTA sync for Auto Update, Speedo for DSP, Map Pin for Map)
+            // Left icon
             float icx = r.left + padX + iconSz * 0.45f;
             if (id == 207) drawEqSlidersIcon(c, icx, r.centerY(), iconSz);
             else if (id == 209) drawOtaSyncIcon(c, icx, r.centerY(), iconSz, on ? 0xFF76D4FF : 0xFFA0B2C8);
+            else if (id == 210) drawWaveletPulseIcon(c, icx, r.centerY(), iconSz);
             else if (id == 200) drawSpeedoIcon(c, icx, r.centerY(), iconSz);
             else drawMapPinRingIcon(c, icx, r.centerY(), iconSz);
 
@@ -4233,13 +4272,31 @@ public final class LauncherView extends View {
             return;
         }
 
-        // 4. Display & System Tiles (300..307, 309, 310)
+        // 4. Display, Live Wallpaper & System Tiles (211..213, 300..307, 309, 310)
         String label;
         String badge = null;
         boolean brightBadge = false;
         boolean showChev = false;
         boolean danger = false;
         switch (id) {
+            case 211:
+                label = "Source";
+                badge = (iState[68] == 1) ? "Video" : "Shader";
+                brightBadge = (iState[67] == 1);
+                showChev = true;
+                break;
+            case 212:
+                label = "Video";
+                badge = (iState[71] == 1) ? "Change" : "Select";
+                brightBadge = (iState[71] == 1);
+                showChev = true;
+                break;
+            case 213:
+                label = "FPS";
+                badge = (iState[69] <= 30) ? "30 FPS" : "60 FPS";
+                brightBadge = true;
+                showChev = true;
+                break;
             case 300:
                 label = "Edit Home Dock";
                 timeSb.setLength(0);
@@ -4311,6 +4368,15 @@ public final class LauncherView extends View {
         float tilePad = Math.max(10f, r.height() * 0.24f);
         float icx = r.left + tilePad + iconSz * 0.44f;
         switch (id) {
+            case 211:
+                drawSettingsTabIcon(c, 1, icx, r.centerY(), iconSz, 0xFF66CCFF);
+                break;
+            case 212:
+                drawPlayOutlineIcon(c, icx, r.centerY(), iconSz);
+                break;
+            case 213:
+                drawSpeedoIcon(c, icx, r.centerY(), iconSz);
+                break;
             case 300:
             case 304:
                 drawHomeHouseIcon(c, icx, r.centerY(), iconSz);
@@ -4355,10 +4421,11 @@ public final class LauncherView extends View {
         if (badge != null) {
             float bh = r.height() * 0.49f;
             textPaint.setTypeface(tfBold);
-            textPaint.setTextSize(Math.max(10.5f, Math.min(bh * 0.55f, 16.5f * sc)));
-            float maxBadgeW = Math.max(bh * 1.6f, r.width() * 0.36f);
-            CharSequence ellB = TextUtils.ellipsize(badge, textPaint, maxBadgeW - bh * 0.55f, TextUtils.TruncateAt.END);
-            float bw = Math.max(bh * 1.65f, textPaint.measureText(ellB, 0, ellB.length()) + bh * 0.78f);
+            textPaint.setTextSize(Math.max(10.0f, Math.min(bh * 0.54f, 16.5f * sc)));
+            float badgeCapFrac = (id == 211 || id == 212 || id == 213) ? 0.44f : 0.36f;
+            float maxBadgeW = Math.max(bh * 1.6f, r.width() * badgeCapFrac);
+            CharSequence ellB = TextUtils.ellipsize(badge, textPaint, maxBadgeW - bh * 0.48f, TextUtils.TruncateAt.END);
+            float bw = Math.max(bh * 1.60f, textPaint.measureText(ellB, 0, ellB.length()) + bh * 0.72f);
             float bLeft = rightLimit - bw;
             rTmp3.set(bLeft, r.centerY() - bh * 0.5f, rightLimit, r.centerY() + bh * 0.5f);
             applyUnitShader(brightBadge ? settingsBlueBadgeBrightGrad : settingsBlueBadgeGrad, rTmp3);

@@ -119,7 +119,7 @@ public final class GitHubOtaUpdater {
         this.appCtx = context.getApplicationContext();
         this.listener = listener;
         int code = 1;
-        String verName = "1.3.5 H5";
+        String verName = "HL6";
         try {
             PackageInfo pi = appCtx.getPackageManager().getPackageInfo(appCtx.getPackageName(), 0);
             if (pi != null) {

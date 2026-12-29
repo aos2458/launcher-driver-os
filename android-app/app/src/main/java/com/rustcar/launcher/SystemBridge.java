@@ -117,6 +117,7 @@ public final class SystemBridge {
         void onSystemStateUpdated();
         void onAlbumArtUpdated(Bitmap art);
         void onAppsLoaded();
+        void onPowerStateChanged(boolean powerOn);
     }
 
     private final Context appCtx;
@@ -3628,6 +3629,7 @@ public final class SystemBridge {
         carStereoBridge.onLauncherPause();
         stopWeatherSync();
         pauseLocationUpdates();
+        mainHandler.post(() -> listener.onPowerStateChanged(false));
     }
 
     private void onPowerOrScreenOn() {
@@ -3645,6 +3647,7 @@ public final class SystemBridge {
             refreshMediaController();
             refreshWifiAsync();
             scheduleOtaAutoCheck(1_500L);
+            mainHandler.post(() -> listener.onPowerStateChanged(true));
         }
     }
 

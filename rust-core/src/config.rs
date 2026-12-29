@@ -127,6 +127,10 @@ pub struct LauncherConfig {
     pub custom_virt_2: i32,
     /// Standard Edition Over-Volume ceiling: 0 = Auto (per-device), 100 = Off, or 150/200/250/300/400.
     pub over_volume_max_pct: i32,
+    /// Ultra-Lightweight Live Wallpaper (HL6): default OFF (0 overhead), source 0=Shader / 1=Video, fps 0=Auto / 30 / 60.
+    pub live_wp_enabled: bool,
+    pub live_wp_source: i32,
+    pub live_wp_fps: i32,
 }
 
 impl Default for LauncherConfig {
@@ -169,6 +173,9 @@ impl Default for LauncherConfig {
             custom_bass_2: 0,
             custom_virt_2: 0,
             over_volume_max_pct: 0, // Auto per-model ceiling
+            live_wp_enabled: false,
+            live_wp_source: 0, // 0 = Built-in GLES2 Shader, 1 = Custom Transcoded Video
+            live_wp_fps: 0,    // 0 = Auto from RAM profile (30 Low-RAM / 60 Standard), 30, or 60
         }
     }
 }
@@ -259,6 +266,9 @@ impl LauncherConfig {
         out.push_str(&format!("custom_bass_2={}\n", self.custom_bass_2));
         out.push_str(&format!("custom_virt_2={}\n", self.custom_virt_2));
         out.push_str(&format!("over_volume_max_pct={}\n", self.over_volume_max_pct));
+        out.push_str(&format!("live_wp_enabled={}\n", if self.live_wp_enabled { 1 } else { 0 }));
+        out.push_str(&format!("live_wp_source={}\n", self.live_wp_source.clamp(0, 1)));
+        out.push_str(&format!("live_wp_fps={}\n", self.live_wp_fps));
 
         for (i, slot) in self.home_slots.iter().enumerate() {
             if let Some(s) = slot {
@@ -384,6 +394,17 @@ impl LauncherConfig {
                 "over_volume_max_pct" => {
                     if let Ok(n) = v.parse::<i32>() {
                         cfg.over_volume_max_pct = if n <= 0 { 0 } else { n.clamp(100, 400) };
+                    }
+                }
+                "live_wp_enabled" => cfg.live_wp_enabled = v == "1",
+                "live_wp_source" => {
+                    if let Ok(n) = v.parse::<i32>() {
+                        cfg.live_wp_source = n.clamp(0, 1);
+                    }
+                }
+                "live_wp_fps" => {
+                    if let Ok(n) = v.parse::<i32>() {
+                        cfg.live_wp_fps = if n == 30 || n == 60 { n } else { 0 };
                     }
                 }
                 _ => {

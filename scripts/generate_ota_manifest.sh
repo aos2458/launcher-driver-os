@@ -3,14 +3,14 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${OTA_REPO_SLUG:-aos2458/launcher-driver-os}"
-RELEASE_TAG="${OTA_RELEASE_TAG:-v1.3.5-H5}"
+RELEASE_TAG="${OTA_RELEASE_TAG:-vHL6}"
 LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-v1.3-android7.1+.apk}"
 STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-v1.3-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-v1.3.5 H5 (Car Stereo Edition): เพิ่มสวิตช์เปิด-ปิด Auto Check Update ในการตั้งค่าทั่วไป + ระบบเช็คอัปเดตอัตโนมัติแบบ Zero-Body HEAD ทุก 60 วินาที (~0.35 KB/ครั้ง กินเน็ตและ CPU น้อยที่สุด หยุดเช็คทันทีเมื่อดับจอ/พักเครื่องหรือพบอัปเดตแล้ว เปลี่ยนไอคอน Settings เป็น Update ● อัตโนมัติ)}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-v1.3.5 H5 (Standard Android Edition): เพิ่มสวิตช์เปิด-ปิด Auto Check Update ในการตั้งค่าทั่วไป + ระบบเช็คอัปเดตอัตโนมัติแบบ Zero-Body HEAD ทุก 60 วินาที (~0.35 KB/ครั้ง กินเน็ตและ CPU น้อยที่สุด หยุดเช็คทันทีเมื่อดับจอ/พักเครื่องหรือพบอัปเดตแล้ว เปลี่ยนไอคอน Settings เป็น Update ● อัตโนมัติ)}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-vHL6 (Car Stereo Edition): เพิ่ม Live Wallpaper น้ำหนักเบาพิเศษสำหรับจอติดรถ RAM 512MB–1GB+ รองรับทั้ง Built-in OpenGL ES 2.0 Shader (RGB_565/0.25x, 30/60 FPS ผ่าน Choreographer) และวิดีโอส่วนตัว (บีบอัด H.264 360p/720p ด้วย MediaCodec ตัดเสียง+ตัดไม่เกิน 30 วินาที+แคชภาพเฟรมแรกเล่นผ่าน SurfaceView) พร้อมหยุดทำงาน 0% CPU/GPU ตอนพักแอพ/ดับเครื่อง และระบบกันแครชเมื่อ RAM ต่ำ (onTrimMemory)}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-vHL6 (Standard Android Edition): เพิ่ม Live Wallpaper น้ำหนักเบาพิเศษ รองรับทั้ง Built-in OpenGL ES 2.0 Shader (30/60 FPS ผ่าน Choreographer) และวิดีโอส่วนตัว (บีบอัด H.264 360p/720p ด้วย MediaCodec ตัดเสียง+ตัดไม่เกิน 30 วินาที+แคชภาพเฟรมแรกเล่นผ่าน SurfaceView) พร้อมสวิตช์เปิด-ปิดและตัวเลือกโปรไฟล์ RAM ในการตั้งค่าทั่วไป}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-รองรับอัปเดต OTA ผ่าน GitHub ในตัวแอพ (ตรวจ SHA-256 + อัปเดตทับได้ทันที)}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"
