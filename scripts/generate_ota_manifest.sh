@@ -3,14 +3,14 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${OTA_REPO_SLUG:-aos2458/launcher-driver-os}"
-RELEASE_TAG="${OTA_RELEASE_TAG:-v1.3.H8}"
+RELEASE_TAG="${OTA_RELEASE_TAG:-v1.3.H9}"
 LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-v1.3-android7.1+.apk}"
 STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-v1.3-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-v1.3.H8 (Car Stereo Edition): ออกแบบไอคอน Update บนหน้าหลักใหม่สไตล์ Kenwood + Pioneer (ขอบโลหะกันเมทัล-ไทเทเนียม + เลนส์กระจกสีน้ำเงินเข้ม + วงแหวนซิงค์ฟ้าไอซ์บลูและลูกศรโครเมียม) พร้อมเอาจุดส้มบนตัวไอคอนออกให้เหลือแสดงเฉพาะข้างคำว่า Update ● เท่านั้น}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-v1.3.H8 (Standard Android Edition): ออกแบบไอคอน Update บนหน้าหลักใหม่สไตล์ Kenwood + Pioneer (ขอบโลหะกันเมทัล-ไทเทเนียม + เลนส์กระจกสีน้ำเงินเข้ม + วงแหวนซิงค์ฟ้าไอซ์บลูและลูกศรโครเมียม) พร้อมเอาจุดส้มบนตัวไอคอนออกให้เหลือแสดงเฉพาะข้างคำว่า Update ● เท่านั้น}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-v1.3.H9 (Car Stereo Edition): ออกแบบไอคอน Update บนหน้าหลักใหม่สไตล์ Kenwood + Pioneer (วงแหวนอลูมิเนียมปัดด้านพร้อมหัวลูกศรเหลี่ยม CNC + ลูกศรดาวน์โหลดสีฟ้า Instrument Blue ตรงกลาง ไม่มีกรอบสีฟ้าเงา) และแสดงจุดสีส้มเฉพาะข้างคำว่า Update ● เท่านั้น}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-v1.3.H9 (Standard Android Edition): ออกแบบไอคอน Update บนหน้าหลักใหม่สไตล์ Kenwood + Pioneer (วงแหวนอลูมิเนียมปัดด้านพร้อมหัวลูกศรเหลี่ยม CNC + ลูกศรดาวน์โหลดสีฟ้า Instrument Blue ตรงกลาง ไม่มีกรอบสีฟ้าเงา) และแสดงจุดสีส้มเฉพาะข้างคำว่า Update ● เท่านั้น}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-รองรับอัปเดต OTA ผ่าน GitHub ในตัวแอพ (ตรวจ SHA-256 + อัปเดตทับได้ทันที)}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"
