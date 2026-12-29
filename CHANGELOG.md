@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.3.5 H2 — 0 dB Headroom & Peak Limiter + 40ms Audio Frame Buffer Tuning (2026-12-29)
+- **Full-Loudness Bass Boost (0.0 dB Headroom + 0.0 dB Peak Limiter, BOTH Editions — `1.3.5 H2-CarStereo` & `1.3.5 H2-Standard`, `versionCode 32`):**
+  - Removed the aggressive negative preamp attenuation cut in `Api28EqHelper` (and API 25–27 legacy `Equalizer`) so increasing **Bass Boost** (now up to `+6.0 dB` smooth low-shelf across `50Hz–200Hz`) or EQ bands NEVER lowers overall song/vocal loudness.
+  - Tuned the stereo-linked `DynamicsProcessing.Limiter` to **`threshold = 0.0 dB`**, `ratio = 20:1`, `attack = 5.0 ms`, `release = 160 ms`, `postGain = 0.0 dB` — preserving 100% loudness below `0 dBFS` while smoothly clamping only float32 peaks crossing `0 dBFS`.
+- **40ms Audio Buffer / STFT Frame Delay (`setPreferredFrameDuration(40.0f)`, fallback `20.0f` -> default):**
+  - Expanded the `DynamicsProcessing` STFT audio buffer window 4× (from AOSP's default `10ms` / ~86–100 Hz coarse bins to `40ms` / ~25 Hz fine bins), eliminating hollow, phase-smeared, blurry timbre ("เสียงพร่าๆ โปร่งๆ") and delivering tighter, punchier low-end and focused vocals on both Car Stereo and Standard Android devices.
+
 ## v1.3.5 H1 — Display & System Reorganization + Home Dock Update Notification Icon (2026-12-29)
 - **Moved `// Display & System` to `Settings → Display` (BOTH Editions — `1.3.5 H1-CarStereo` & `1.3.5 H1-Standard`, `versionCode 31`):**
   - Relocated all 8 `Display & System` tiles (`Edit Home Dock`, `Refresh Weather`, `Clock`, `Temp`, `Set Default Home`, `Media Access`, `Android Settings`, `Reset Home Dock`) out of the `General` overview tab into `Settings → Display` right beneath `Appearance & Wallpaper` and `Custom Gallery Wallpaper`, leaving `General` cleaner with taller touch targets.

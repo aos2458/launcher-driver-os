@@ -1676,30 +1676,20 @@ public final class SystemBridge {
                 releaseBassBoost();
                 ((Api28EqHelper) eq13Engine).applyGainsAndBass(gainsDb, bass);
             } else if (equalizer != null) {
-                // API 25-27 legacy Equalizer: subtractive anti-clipping normalization keeps max band <= 0 mB
-                // (plus extra -1.5 dB safety margin on Car Stereo) so 16-bit mixer never clips!
+                // API 25-27 legacy Equalizer: direct 0 dB headroom curve (no full-mix attenuation when boosting bass)
                 short bands = equalizer.getNumberOfBands();
                 short[] range = equalizer.getBandLevelRange();
                 short minLvl = range[0];
                 short maxLvl = range[1];
-                float[] sampledDb = new float[bands];
-                float maxSampledDb = 0f;
                 for (short b = 0; b < bands; b++) {
                     float freqHz = Math.max(20f, equalizer.getCenterFreq(b) / 1000f);
-                    float db = sampleEq13AtFreqHz(gainsDb, freqHz);
-                    if (EditionConfig.IS_CAR_STEREO && db > 8f) db = 8f;
-                    sampledDb[b] = db;
-                    if (db > maxSampledDb) maxSampledDb = db;
-                }
-                float shiftDb = maxSampledDb + (EditionConfig.IS_CAR_STEREO ? 1.5f : 0f);
-                for (short b = 0; b < bands; b++) {
-                    float safeDb = Math.max(-12f, Math.min(0f, sampledDb[b] - shiftDb));
-                    int targetMb = Math.round(safeDb * 100f);
+                    float db = Math.max(-12f, Math.min(12f, sampleEq13AtFreqHz(gainsDb, freqHz)));
+                    int targetMb = Math.round(db * 100f);
                     short target = (short) Math.max(minLvl, Math.min(maxLvl, targetMb));
                     equalizer.setBandLevel(b, target);
                 }
 
-                // Legacy BassBoost only when > 0, softly capped on Car Stereo to prevent distortion
+                // Legacy BassBoost only when > 0, keeping punchy bass without attenuating vocals
                 if (bass > 0) {
                     if (bassBoost == null) {
                         try {
@@ -1710,7 +1700,7 @@ public final class SystemBridge {
                         }
                     }
                     if (bassBoost != null && bassBoost.getStrengthSupported()) {
-                        int cap = EditionConfig.IS_CAR_STEREO ? 450 : 800;
+                        int cap = EditionConfig.IS_CAR_STEREO ? 650 : 850;
                         short strength = (short) Math.max(0, Math.min(cap, Math.round(bass * (cap / 100f))));
                         bassBoost.setStrength(strength);
                     }
