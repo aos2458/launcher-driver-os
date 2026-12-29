@@ -3,14 +3,14 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${OTA_REPO_SLUG:-aos2458/launcher-driver-os}"
-RELEASE_TAG="${OTA_RELEASE_TAG:-v1.3.5}"
+RELEASE_TAG="${OTA_RELEASE_TAG:-v1.3.5-H1}"
 LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-v1.3-android7.1+.apk}"
 STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-v1.3-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-v1.3.5 (Car Stereo Edition): แก้เสียงแตกบนจอ Android Q11/TQ9 และทุกรุ่นด้วย Stereo Clip-Safe EQ + Auto Negative Preamp Headroom, เพิ่มปุ่มเปิด/ปิด Equalizer (ค่าเริ่มต้นปิดเพื่อไม่ให้ Drop เสียง DSP และไม่ Over Sound), เพิ่มระบบตรวจจับ DSP ทุกรุ่นอัตโนมัติ (แสดงใน Settings -> Audio และ About เมื่อตรวจพบเท่านั้น) และแก้สถานะโทรศัพท์ (ชื่อ/แบต/สัญญาณ) ให้แสดงตลอดไม่ว่าจะฟังเพลงผ่าน Bluetooth หรือแอพสตรีมมิ่งในจอ}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-v1.3.5 (Standard Android Edition): เพิ่มปุ่มเปิด/ปิด Equalizer (ค่าเริ่มต้นปิดเพื่อไม่ให้ Drop ย่านความถี่ DSP และไม่ Over Sound), อัปเกรด Stereo Clip-Safe EQ + Auto Negative Preamp Headroom และเพิ่มระบบตรวจจับ DSP ทุกรุ่นอัตโนมัติ (แสดงใน Settings -> Audio และ About เมื่อตรวจพบเท่านั้น)}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-v1.3.5 H1 (Car Stereo Edition): ย้ายหมวด Display & System ทั้ง 8 ปุ่มเข้าไปไว้ในแท็บ Settings -> Display และเพิ่มระบบแจ้งเตือนอัปเดตบนหน้าหลัก (เมื่อมีอัปเดต ไอคอน Settings จะเปลี่ยนเป็นไอคอน Update พร้อมชื่อ Update และวงกลมสีส้มแจ้งเตือน + ตรวจหาอัปเดตอัตโนมัติเร็วขึ้นทุก 30 นาที)}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-v1.3.5 H1 (Standard Android Edition): ย้ายหมวด Display & System ทั้ง 8 ปุ่มเข้าไปไว้ในแท็บ Settings -> Display และเพิ่มระบบแจ้งเตือนอัปเดตบนหน้าหลัก (เมื่อมีอัปเดต ไอคอน Settings จะเปลี่ยนเป็นไอคอน Update พร้อมชื่อ Update และวงกลมสีส้มแจ้งเตือน + ตรวจหาอัปเดตอัตโนมัติเร็วขึ้นทุก 30 นาที)}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-รองรับอัปเดต OTA ผ่าน GitHub ในตัวแอพ (ตรวจ SHA-256 + อัปเดตทับได้ทันที)}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"

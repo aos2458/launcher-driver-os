@@ -131,6 +131,7 @@ public final class LauncherView extends View {
     private LinearGradient eqFillGrad;
     private LinearGradient carPlayDockGrad;
     private LinearGradient gearDockGrad;
+    private LinearGradient updateDockGrad;
     // Pre-baked 2010-2018 dimensional glossy weather icon shaders (rebuilt only on resize, 0 allocs per frame)
     private RadialGradient sunGlossGrad;
     private RadialGradient hotSunGlossGrad;
@@ -278,6 +279,9 @@ public final class LauncherView extends View {
         gearDockGrad = new LinearGradient(
                 0, dockIconTop, 0, Math.max(dockIconTop + 1f, dockIconBot),
                 0xFFCFD6DE, 0xFF8C96A2, Shader.TileMode.CLAMP);
+        updateDockGrad = new LinearGradient(
+                0, dockIconTop, 0, Math.max(dockIconTop + 1f, dockIconBot),
+                0xFF28B8FF, 0xFF0A62E6, Shader.TileMode.CLAMP);
 
         float eqTop = rects[361] + rects[363] * 0.10f;
         float eqBot = rects[361] + rects[363] * 0.885f;
@@ -2125,7 +2129,11 @@ public final class LauncherView extends View {
             boolean filled = pkg != null && !pkg.isEmpty();
 
             if (filled) {
-                if (!drawPioneerDockVectorIcon(canvas, rTmp2, pkg, lbl, true)) {
+                boolean isSettingsUpdate = NativeBridge.INTERNAL_SETTINGS_PKG.equals(pkg)
+                        && (iState[58] == 3 || iState[58] == 4 || iState[58] == 5);
+                if (isSettingsUpdate) {
+                    drawDockUpdateIcon(canvas, rTmp2, true);
+                } else if (!drawPioneerDockVectorIcon(canvas, rTmp2, pkg, lbl, true)) {
                     Bitmap icon = bridge.getAppIcon(pkg);
                     if (icon != null && !icon.isRecycled()) {
                         canvas.drawBitmap(icon, null, rTmp2, bmpPaint);
@@ -2133,36 +2141,54 @@ public final class LauncherView extends View {
                         drawFallbackAppIcon(canvas, rTmp2, lbl);
                     }
                 }
-                if (NativeBridge.INTERNAL_SETTINGS_PKG.equals(pkg)
-                        && (iState[58] == 3 || iState[58] == 5)) {
-                    float dotR = Math.max(4.5f * sc, iconSz * 0.115f);
-                    float dx = rTmp2.right - dotR * 0.35f;
-                    float dy = rTmp2.top + dotR * 0.35f;
-                    fillPaint.setShader(null);
-                    fillPaint.setColor(0xFF0A0E14);
-                    canvas.drawCircle(dx, dy, dotR * 1.35f, fillPaint);
-                    fillPaint.setColor(0xFF0EDCF7);
-                    canvas.drawCircle(dx, dy, dotR, fillPaint);
-                }
 
                 // Single-line or 2-line centered label matching Pioneer dock typography
-                textPaint.setTypeface(tfRegular);
-                textPaint.setTextAlign(Paint.Align.CENTER);
-                textPaint.setColor(0xF2F2F6FA);
-                textPaint.setTextSize(slotH * 0.136f);
-                float maxLblW = rTmp.width() - 14f * sc;
-                if ("Bluetooth Audio".equals(lbl)) {
-                    canvas.drawText("Bluetooth", rTmp.centerX(), rTmp.top + slotH * 0.78f, textPaint);
-                    canvas.drawText("Audio", rTmp.centerX(), rTmp.top + slotH * 0.925f, textPaint);
-                } else if (textPaint.measureText(lbl) > maxLblW && lbl.indexOf(' ') > 0) {
-                    int sp = lbl.indexOf(' ');
-                    CharSequence l1 = TextUtils.ellipsize(lbl.substring(0, sp), textPaint, maxLblW, TextUtils.TruncateAt.END);
-                    CharSequence l2 = TextUtils.ellipsize(lbl.substring(sp + 1), textPaint, maxLblW, TextUtils.TruncateAt.END);
-                    canvas.drawText(l1, 0, l1.length(), rTmp.centerX(), rTmp.top + slotH * 0.78f, textPaint);
-                    canvas.drawText(l2, 0, l2.length(), rTmp.centerX(), rTmp.top + slotH * 0.925f, textPaint);
+                // When an OTA update is available, Settings transforms into "Update" + crisp orange circle!
+                if (isSettingsUpdate) {
+                    final String updLbl = "Update";
+                    textPaint.setTypeface(tfBold);
+                    textPaint.setTextSize(slotH * 0.136f);
+                    float lblW = textPaint.measureText(updLbl);
+                    float dotR = Math.max(3.6f * sc, slotH * 0.044f);
+                    float gap = Math.max(4.5f * sc, dotR * 1.15f);
+                    float totalW = lblW + gap + dotR * 2f;
+                    float startX = rTmp.centerX() - totalW * 0.5f;
+                    float baseY = rTmp.top + slotH * 0.86f;
+
+                    textPaint.setTextAlign(Paint.Align.LEFT);
+                    textPaint.setColor(0xFFFFFFFF);
+                    canvas.drawText(updLbl, startX, baseY, textPaint);
+
+                    textPaint.getFontMetrics(fmTmp);
+                    float dotCy = baseY + (fmTmp.ascent + fmTmp.descent) * 0.5f;
+                    float dotCx = startX + lblW + gap + dotR;
+                    fillPaint.setShader(null);
+                    fillPaint.setColor(0x4CFF8A00);
+                    canvas.drawCircle(dotCx, dotCy, dotR * 1.45f, fillPaint);
+                    fillPaint.setColor(0xFFFF8A00);
+                    canvas.drawCircle(dotCx, dotCy, dotR, fillPaint);
+                    fillPaint.setColor(0xFFFFC870);
+                    canvas.drawCircle(dotCx - dotR * 0.24f, dotCy - dotR * 0.24f, dotR * 0.34f, fillPaint);
+                    textPaint.setTypeface(tfRegular);
                 } else {
-                    CharSequence ell = TextUtils.ellipsize(lbl, textPaint, maxLblW, TextUtils.TruncateAt.END);
-                    canvas.drawText(ell, 0, ell.length(), rTmp.centerX(), rTmp.top + slotH * 0.86f, textPaint);
+                    textPaint.setTypeface(tfRegular);
+                    textPaint.setTextAlign(Paint.Align.CENTER);
+                    textPaint.setColor(0xF2F2F6FA);
+                    textPaint.setTextSize(slotH * 0.136f);
+                    float maxLblW = rTmp.width() - 14f * sc;
+                    if ("Bluetooth Audio".equals(lbl)) {
+                        canvas.drawText("Bluetooth", rTmp.centerX(), rTmp.top + slotH * 0.78f, textPaint);
+                        canvas.drawText("Audio", rTmp.centerX(), rTmp.top + slotH * 0.925f, textPaint);
+                    } else if (textPaint.measureText(lbl) > maxLblW && lbl.indexOf(' ') > 0) {
+                        int sp = lbl.indexOf(' ');
+                        CharSequence l1 = TextUtils.ellipsize(lbl.substring(0, sp), textPaint, maxLblW, TextUtils.TruncateAt.END);
+                        CharSequence l2 = TextUtils.ellipsize(lbl.substring(sp + 1), textPaint, maxLblW, TextUtils.TruncateAt.END);
+                        canvas.drawText(l1, 0, l1.length(), rTmp.centerX(), rTmp.top + slotH * 0.78f, textPaint);
+                        canvas.drawText(l2, 0, l2.length(), rTmp.centerX(), rTmp.top + slotH * 0.925f, textPaint);
+                    } else {
+                        CharSequence ell = TextUtils.ellipsize(lbl, textPaint, maxLblW, TextUtils.TruncateAt.END);
+                        canvas.drawText(ell, 0, ell.length(), rTmp.centerX(), rTmp.top + slotH * 0.86f, textPaint);
+                    }
                 }
 
                 if (editMode) {
@@ -2427,6 +2453,79 @@ public final class LauncherView extends View {
 
     private void drawDockPhoneIcon(Canvas c, RectF box) {
         drawPhoneGlyph(c, box.centerX(), box.centerY(), box.width() * 0.45f, 0xFF0CE06B);
+    }
+
+    /**
+     * Draws a crisp Pioneer-matched Update icon replacing the Settings gear whenever an OTA update
+     * is available: cobalt-cyan glossy rounded icon + white circular OTA update arrows + orange badge.
+     */
+    private void drawDockUpdateIcon(Canvas c, RectF box, boolean useDockGrad) {
+        float cr = box.width() * 0.23f;
+        if (useDockGrad && updateDockGrad != null) {
+            fillPaint.setShader(updateDockGrad);
+        } else {
+            fillPaint.setShader(null);
+            fillPaint.setColor(0xFF1490F0);
+        }
+        c.drawRoundRect(box, cr, cr, fillPaint);
+        fillPaint.setShader(null);
+
+        // Subtle luminous glass specular top rim
+        strokePaint.setShader(null);
+        strokePaint.setColor(0x55B8ECFF);
+        strokePaint.setStrokeWidth(Math.max(1.1f, box.width() * 0.022f));
+        c.drawRoundRect(box, cr, cr, strokePaint);
+
+        // Bold white symmetrical dual-arc OTA Update ring + center downward download arrow
+        float cx = box.centerX(), cy = box.centerY();
+        float ar = box.width() * 0.305f;
+        float sw = Math.max(2.2f, box.width() * 0.068f);
+        rTmp3.set(cx - ar, cy - ar, cx + ar, cy + ar);
+        strokePaint.setColor(0xFFFFFFFF);
+        strokePaint.setStrokeWidth(sw);
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        strokePaint.setStrokeJoin(Paint.Join.ROUND);
+
+        // Upper-left -> top-right arc + arrowhead
+        c.drawArc(rTmp3, -150f, 128f, false, strokePaint);
+        float a1x = cx + (float) Math.cos(Math.toRadians(-22.0)) * ar;
+        float a1y = cy + (float) Math.sin(Math.toRadians(-22.0)) * ar;
+        pathTmp.reset();
+        pathTmp.moveTo(a1x - ar * 0.34f, a1y - ar * 0.14f);
+        pathTmp.lineTo(a1x + ar * 0.06f, a1y + ar * 0.04f);
+        pathTmp.lineTo(a1x + ar * 0.12f, a1y - ar * 0.36f);
+        c.drawPath(pathTmp, strokePaint);
+
+        // Lower-right -> bottom-left arc + arrowhead
+        c.drawArc(rTmp3, 30f, 128f, false, strokePaint);
+        float a2x = cx + (float) Math.cos(Math.toRadians(158.0)) * ar;
+        float a2y = cy + (float) Math.sin(Math.toRadians(158.0)) * ar;
+        pathTmp.reset();
+        pathTmp.moveTo(a2x + ar * 0.34f, a2y + ar * 0.14f);
+        pathTmp.lineTo(a2x - ar * 0.06f, a2y - ar * 0.04f);
+        pathTmp.lineTo(a2x - ar * 0.12f, a2y + ar * 0.36f);
+        c.drawPath(pathTmp, strokePaint);
+
+        // Center crisp download arrow (vertical stem + chevron)
+        float ds = ar * 0.44f;
+        strokePaint.setStrokeWidth(Math.max(1.9f, sw * 0.86f));
+        c.drawLine(cx, cy - ds * 0.78f, cx, cy + ds * 0.62f, strokePaint);
+        pathTmp.reset();
+        pathTmp.moveTo(cx - ds * 0.56f, cy + ds * 0.10f);
+        pathTmp.lineTo(cx, cy + ds * 0.72f);
+        pathTmp.lineTo(cx + ds * 0.56f, cy + ds * 0.10f);
+        c.drawPath(pathTmp, strokePaint);
+
+        // Crisp orange notification circle inside top-right corner of the Update icon
+        float dotR = Math.max(4.8f * sc, box.width() * 0.130f);
+        float dx = box.right - dotR * 0.52f;
+        float dy = box.top + dotR * 0.52f;
+        fillPaint.setColor(0xFF0A101A);
+        c.drawCircle(dx, dy, dotR * 1.32f, fillPaint);
+        fillPaint.setColor(0xFFFF8A00);
+        c.drawCircle(dx, dy, dotR, fillPaint);
+        fillPaint.setColor(0xFFFFC870);
+        c.drawCircle(dx - dotR * 0.24f, dy - dotR * 0.24f, dotR * 0.34f, fillPaint);
     }
 
     private void drawSettingsGearIcon(Canvas c, RectF box, boolean useDockGrad) {
@@ -3083,9 +3182,22 @@ public final class LauncherView extends View {
         drawSettingsTabIcon(c, tabIdx, iconCx, cy, iconSz, active ? 0xFFFFFFFF : 0xE6E0E8F4);
 
         float chevSpace = active ? Math.max(18f, r.width() * 0.14f) : Math.max(8f, r.width() * 0.05f);
+        boolean showTabUpdateDot = (tabIdx == 5) && (iState[58] == 3 || iState[58] == 4 || iState[58] == 5);
         if (active) {
             drawChevronRight(c, r.right - Math.max(14f, r.width() * 0.095f), cy,
                     Math.max(5.5f, r.height() * 0.115f), 0xFF6CD0FF, Math.max(1.8f, 2.2f * sc));
+        }
+        if (showTabUpdateDot) {
+            float udR = Math.max(4.0f * sc, r.height() * 0.085f);
+            float udCx = active
+                    ? (r.right - Math.max(14f, r.width() * 0.095f) - udR * 3.0f)
+                    : (r.right - Math.max(14f, r.width() * 0.095f));
+            fillPaint.setShader(null);
+            fillPaint.setColor(0x4CFF8A00);
+            c.drawCircle(udCx, cy, udR * 1.45f, fillPaint);
+            fillPaint.setColor(0xFFFF8A00);
+            c.drawCircle(udCx, cy, udR, fillPaint);
+            chevSpace += udR * 2.8f;
         }
 
         float txtLeft = iconCx + iconSz * 0.55f + Math.max(10f, r.width() * 0.065f);
@@ -3405,14 +3517,12 @@ public final class LauncherView extends View {
                     drawSettingsSectionHeader(canvas, content.left, hdr1Cy + secFontSz * 0.34f, secFontSz, "Appearance & Wallpaper");
                 } else if (id == 200) {
                     drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Automation & Apps");
-                } else if (id == 300) {
-                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Display & System");
                 }
             } else if (activeTab == 1) {
                 if (id == 100) {
                     drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Appearance & Wallpaper");
-                } else if (id == 302) {
-                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Format & Home Dock");
+                } else if (id == 300) {
+                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Display & System");
                 }
             } else if (activeTab == 2) {
                 if (id == 207) {
@@ -3547,7 +3657,7 @@ public final class LauncherView extends View {
         if (strSnap[32] != null && !strSnap[32].isEmpty()) {
             otaSb.append(strSnap[32]);
         } else {
-            otaSb.append("1.3.5");
+            otaSb.append("1.3.5 H1");
         }
         boolean hasDsp = (iState[65] == 1 && strSnap[35] != null && !strSnap[35].isEmpty());
         float bh = Math.max(26f, cardH * (hasDsp ? 0.096f : 0.105f));

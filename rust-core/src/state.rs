@@ -119,7 +119,7 @@ impl Default for OtaState {
         Self {
             status: ota_status::IDLE,
             progress: 0,
-            current_version: "1.3.5".to_string(),
+            current_version: "1.3.5 H1".to_string(),
             latest_version: String::new(),
             message: "GitHub OTA · Tap to check".to_string(),
         }
@@ -1476,30 +1476,29 @@ impl LauncherEngine {
         let sec1_hdr = h * 0.050;
         let sec_hdr = h * 0.044;
         let sec_gap = h * 0.027;
-        let wp_h = h * 0.178;
-        let sw_h = h * 0.064;
         let row_h = h * 0.088;
-        let row_h2 = h * 0.090;
-        let ota_gap = h * 0.018;
         let ota_h = h * 0.118;
 
         let mut y = c.y;
 
         match self.settings_tab {
             0 => {
-                // === TAB 0: GENERAL (Exact 1:1 Approved Redesign Overview + Large Tap-Friendly Gallery Pill) ===
-                let sec1_hdr_0 = (h * 0.094).max(38.0).min(h * 0.115);
+                // === TAB 0: GENERAL (Appearance & Wallpaper + Automation & Apps + GitHub OTA; Display & System moved to Tab 1) ===
+                let sec1_hdr_0 = (h * 0.098).max(38.0).min(h * 0.118);
                 let gal_gap = (h * 0.012).max(5.0);
                 let gal_h = (sec1_hdr_0 - gal_gap).max(32.0).min(sec1_hdr_0 - 2.0);
                 let gal_w_min = (gal_h * 3.6).min(c.w * 0.34);
                 let gal_w_max = (gal_h * 5.2).min(c.w * 0.34).max(gal_w_min);
                 let gal_w = (c.w * 0.25).max(gal_w_min).min(gal_w_max);
                 let gal_y = y + ((sec1_hdr_0 - gal_h - gal_gap * 0.6).max(0.0) * 0.5);
-                let wp_h_0 = h * 0.166;
-                let sec_gap_0 = h * 0.020;
-                let row_h_0 = h * 0.084;
-                let row_h2_0 = h * 0.085;
-                let ota_h_0 = h * 0.114;
+                let wp_h_0 = h * 0.228;
+                let sw_h_0 = h * 0.082;
+                let gap_y_0 = (h * 0.020).max(6.0);
+                let sec_gap_0 = h * 0.036;
+                let sec_hdr_0 = h * 0.050;
+                let row_h_0 = h * 0.116;
+                let ota_gap_0 = h * 0.040;
+                let ota_h_0 = h * 0.146;
 
                 items.push(SettingsHitItem {
                     id: settings_id::BG_GALLERY,
@@ -1528,16 +1527,16 @@ impl LauncherEngine {
                         rect: Rect::new(c.x + i as f32 * (card_w + gap_x), y, card_w, wp_h_0),
                     });
                 }
-                y += wp_h_0 + gap_y;
+                y += wp_h_0 + gap_y_0;
 
                 // 6 Tint Swatch Pills directly aligned beneath wallpaper cards
                 for i in 0..6 {
                     items.push(SettingsHitItem {
                         id: settings_id::SWATCH_BASE + i as i32,
-                        rect: Rect::new(c.x + i as f32 * (card_w + gap_x), y, card_w, sw_h),
+                        rect: Rect::new(c.x + i as f32 * (card_w + gap_x), y, card_w, sw_h_0),
                     });
                 }
-                y += sw_h + sec_gap_0 + sec_hdr;
+                y += sw_h_0 + sec_gap_0 + sec_hdr_0;
 
                 // Section 2: Automation & Apps
                 // Row 1: 2 equal-width switch cards (Auto-Open DSP, Auto-Open Map)
@@ -1551,7 +1550,7 @@ impl LauncherEngine {
                     id: settings_id::TOGGLE_AUTO_MAP,
                     rect: Rect::new(c.x + half_w + auto_gap, y, half_w, row_h_0),
                 });
-                y += row_h_0 + gap_y;
+                y += row_h_0 + gap_y_0;
 
                 // Row 2: 5 asymmetric cards matching exact preview ratios
                 // [DSP / EQ] [Wavelet] [Map App] [Phone App] [Over Vol / 13-Band EQ (wider amber highlight)]
@@ -1582,9 +1581,59 @@ impl LauncherEngine {
                     });
                     rx += w_i + r2_gap;
                 }
-                y += row_h_0 + sec_gap_0 + sec_hdr;
+                y += row_h_0 + ota_gap_0;
 
-                // Section 3: Display & System (2 rows x 4 proportional columns matching preview)
+                // Full-width GitHub OTA Software Update bar
+                items.push(SettingsHitItem {
+                    id: settings_id::OTA_UPDATE,
+                    rect: Rect::new(c.x, y, c.w, ota_h_0),
+                });
+                y += ota_h_0;
+            }
+            1 => {
+                // === TAB 1: DISPLAY (Appearance & Wallpaper + Custom Gallery + Full 2x4 Display & System Grid) ===
+                let wp_h_1 = h * 0.205;
+                let sw_h_1 = h * 0.072;
+                let gap_y_1 = (h * 0.020).max(6.0);
+                let gal_h_1 = h * 0.126;
+                let sec_gap_1 = h * 0.032;
+                let sec_hdr_1 = h * 0.048;
+                let row_h_1 = h * 0.126;
+
+                y += sec1_hdr;
+                let card_w = (c.w - gap_x * 5.0) / 6.0;
+                let bg_ids = [
+                    settings_id::BG_BLACK,
+                    settings_id::BG_MIDNIGHT,
+                    settings_id::BG_CARBON,
+                    settings_id::BG_CRIMSON,
+                    settings_id::BG_EMERALD,
+                    settings_id::BG_GALAXY,
+                ];
+                for (i, &id) in bg_ids.iter().enumerate() {
+                    items.push(SettingsHitItem {
+                        id,
+                        rect: Rect::new(c.x + i as f32 * (card_w + gap_x), y, card_w, wp_h_1),
+                    });
+                }
+                y += wp_h_1 + gap_y_1;
+
+                for i in 0..6 {
+                    items.push(SettingsHitItem {
+                        id: settings_id::SWATCH_BASE + i as i32,
+                        rect: Rect::new(c.x + i as f32 * (card_w + gap_x), y, card_w, sw_h_1),
+                    });
+                }
+                y += sw_h_1 + gap_y_1;
+
+                // Custom Gallery Image Wallpaper Picker (tall, easy-to-tap full-width card)
+                items.push(SettingsHitItem {
+                    id: settings_id::BG_GALLERY,
+                    rect: Rect::new(c.x, y, c.w, gal_h_1),
+                });
+                y += gal_h_1 + sec_gap_1 + sec_hdr_1;
+
+                // Section 2: Display & System (2 rows x 4 proportional columns moved cleanly from General tab)
                 let d_gap = (c.w * 0.0116).max(7.0);
                 let d_avail = c.w - d_gap * 3.0;
                 let d_weights = [0.276_f32, 0.244, 0.238, 0.242];
@@ -1612,78 +1661,13 @@ impl LauncherEngine {
                         };
                         items.push(SettingsHitItem {
                             id: row_ids[col],
-                            rect: Rect::new(dx, y, w_c, row_h2_0),
+                            rect: Rect::new(dx, y, w_c, row_h_1),
                         });
                         dx += w_c + d_gap;
                     }
-                    y += row_h2_0 + gap_y;
+                    y += row_h_1 + gap_y_1;
                 }
-                y = y - gap_y + ota_gap;
-
-                // Full-width GitHub OTA Software Update bar
-                items.push(SettingsHitItem {
-                    id: settings_id::OTA_UPDATE,
-                    rect: Rect::new(c.x, y, c.w, ota_h_0),
-                });
-                y += ota_h_0;
-            }
-            1 => {
-                // === TAB 1: DISPLAY (Wallpapers + Custom Gallery + Clock/Temp/Dock) ===
-                y += sec1_hdr;
-                let card_w = (c.w - gap_x * 5.0) / 6.0;
-                let bg_ids = [
-                    settings_id::BG_BLACK,
-                    settings_id::BG_MIDNIGHT,
-                    settings_id::BG_CARBON,
-                    settings_id::BG_CRIMSON,
-                    settings_id::BG_EMERALD,
-                    settings_id::BG_GALAXY,
-                ];
-                for (i, &id) in bg_ids.iter().enumerate() {
-                    items.push(SettingsHitItem {
-                        id,
-                        rect: Rect::new(c.x + i as f32 * (card_w + gap_x), y, card_w, wp_h * 1.12),
-                    });
-                }
-                y += wp_h * 1.12 + gap_y * 1.2;
-
-                for i in 0..6 {
-                    items.push(SettingsHitItem {
-                        id: settings_id::SWATCH_BASE + i as i32,
-                        rect: Rect::new(c.x + i as f32 * (card_w + gap_x), y, card_w, sw_h * 1.12),
-                    });
-                }
-                y += sw_h * 1.12 + gap_y * 1.4;
-
-                // Custom Gallery Image Wallpaper Picker (tall, easy-to-tap full-width card)
-                items.push(SettingsHitItem {
-                    id: settings_id::BG_GALLERY,
-                    rect: Rect::new(c.x, y, c.w, row_h * 1.42),
-                });
-                y += row_h * 1.42 + sec_gap + sec_hdr;
-
-                // Display Format & Home Dock
-                let half_w = (c.w - gap_x) * 0.5;
-                let disp_pairs = [
-                    (settings_id::TOGGLE_24H, settings_id::TOGGLE_CELSIUS),
-                    (settings_id::EDIT_HOME_GRID, settings_id::EDIT_PAGE3_GRID),
-                ];
-                for &(left_id, right_id) in &disp_pairs {
-                    items.push(SettingsHitItem {
-                        id: left_id,
-                        rect: Rect::new(c.x, y, half_w, row_h2 * 1.06),
-                    });
-                    items.push(SettingsHitItem {
-                        id: right_id,
-                        rect: Rect::new(c.x + half_w + gap_x, y, half_w, row_h2 * 1.06),
-                    });
-                    y += row_h2 * 1.06 + gap_y * 1.2;
-                }
-                items.push(SettingsHitItem {
-                    id: settings_id::RESET_GRIDS,
-                    rect: Rect::new(c.x, y, half_w, row_h2 * 1.04),
-                });
-                y += row_h2 * 1.04;
+                y -= gap_y_1;
             }
             2 => {
                 // === TAB 2: AUDIO (EQ ON/OFF, Auto-Open DSP, DSP Picker, Wavelet, 13-Band EQ, Conditional Detected DSP, Over-Volume) ===

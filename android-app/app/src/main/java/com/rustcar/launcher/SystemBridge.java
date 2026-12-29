@@ -679,6 +679,8 @@ public final class SystemBridge {
                         if (!weatherSyncedOnce || lastWeatherFetchMs == 0L || elapsed >= WEATHER_SYNC_INTERVAL_MS) {
                             refreshWeatherAsync(false);
                         }
+                        mainHandler.removeCallbacks(otaAutoCheckRunnable);
+                        mainHandler.postDelayed(otaAutoCheckRunnable, 4_000L);
                     }
                 }
             };
@@ -900,7 +902,7 @@ public final class SystemBridge {
         syncVolumeToRust(false);
         otaUpdater.pushCurrentState();
         mainHandler.removeCallbacks(otaAutoCheckRunnable);
-        mainHandler.postDelayed(otaAutoCheckRunnable, 12_000L);
+        mainHandler.postDelayed(otaAutoCheckRunnable, 6_000L);
     }
 
     public void resume() {
@@ -937,7 +939,7 @@ public final class SystemBridge {
                 refreshWeatherAsync(false);
             }
             mainHandler.removeCallbacks(otaAutoCheckRunnable);
-            mainHandler.postDelayed(otaAutoCheckRunnable, 12_000L);
+            mainHandler.postDelayed(otaAutoCheckRunnable, 6_000L);
         }
     }
 

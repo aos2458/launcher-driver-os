@@ -1566,9 +1566,35 @@ mod tests {
                 let shell = engine.settings_shell_rect();
                 let c = engine.settings_content_rect();
 
-                // Verify Tab 0 (General): 7 rail tabs + 1 Reset All + 1 Gallery pill + 28 General controls = 37 items
+                // Verify Tab 0 (General): 7 rail tabs + 1 Close + 1 Gallery pill + 20 General controls = 29 items
+                // (8 Display & System tiles moved cleanly to Tab 1 Display!)
                 let (items, total_h) = engine.compute_settings_layout();
-                assert_eq!(items.len(), 37, "{}x{} (std={}): expected 37 settings controls", w, h, local_telem);
+                assert_eq!(items.len(), 29, "{}x{} (std={}): expected 29 General settings controls", w, h, local_telem);
+                assert!(!items.iter().any(|i| i.id == state::settings_id::EDIT_HOME_GRID));
+                assert!(!items.iter().any(|i| i.id == state::settings_id::SET_DEFAULT_LAUNCHER));
+
+                // Verify Tab 1 (Display) now hosts ALL 8 Display & System controls + Gallery + Wallpapers
+                engine.settings_tab = 1;
+                let (disp_items, _) = engine.compute_settings_layout();
+                for &moved_id in &[
+                    state::settings_id::EDIT_HOME_GRID,
+                    state::settings_id::EDIT_PAGE3_GRID,
+                    state::settings_id::TOGGLE_24H,
+                    state::settings_id::TOGGLE_CELSIUS,
+                    state::settings_id::SET_DEFAULT_LAUNCHER,
+                    state::settings_id::MEDIA_ACCESS,
+                    state::settings_id::SYSTEM_SETTINGS,
+                    state::settings_id::RESET_GRIDS,
+                ] {
+                    assert!(
+                        disp_items.iter().any(|i| i.id == moved_id),
+                        "{}x{}: Display tab must contain moved item {}",
+                        w,
+                        h,
+                        moved_id
+                    );
+                }
+                engine.settings_tab = 0;
 
                 // Must fit cleanly inside content area (~90%-101%) with ZERO scroll needed!
                 let fill_ratio = total_h / c.h;
@@ -2462,10 +2488,10 @@ mod tests {
         assert_eq!(a_init.kind, state::action_kind::SET_OVER_VOLUME_MAX);
         assert_eq!(a_init.arg, "300");
 
-        // Standard Settings includes CYCLE_OVER_VOLUME tile + Gallery pill (37 items total)
+        // Standard Settings Tab 0 (General) includes CYCLE_OVER_VOLUME tile + Gallery pill (29 items after Display & System moved to Display tab)
         engine.open_overlay(state::Overlay::Settings);
         let (items, _) = engine.compute_settings_layout();
-        assert_eq!(items.len(), 37);
+        assert_eq!(items.len(), 29);
         let ov = items
             .iter()
             .find(|i| i.id == state::settings_id::CYCLE_OVER_VOLUME)

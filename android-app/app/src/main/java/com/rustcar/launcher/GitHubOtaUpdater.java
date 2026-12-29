@@ -58,7 +58,7 @@ public final class GitHubOtaUpdater {
     private static final String KEY_VERIFIED_VER = "ota_verified_ver";
     private static final String KEY_VERIFIED_SHA = "ota_verified_sha";
 
-    private static final long AUTO_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L;
+    private static final long AUTO_CHECK_INTERVAL_MS = 30L * 60L * 1000L;
     private static final int MAX_REDIRECTS = 5;
     private static final int MAX_MANIFEST_BYTES = 64 * 1024;
     private static final long MAX_APK_BYTES = 64L * 1024L * 1024L;
@@ -109,7 +109,7 @@ public final class GitHubOtaUpdater {
         this.appCtx = context.getApplicationContext();
         this.listener = listener;
         int code = 1;
-        String verName = "1.3.5";
+        String verName = "1.3.5 H1";
         try {
             PackageInfo pi = appCtx.getPackageManager().getPackageInfo(appCtx.getPackageName(), 0);
             if (pi != null) {

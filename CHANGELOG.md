@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.3.5 H1 — Display & System Reorganization + Home Dock Update Notification Icon (2026-12-29)
+- **Moved `// Display & System` to `Settings → Display` (BOTH Editions — `1.3.5 H1-CarStereo` & `1.3.5 H1-Standard`, `versionCode 31`):**
+  - Relocated all 8 `Display & System` tiles (`Edit Home Dock`, `Refresh Weather`, `Clock`, `Temp`, `Set Default Home`, `Media Access`, `Android Settings`, `Reset Home Dock`) out of the `General` overview tab into `Settings → Display` right beneath `Appearance & Wallpaper` and `Custom Gallery Wallpaper`, leaving `General` cleaner with taller touch targets.
+- **Dynamic Home Dock Update Notification (`Update ●`):**
+  - Whenever a GitHub OTA update is available (`AVAILABLE`, `DOWNLOADING`, or `READY_TO_INSTALL`), the Home Dock `Settings` slot automatically transforms its icon from the silver gear into a glossy blue Pioneer **Update** icon (with circular OTA update arrows, download glyph & orange notification badge) and changes its label from `Settings` to **`Update` followed by a glowing orange circle (`●`)** — plus an orange dot on the `System` Settings tab.
+  - Shortened silent OTA auto-check interval from 24 hours to 30 minutes and triggered automatic check on network connect (`+4s`) and startup/resume (`+6s`).
+
 ## v1.3.5 — Clip-Safe Audio Engine, EQ ON/OFF Toggle, Universal DSP Detection & Persistent Car Stereo Phone Status (2026-12-29)
 - **Zero-Touch DSP Protection & Explicit EQ ON/OFF Toggle (BOTH Editions — `1.3.5-CarStereo` & `1.3.5-Standard`, `versionCode 30`):**
   - Built-in 13-band Equalizer now defaults to **OFF** (`eq_enabled = false`, `bass_boost = 0`, `virtualizer = 0`) and NEVER instantiates or attaches global session-0 AudioEffects (`DynamicsProcessing`, `Equalizer`, `BassBoost`, `Virtualizer`, or `LoudnessEnhancer` at `0..100%` volume) while OFF — eliminating DSP frequency-curve drop and double-EQ over-sound on launch across all hardware & software DSPs.
