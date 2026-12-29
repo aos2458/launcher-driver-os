@@ -132,7 +132,9 @@ public final class LauncherView extends View {
     private LinearGradient eqFillGrad;
     private LinearGradient carPlayDockGrad;
     private LinearGradient gearDockGrad;
+    private LinearGradient updateDockBezelGrad;
     private LinearGradient updateDockGrad;
+    private LinearGradient updateDockGlossGrad;
     // Pre-baked 2010-2018 dimensional glossy weather icon shaders (rebuilt only on resize, 0 allocs per frame)
     private RadialGradient sunGlossGrad;
     private RadialGradient hotSunGlossGrad;
@@ -280,9 +282,21 @@ public final class LauncherView extends View {
         gearDockGrad = new LinearGradient(
                 0, dockIconTop, 0, Math.max(dockIconTop + 1f, dockIconBot),
                 0xFFCFD6DE, 0xFF8C96A2, Shader.TileMode.CLAMP);
+        // Kenwood + Pioneer flagship double-DIN Update icon shaders (unit-space 0..1, zero per-frame allocs)
+        updateDockBezelGrad = new LinearGradient(
+                0f, 0f, 0f, 1f,
+                new int[]{0xFFE2E8F0, 0xFF8E9AA8, 0xFF424E5D},
+                new float[]{0f, 0.48f, 1f},
+                Shader.TileMode.CLAMP);
         updateDockGrad = new LinearGradient(
-                0, dockIconTop, 0, Math.max(dockIconTop + 1f, dockIconBot),
-                0xFF28B8FF, 0xFF0A62E6, Shader.TileMode.CLAMP);
+                0f, 0f, 0f, 1f,
+                new int[]{0xFF1D4478, 0xFF0A1D38, 0xFF040B16},
+                new float[]{0f, 0.54f, 1f},
+                Shader.TileMode.CLAMP);
+        updateDockGlossGrad = new LinearGradient(
+                0f, 0f, 0f, 1f,
+                0x30FFFFFF, 0x03FFFFFF,
+                Shader.TileMode.CLAMP);
 
         float eqTop = rects[361] + rects[363] * 0.10f;
         float eqBot = rects[361] + rects[363] * 0.885f;
@@ -2466,76 +2480,135 @@ public final class LauncherView extends View {
     }
 
     /**
-     * Draws a crisp Pioneer-matched Update icon replacing the Settings gear whenever an OTA update
-     * is available: cobalt-cyan glossy rounded icon + white circular OTA update arrows + orange badge.
+     * Draws an authentic Kenwood + Pioneer double-DIN themed Firmware Update icon:
+     * brushed titanium/gunmetal machined bezel + deep sapphire-obsidian recessed glass lens
+     * + Kenwood electric ice-blue rotary sync arcs + Pioneer brushed-chrome download arrow & tray.
+     * Orange notification dot is intentionally omitted here and shown ONLY beside the "Update ●" label.
      */
     private void drawDockUpdateIcon(Canvas c, RectF box, boolean useDockGrad) {
-        float cr = box.width() * 0.23f;
-        if (useDockGrad && updateDockGrad != null) {
-            fillPaint.setShader(updateDockGrad);
+        float w = box.width();
+        float cr = w * 0.24f;
+
+        // 1. Machined Pioneer/Kenwood anodized gunmetal-titanium outer bezel
+        if (useDockGrad && updateDockBezelGrad != null) {
+            applyUnitShader(updateDockBezelGrad, box);
         } else {
             fillPaint.setShader(null);
-            fillPaint.setColor(0xFF1490F0);
+            fillPaint.setColor(0xFF9AA6B4);
         }
         c.drawRoundRect(box, cr, cr, fillPaint);
         fillPaint.setShader(null);
 
-        // Subtle luminous glass specular top rim
+        // Crisp machined metallic outer chamfer hairline
         strokePaint.setShader(null);
-        strokePaint.setColor(0x55B8ECFF);
-        strokePaint.setStrokeWidth(Math.max(1.1f, box.width() * 0.022f));
+        strokePaint.setColor(0x7AEAF2FA);
+        strokePaint.setStrokeWidth(Math.max(1.0f, w * 0.018f));
         c.drawRoundRect(box, cr, cr, strokePaint);
 
-        // Bold white symmetrical dual-arc OTA Update ring + center downward download arrow
-        float cx = box.centerX(), cy = box.centerY();
-        float ar = box.width() * 0.305f;
-        float sw = Math.max(2.2f, box.width() * 0.068f);
-        rTmp3.set(cx - ar, cy - ar, cx + ar, cy + ar);
-        strokePaint.setColor(0xFFFFFFFF);
-        strokePaint.setStrokeWidth(sw);
+        // 2. Recessed deep Kenwood-sapphire / Pioneer piano-obsidian inner jewel core
+        float inset = Math.max(2.6f, w * 0.068f);
+        float innerCr = Math.max(3f, cr - inset * 0.72f);
+        rTmp3.set(box.left + inset, box.top + inset, box.right - inset, box.bottom - inset);
+        if (useDockGrad && updateDockGrad != null) {
+            applyUnitShader(updateDockGrad, rTmp3);
+        } else {
+            fillPaint.setShader(null);
+            fillPaint.setColor(0xFF0B1F3B);
+        }
+        c.drawRoundRect(rTmp3, innerCr, innerCr, fillPaint);
+        fillPaint.setShader(null);
+
+        // 3. Subtle 2013-2018 Kenwood DDX / Pioneer AVH top-half glass lens reflection
+        float glossPad = Math.max(1.2f, w * 0.016f);
+        rTmp4.set(
+                rTmp3.left + glossPad,
+                rTmp3.top + glossPad,
+                rTmp3.right - glossPad,
+                rTmp3.top + rTmp3.height() * 0.46f);
+        if (useDockGrad && updateDockGlossGrad != null) {
+            applyUnitShader(updateDockGlossGrad, rTmp4);
+            c.drawRoundRect(rTmp4, innerCr * 0.85f, innerCr * 0.85f, fillPaint);
+            fillPaint.setShader(null);
+        }
+
+        // 4. Signature Kenwood eXcelon / Pioneer ice-blue LED inner recessed rim
+        strokePaint.setShader(null);
+        strokePaint.setColor(0x9A34C6FF);
+        strokePaint.setStrokeWidth(Math.max(1.1f, w * 0.022f));
+        c.drawRoundRect(rTmp3, innerCr, innerCr, strokePaint);
+
+        // 5. Two-tone automotive emblem: Kenwood electric-cyan rotary sync arcs + Pioneer chrome download tray
+        float cx = box.centerX();
+        float cy = box.centerY();
+        float ar = w * 0.285f;
+        float sw = Math.max(2.0f, w * 0.058f);
+        rTmp4.set(cx - ar, cy - ar, cx + ar, cy + ar);
         strokePaint.setStrokeCap(Paint.Cap.ROUND);
         strokePaint.setStrokeJoin(Paint.Join.ROUND);
 
-        // Upper-left -> top-right arc + arrowhead
-        c.drawArc(rTmp3, -150f, 128f, false, strokePaint);
-        float a1x = cx + (float) Math.cos(Math.toRadians(-22.0)) * ar;
-        float a1y = cy + (float) Math.sin(Math.toRadians(-22.0)) * ar;
+        // Soft Kenwood blue LED under-glow behind rotary sync ring
+        strokePaint.setColor(0x3614AEFF);
+        strokePaint.setStrokeWidth(sw * 2.15f);
+        c.drawArc(rTmp4, -152f, 124f, false, strokePaint);
+        c.drawArc(rTmp4, 28f, 124f, false, strokePaint);
+
+        // Crisp electric ice-blue sync arcs + precision triangular arrowheads
+        strokePaint.setColor(0xFF3CD6FF);
+        strokePaint.setStrokeWidth(sw);
+        c.drawArc(rTmp4, -152f, 124f, false, strokePaint);
+        float a1x = cx + (float) Math.cos(Math.toRadians(-28.0)) * ar;
+        float a1y = cy + (float) Math.sin(Math.toRadians(-28.0)) * ar;
         pathTmp.reset();
-        pathTmp.moveTo(a1x - ar * 0.34f, a1y - ar * 0.14f);
-        pathTmp.lineTo(a1x + ar * 0.06f, a1y + ar * 0.04f);
-        pathTmp.lineTo(a1x + ar * 0.12f, a1y - ar * 0.36f);
+        pathTmp.moveTo(a1x - ar * 0.30f, a1y - ar * 0.14f);
+        pathTmp.lineTo(a1x + ar * 0.05f, a1y + ar * 0.05f);
+        pathTmp.lineTo(a1x + ar * 0.10f, a1y - ar * 0.32f);
         c.drawPath(pathTmp, strokePaint);
 
-        // Lower-right -> bottom-left arc + arrowhead
-        c.drawArc(rTmp3, 30f, 128f, false, strokePaint);
-        float a2x = cx + (float) Math.cos(Math.toRadians(158.0)) * ar;
-        float a2y = cy + (float) Math.sin(Math.toRadians(158.0)) * ar;
+        c.drawArc(rTmp4, 28f, 124f, false, strokePaint);
+        float a2x = cx + (float) Math.cos(Math.toRadians(152.0)) * ar;
+        float a2y = cy + (float) Math.sin(Math.toRadians(152.0)) * ar;
         pathTmp.reset();
-        pathTmp.moveTo(a2x + ar * 0.34f, a2y + ar * 0.14f);
-        pathTmp.lineTo(a2x - ar * 0.06f, a2y - ar * 0.04f);
-        pathTmp.lineTo(a2x - ar * 0.12f, a2y + ar * 0.36f);
+        pathTmp.moveTo(a2x + ar * 0.30f, a2y + ar * 0.14f);
+        pathTmp.lineTo(a2x - ar * 0.05f, a2y - ar * 0.05f);
+        pathTmp.lineTo(a2x - ar * 0.10f, a2y + ar * 0.32f);
         c.drawPath(pathTmp, strokePaint);
 
-        // Center crisp download arrow (vertical stem + chevron)
-        float ds = ar * 0.44f;
-        strokePaint.setStrokeWidth(Math.max(1.9f, sw * 0.86f));
-        c.drawLine(cx, cy - ds * 0.78f, cx, cy + ds * 0.62f, strokePaint);
+        // Center Pioneer brushed-chrome downward firmware arrow + machined tray (with dark etched shadow)
+        float ds = ar * 0.56f;
+        float arrowSw = Math.max(2.0f, sw * 0.92f);
+        float shOff = Math.max(1.0f, w * 0.016f);
+
+        // Dark etched shadow pass
+        strokePaint.setColor(0x90020710);
+        strokePaint.setStrokeWidth(arrowSw);
+        c.drawLine(cx, cy - ds * 0.68f + shOff, cx, cy + ds * 0.24f + shOff, strokePaint);
         pathTmp.reset();
-        pathTmp.moveTo(cx - ds * 0.56f, cy + ds * 0.10f);
-        pathTmp.lineTo(cx, cy + ds * 0.72f);
-        pathTmp.lineTo(cx + ds * 0.56f, cy + ds * 0.10f);
+        pathTmp.moveTo(cx - ds * 0.44f, cy - ds * 0.12f + shOff);
+        pathTmp.lineTo(cx, cy + ds * 0.32f + shOff);
+        pathTmp.lineTo(cx + ds * 0.44f, cy - ds * 0.12f + shOff);
+        c.drawPath(pathTmp, strokePaint);
+        pathTmp.reset();
+        pathTmp.moveTo(cx - ds * 0.56f, cy + ds * 0.34f + shOff);
+        pathTmp.lineTo(cx - ds * 0.56f, cy + ds * 0.62f + shOff);
+        pathTmp.lineTo(cx + ds * 0.56f, cy + ds * 0.62f + shOff);
+        pathTmp.lineTo(cx + ds * 0.56f, cy + ds * 0.34f + shOff);
         c.drawPath(pathTmp, strokePaint);
 
-        // Crisp orange notification circle inside top-right corner of the Update icon
-        float dotR = Math.max(4.8f * sc, box.width() * 0.130f);
-        float dx = box.right - dotR * 0.52f;
-        float dy = box.top + dotR * 0.52f;
-        fillPaint.setColor(0xFF0A101A);
-        c.drawCircle(dx, dy, dotR * 1.32f, fillPaint);
-        fillPaint.setColor(0xFFFF8A00);
-        c.drawCircle(dx, dy, dotR, fillPaint);
-        fillPaint.setColor(0xFFFFC870);
-        c.drawCircle(dx - dotR * 0.24f, dy - dotR * 0.24f, dotR * 0.34f, fillPaint);
+        // Bright brushed-silver foreground pass
+        strokePaint.setColor(0xFFF2F7FC);
+        strokePaint.setStrokeWidth(arrowSw);
+        c.drawLine(cx, cy - ds * 0.68f, cx, cy + ds * 0.24f, strokePaint);
+        pathTmp.reset();
+        pathTmp.moveTo(cx - ds * 0.44f, cy - ds * 0.12f);
+        pathTmp.lineTo(cx, cy + ds * 0.32f);
+        pathTmp.lineTo(cx + ds * 0.44f, cy - ds * 0.12f);
+        c.drawPath(pathTmp, strokePaint);
+        pathTmp.reset();
+        pathTmp.moveTo(cx - ds * 0.56f, cy + ds * 0.34f);
+        pathTmp.lineTo(cx - ds * 0.56f, cy + ds * 0.62f);
+        pathTmp.lineTo(cx + ds * 0.56f, cy + ds * 0.62f);
+        pathTmp.lineTo(cx + ds * 0.56f, cy + ds * 0.34f);
+        c.drawPath(pathTmp, strokePaint);
     }
 
     private void drawSettingsGearIcon(Canvas c, RectF box, boolean useDockGrad) {
@@ -3198,22 +3271,9 @@ public final class LauncherView extends View {
         drawSettingsTabIcon(c, tabIdx, iconCx, cy, iconSz, active ? 0xFFFFFFFF : 0xE6E0E8F4);
 
         float chevSpace = active ? Math.max(18f, r.width() * 0.14f) : Math.max(8f, r.width() * 0.05f);
-        boolean showTabUpdateDot = (tabIdx == 5) && (iState[58] == 3 || iState[58] == 4 || iState[58] == 5);
         if (active) {
             drawChevronRight(c, r.right - Math.max(14f, r.width() * 0.095f), cy,
                     Math.max(5.5f, r.height() * 0.115f), 0xFF6CD0FF, Math.max(1.8f, 2.2f * sc));
-        }
-        if (showTabUpdateDot) {
-            float udR = Math.max(4.0f * sc, r.height() * 0.085f);
-            float udCx = active
-                    ? (r.right - Math.max(14f, r.width() * 0.095f) - udR * 3.0f)
-                    : (r.right - Math.max(14f, r.width() * 0.095f));
-            fillPaint.setShader(null);
-            fillPaint.setColor(0x4CFF8A00);
-            c.drawCircle(udCx, cy, udR * 1.45f, fillPaint);
-            fillPaint.setColor(0xFFFF8A00);
-            c.drawCircle(udCx, cy, udR, fillPaint);
-            chevSpace += udR * 2.8f;
         }
 
         float txtLeft = iconCx + iconSz * 0.55f + Math.max(10f, r.width() * 0.065f);
@@ -3698,7 +3758,7 @@ public final class LauncherView extends View {
         if (strSnap[32] != null && !strSnap[32].isEmpty()) {
             otaSb.append(strSnap[32]);
         } else {
-            otaSb.append("HL8");
+            otaSb.append("1.3.H8");
         }
         boolean hasDsp = (iState[65] == 1 && strSnap[35] != null && !strSnap[35].isEmpty());
         float bh = Math.max(26f, cardH * (hasDsp ? 0.096f : 0.105f));

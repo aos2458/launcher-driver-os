@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.3.H8 — Kenwood + Pioneer Update Dock Icon & Single Orange Dot Beside `Update ●` (2026-12-29)
+- **Redesigned Home Dock Update Icon (Kenwood + Pioneer Double-DIN Aesthetic, `1.3.H8-CarStereo` & `1.3.H8-Standard`, `versionCode 39`, tag `v1.3.H8`):**
+  - Replaced the flat sky-blue icon with an authentic **Kenwood + Pioneer** automotive hardware Update icon: machined gunmetal-titanium outer bezel, recessed deep sapphire-obsidian glass lens with subtle upper-half reflection, Kenwood electric ice-blue LED inner rim & rotary sync arcs, and a Pioneer brushed-chrome downward firmware arrow + slim machined tray (pre-baked unit-space shaders, zero per-frame allocations).
+- **Single Orange Dot Beside `Update ●` Only:**
+  - Removed the duplicate orange badge circle from the Update icon itself (and from the Settings System tab) so the glowing orange notification dot appears exclusively right next to the **`Update ●`** label on the Home Dock.
+
 ## vHL8 — Move Video-Only Live Wallpaper Controls to `Settings → Display` (2026-12-29)
 - **Moved `// Live Wallpaper (Video)` to `Settings → Display` (`HL8-CarStereo` & `HL8-Standard`, `versionCode 38`, tag `vHL8`):**
   - Relocated all Live Wallpaper controls out of `Settings → General` into `Settings → Display` directly beneath `Custom Gallery Wallpaper` and above `Display & System` — keeping `General` clean and spacious with zero scroll across all car screens (`1024x600` to `2400x1080`).
