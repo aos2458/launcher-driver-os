@@ -112,11 +112,17 @@ public final class SystemBridge {
         public final String packageName;
         public final String label;
         public final boolean isSystem;
+        public final ComponentName launchComponent;
 
         public AppEntry(String packageName, String label, boolean isSystem) {
+            this(packageName, label, isSystem, null);
+        }
+
+        public AppEntry(String packageName, String label, boolean isSystem, ComponentName launchComponent) {
             this.packageName = packageName;
             this.label = label;
             this.isSystem = isSystem;
+            this.launchComponent = launchComponent;
         }
     }
 
@@ -1301,7 +1307,7 @@ public final class SystemBridge {
                             String lbl = lblCs != null ? lblCs.toString().trim() : pkg;
                             if (lbl.isEmpty()) lbl = pkg;
                             boolean isSys = (info.getApplicationInfo().flags & ApplicationInfo.FLAG_SYSTEM) != 0;
-                            found.put(pkg, new AppEntry(pkg, lbl, isSys));
+                            found.put(pkg, new AppEntry(pkg, lbl, isSys, info.getComponentName()));
                         }
                     }
                 } catch (Throwable ignored) {}
@@ -1321,7 +1327,10 @@ public final class SystemBridge {
                         String lbl = lblCs != null ? lblCs.toString().trim() : pkg;
                         if (lbl.isEmpty()) lbl = pkg;
                         boolean isSys = (ri.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
-                        found.put(pkg, new AppEntry(pkg, lbl, isSys));
+                        ComponentName cn = (ri.activityInfo.name != null)
+                                ? new ComponentName(pkg, ri.activityInfo.name)
+                                : null;
+                        found.put(pkg, new AppEntry(pkg, lbl, isSys, cn));
                     }
                 }
             } catch (Throwable ignored) {}
@@ -1340,7 +1349,10 @@ public final class SystemBridge {
                         String lbl = lblCs != null ? lblCs.toString().trim() : pkg;
                         if (lbl.isEmpty()) lbl = pkg;
                         boolean isSys = (ri.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
-                        found.put(pkg, new AppEntry(pkg, lbl, isSys));
+                        ComponentName cn = (ri.activityInfo.name != null)
+                                ? new ComponentName(pkg, ri.activityInfo.name)
+                                : null;
+                        found.put(pkg, new AppEntry(pkg, lbl, isSys, cn));
                     }
                 }
             } catch (Throwable ignored) {}
@@ -1356,7 +1368,7 @@ public final class SystemBridge {
                         if (pkg == null || pkg.equals(selfPkg) || found.containsKey(pkg)) continue;
                         CharSequence lblCs = ri.loadLabel(pm);
                         String lbl = lblCs != null ? lblCs.toString().trim() : "System EQ";
-                        found.put(pkg, new AppEntry(pkg, lbl, true));
+                        found.put(pkg, new AppEntry(pkg, lbl, true, null));
                     }
                 }
             } catch (Throwable ignored) {}
@@ -1469,6 +1481,14 @@ public final class SystemBridge {
     public boolean launchPackage(String pkg) {
         if (pkg == null || pkg.isEmpty()) return false;
         clearAccWakeGuard();
+        ComponentName cachedCn = null;
+        synchronized (appMap) {
+            AppEntry e = appMap.get(pkg);
+            if (e != null) cachedCn = e.launchComponent;
+        }
+        if (cachedCn != null && launchComponent(cachedCn)) {
+            return true;
+        }
         try {
             PackageManager pm = appCtx.getPackageManager();
             Intent i = pm.getLaunchIntentForPackage(pkg);
@@ -1501,6 +1521,26 @@ public final class SystemBridge {
             } catch (Throwable ignored) {}
         }
         return false;
+    }
+
+    private boolean launchComponent(ComponentName cn) {
+        if (cn == null) return false;
+        String pkg = cn.getPackageName();
+        try {
+            if (EditionConfig.IS_CAR_STEREO && isPhoneLinkBridgePackage(pkg)) {
+                phoneLinkFgFlag = true;
+                BtAudioKeepAliveService.updateLauncherState(false, localNonBtPlayingFlag, true);
+            }
+            Intent i = new Intent(Intent.ACTION_MAIN);
+            i.addCategory(Intent.CATEGORY_LAUNCHER);
+            i.setComponent(cn);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            appCtx.startActivity(i);
+            recordRecentApp(pkg);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     /**
@@ -1575,13 +1615,114 @@ public final class SystemBridge {
         }
     }
 
+    private boolean isBlacklistedNonBtApp(String pkg, String label) {
+        if (pkg == null || pkg.isEmpty()) return true;
+        String p = pkg.toLowerCase(Locale.US);
+        String l = (label != null ? label.trim() : "").toLowerCase(Locale.US);
+        if (p.equals(appCtx.getPackageName().toLowerCase(Locale.US))
+                || p.contains("rustcar.launcher")
+                || "com.android.settings".equals(p)) {
+            return true;
+        }
+        if ("bluetooth".equals(l) || "bt phone".equals(l) || "car bluetooth".equals(l)
+                || "บลูทูธ".equals(l) || "โทรศัพท์บลูทูธ".equals(l)) {
+            return false;
+        }
+        if (p.contains("carassistant") || p.contains("assistant") || p.contains("cardriving")
+                || p.contains("driving") || p.contains("carmodel") || p.contains("screensaver")
+                || p.contains("dream") || p.contains("theme") || p.contains("launcher")
+                || p.contains("carinfo") || p.contains("carset") || p.contains("carsetting")
+                || p.contains("dashboard") || p.contains("speedo") || p.contains("monitor")
+                || p.contains("floatball") || p.contains("assistivetouch") || p.contains("zlink")
+                || p.contains("tlink") || p.contains("carlink") || p.contains("carbit")
+                || p.contains("easyconn") || p.contains("mirror") || p.contains("dvr")
+                || p.contains("camera") || p.contains("avin") || p.contains(".radio")
+                || p.contains("fmradio") || p.contains(".dsp") || p.contains("equalizer")
+                || p.contains("musicfx") || p.contains("video") || p.contains("gallery")
+                || p.contains("weather") || p.contains("navi") || p.contains(".maps")
+                || p.contains("mainui") || p.contains("3dcar") || p.contains(".3d.")) {
+            return true;
+        }
+        return l.contains("ผู้ช่วยรถ") || l.contains("ปุ่มผู้ช่วย")
+                || l.contains("การตั้งค่ารถ") || l.contains("ตั้งค่ารถ")
+                || l.contains("ติดตามระบบ") || l.contains("ธีม")
+                || l.contains("car assistant") || l.contains("3d car")
+                || l.contains("cardriving") || l.contains("screensaver")
+                || l.contains("theme") || l.contains("launcher");
+    }
+
+    private ComponentName findBestRealBluetoothComponent() {
+        PackageManager pm = appCtx.getPackageManager();
+        if (pm == null) return null;
+        String selfPkg = appCtx.getPackageName();
+
+        // 1. Scan all CATEGORY_LAUNCHER activities (handles both standalone & multi-activity OEM BT APKs!)
+        ComponentName best = null;
+        int bestScore = 0;
+        try {
+            Intent q = new Intent(Intent.ACTION_MAIN, null);
+            q.addCategory(Intent.CATEGORY_LAUNCHER);
+            List<ResolveInfo> list = pm.queryIntentActivities(q, PackageManager.MATCH_ALL);
+            if (list != null) {
+                for (ResolveInfo ri : list) {
+                    if (ri == null || ri.activityInfo == null || ri.activityInfo.packageName == null
+                            || ri.activityInfo.name == null) continue;
+                    String pkg = ri.activityInfo.packageName;
+                    if (pkg.equals(selfPkg)) continue;
+                    String lbl = "";
+                    try {
+                        CharSequence cs = ri.loadLabel(pm);
+                        if (cs != null) lbl = cs.toString().trim();
+                    } catch (Throwable ignored) {}
+                    if (isBlacklistedNonBtApp(pkg, lbl)) continue;
+                    String lp = pkg.toLowerCase(Locale.US);
+                    String ll = lbl.toLowerCase(Locale.US);
+                    if (lp.contains("btmusic") || lp.contains("bt.music") || lp.contains("bt_music")
+                            || ll.contains("bt music") || ll.contains("bluetooth audio")
+                            || ll.contains("เพลงบลูทูธ")) {
+                        continue;
+                    }
+                    int sc = 0;
+                    if ("บลูทูธ".equals(ll) || "โทรศัพท์บลูทูธ".equals(ll)
+                            || "bluetooth".equals(ll) || "bt phone".equals(ll) || "car bluetooth".equals(ll)) {
+                        sc += 240;
+                    } else if (ll.contains("บลูทูธ") || ll.contains("bluetooth") || ll.contains("bt phone")) {
+                        sc += 150;
+                    }
+                    if (lp.endsWith(".bt") || lp.contains(".bt.") || lp.contains("btphone")
+                            || lp.contains("bthf") || lp.contains("bluetooth") || lp.contains("gocsdk")) {
+                        sc += 120;
+                    }
+                    if (sc > bestScore) {
+                        bestScore = sc;
+                        best = new ComponentName(pkg, ri.activityInfo.name);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        if (best != null && bestScore >= 120) {
+            return best;
+        }
+        return null;
+    }
+
     public void launchPhone(String phonePkg) {
         clearAccWakeGuard();
-        if (phonePkg != null && !phonePkg.isEmpty() && launchPackage(phonePkg)) {
+        if (phonePkg != null && !phonePkg.isEmpty()
+                && !isBlacklistedNonBtApp(phonePkg, getAppLabel(phonePkg))
+                && launchPackage(phonePkg)) {
             return;
         }
+        if (EditionConfig.IS_CAR_STEREO) {
+            ComponentName realBt = findBestRealBluetoothComponent();
+            if (realBt != null && launchComponent(realBt)) {
+                return;
+            }
+        }
         String carBtPkg = carStereoBridge.getActiveBtPhonePackage();
-        if (carBtPkg != null && !carBtPkg.isEmpty() && launchPackage(carBtPkg)) {
+        if (carBtPkg != null && !carBtPkg.isEmpty()
+                && !isBlacklistedNonBtApp(carBtPkg, getAppLabel(carBtPkg))
+                && launchPackage(carBtPkg)) {
             return;
         }
         try {
@@ -1597,11 +1738,19 @@ public final class SystemBridge {
             openBluetoothSettings();
             return;
         }
-        if (btPhonePkg != null && !btPhonePkg.isEmpty() && launchPackage(btPhonePkg)) {
+        if (btPhonePkg != null && !btPhonePkg.isEmpty()
+                && !isBlacklistedNonBtApp(btPhonePkg, getAppLabel(btPhonePkg))
+                && launchPackage(btPhonePkg)) {
+            return;
+        }
+        ComponentName realBt = findBestRealBluetoothComponent();
+        if (realBt != null && launchComponent(realBt)) {
             return;
         }
         String carBtPkg = carStereoBridge.getActiveBtPhonePackage();
-        if (carBtPkg != null && !carBtPkg.isEmpty() && launchPackage(carBtPkg)) {
+        if (carBtPkg != null && !carBtPkg.isEmpty()
+                && !isBlacklistedNonBtApp(carBtPkg, getAppLabel(carBtPkg))
+                && launchPackage(carBtPkg)) {
             return;
         }
         openBluetoothSettings();
@@ -3055,8 +3204,18 @@ public final class SystemBridge {
         if (action == NativeBridge.ACTION_MEDIA_PLAY_PAUSE
                 && (audioManager == null || !audioManager.isMusicActive())) {
             String btMusicPkg = carStereoBridge.getActiveBtMusicPackage();
-            if (btMusicPkg != null && !btMusicPkg.isEmpty()) {
-                launchPackage(btMusicPkg);
+            String btPhonePkg = carStereoBridge.getActiveBtPhonePackage();
+            // ONLY auto-launch a dedicated standalone BT Music APK on idle Play press;
+            // NEVER launch a unified BT Phone/Dialer or blacklisted 3D Car/Assistant app!
+            if (btMusicPkg != null && !btMusicPkg.isEmpty()
+                    && !btMusicPkg.equals(btPhonePkg)
+                    && !isBlacklistedNonBtApp(btMusicPkg, getAppLabel(btMusicPkg))) {
+                String lp = btMusicPkg.toLowerCase(Locale.US);
+                if (lp.contains("btmusic") || lp.contains("bt.music") || lp.contains("bt_music")
+                        || lp.contains("btaudio") || lp.contains("bt_audio") || lp.contains("btav")
+                        || lp.contains("bluetoothmusic") || lp.contains("a2dp")) {
+                    launchPackage(btMusicPkg);
+                }
             }
         }
 
@@ -3389,13 +3548,18 @@ public final class SystemBridge {
                 CarStereoBridge.BtSnapshot carBt = carStereoBridge.queryCarStereoBluetooth();
 
                 boolean hasPerm = hasBluetoothConnectPermission();
-                BluetoothAdapter adapter = hasPerm ? BluetoothAdapter.getDefaultAdapter() : null;
-                if (hasPerm) {
+                BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+                if (hasPerm && adapter != null) {
                     initBluetoothProfiles();
                 }
 
+                boolean adapterEnabled = false;
+                try {
+                    adapterEnabled = (adapter != null && adapter.isEnabled());
+                } catch (Throwable ignored) {}
+
                 boolean enabled = carBt.connected
-                        || (adapter != null && adapter.isEnabled())
+                        || adapterEnabled
                         || !carStereoBridge.getActiveBtPhonePackage().isEmpty();
                 boolean connected = carBt.connected;
                 String devName = safeStr(carBt.deviceName);
@@ -3404,26 +3568,10 @@ public final class SystemBridge {
                 int batPct = carBt.batteryPct;
                 int sigBars = carBt.signalBars;
 
-                if (!hasPerm && !connected) {
-                    lastBtConnected = false;
-                    btConnectedBannerUntilMs = 0L;
-                    mainHandler.removeCallbacks(btBannerEndRunnable);
-                    NativeBridge.nativeUpdateBluetooth(true, false, "No-devices", -1, -1);
-                    mainHandler.post(listener::onSystemStateUpdated);
-                    return;
-                }
-
-                if (adapter == null && !connected) {
-                    lastBtConnected = false;
-                    btConnectedBannerUntilMs = 0L;
-                    mainHandler.removeCallbacks(btBannerEndRunnable);
-                    NativeBridge.nativeUpdateBluetooth(enabled, false, "No-devices", -1, -1);
-                    mainHandler.post(listener::onSystemStateUpdated);
-                    return;
-                }
-
-                // 1.5 Direct Android AudioManager BT route check (A2DP / SCO / BLE Audio — API 23+, zero hidden-API block)
-                if (audioManager != null && (CarStereoBridge.isPlaceholderBtName(devName) || devAddr.isEmpty())) {
+                // 1.5 Direct Android AudioManager BT route check (A2DP / SCO / BLE Audio — API 23+,
+                //     requires ZERO Bluetooth runtime permission and works even on Android 12-14 before
+                //     BLUETOOTH_CONNECT is granted or when OEM UART BT bypasses BluetoothAdapter!)
+                if (audioManager != null && (!connected || CarStereoBridge.isPlaceholderBtName(devName) || devAddr.isEmpty())) {
                     try {
                         AudioDeviceInfo[] routes = audioManager.getDevices(
                                 AudioManager.GET_DEVICES_OUTPUTS | AudioManager.GET_DEVICES_INPUTS);
@@ -3459,7 +3607,25 @@ public final class SystemBridge {
                     } catch (Throwable ignored) {}
                 }
 
-                if (adapter != null && adapter.isEnabled()) {
+                if (!hasPerm && !connected) {
+                    lastBtConnected = false;
+                    btConnectedBannerUntilMs = 0L;
+                    mainHandler.removeCallbacks(btBannerEndRunnable);
+                    NativeBridge.nativeUpdateBluetooth(true, false, "No-devices", -1, -1);
+                    mainHandler.post(listener::onSystemStateUpdated);
+                    return;
+                }
+
+                if (adapter == null && !connected) {
+                    lastBtConnected = false;
+                    btConnectedBannerUntilMs = 0L;
+                    mainHandler.removeCallbacks(btBannerEndRunnable);
+                    NativeBridge.nativeUpdateBluetooth(enabled, false, "No-devices", -1, -1);
+                    mainHandler.post(listener::onSystemStateUpdated);
+                    return;
+                }
+
+                if (hasPerm && adapter != null && adapterEnabled) {
                     // 2. Fallback to standard Android Source/LE/GATT profiles & bonded devices when Car Sink didn't match
                     if (connectedDev == null && btHeadsetProxy != null) {
                         try {

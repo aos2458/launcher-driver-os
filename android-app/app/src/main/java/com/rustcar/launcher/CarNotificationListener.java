@@ -286,10 +286,16 @@ public class CarNotificationListener extends NotificationListenerService {
             "com.atc.bt",
             "com.autochips.bluetooth",
             "com.goodocom.gocsdk",
+            "com.goodocom.gocsdkfinal",
             "com.microntek.bluetooth",
             "com.microntek.bt",
             "com.hct.bt",
             "com.qf.bt",
+            "com.car.bt",
+            "com.hzbhd.bt",
+            "com.szchoiceway.bt",
+            "com.forfan.bt",
+            "com.jancar.btphone",
             "com.wits.ksw.bt"
     };
 
@@ -380,7 +386,10 @@ public class CarNotificationListener extends NotificationListenerService {
         for (String known : KNOWN_OEM_BT_PACKAGES) {
             if (known.equals(pkg)) return true;
         }
-        return false;
+        String lp = pkg.toLowerCase(java.util.Locale.US);
+        return (lp.endsWith(".bt") || lp.contains(".bt.") || lp.contains("bthf")
+                || lp.contains("bluetooth") || lp.contains("gocsdk"))
+                && !lp.contains("settings") && !lp.contains("rustcar");
     }
 
     private static String extractCleanBtNotifName(String raw) {

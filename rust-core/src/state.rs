@@ -12,7 +12,7 @@ use crate::dsp_matcher::{
     build_default_home_slots, build_default_page3_slots, detect_best_android_auto_bridge_app,
     detect_best_bt_music_app, detect_best_bt_phone_app, detect_best_carplay_bridge_app,
     detect_best_dsp_app, detect_best_map_app, detect_best_phone_app, detect_best_voice_app,
-    InstalledApp,
+    is_blacklisted_non_bt_app, score_bt_phone_app, InstalledApp,
 };
 use crate::layout::{Layout, Rect};
 use crate::physics::{ListScroller, PagerPhysics};
@@ -123,7 +123,7 @@ impl Default for OtaState {
         Self {
             status: ota_status::IDLE,
             progress: 0,
-            current_version: "1.3.H11".to_string(),
+            current_version: "1.3.H12".to_string(),
             latest_version: String::new(),
             message: "GitHub OTA · Tap to check".to_string(),
         }
@@ -535,24 +535,67 @@ impl LauncherEngine {
                 self.config.map_label = map.label.clone();
             }
         }
-        // Auto-detect OEM Android Car Stereo Bluetooth Phone & BT Music apps
-        if self.config.bt_phone_package.is_empty() {
+        // Auto-detect & auto-heal OEM Android Car Stereo Bluetooth Phone & BT Music apps
+        // (If an older install saved a blacklisted 3D Car / Car Assistant / MainUI / uninstalled package,
+        // heal it automatically after OTA without requiring a factory reset!)
+        let mut bt_config_healed = false;
+        let old_bt_phone = self.config.bt_phone_package.clone();
+        let bt_phone_valid = !old_bt_phone.is_empty()
+            && self.installed_apps.iter().any(|a| {
+                a.package_name == old_bt_phone && score_bt_phone_app(a) >= 45
+            });
+        if !bt_phone_valid {
             if let Some(bt) = detect_best_bt_phone_app(&self.installed_apps) {
+                if self.config.bt_phone_package != bt.package_name {
+                    bt_config_healed = true;
+                }
                 self.config.bt_phone_package = bt.package_name.clone();
                 self.config.bt_phone_label = bt.label.clone();
+            } else if !old_bt_phone.is_empty() {
+                self.config.bt_phone_package.clear();
+                self.config.bt_phone_label.clear();
+                bt_config_healed = true;
             }
         }
-        if self.config.bt_music_package.is_empty() {
+        let bt_music_valid = !self.config.bt_music_package.is_empty()
+            && self.config.bt_music_package != old_bt_phone
+            && self.installed_apps.iter().any(|a| {
+                a.package_name == self.config.bt_music_package
+                    && !is_blacklisted_non_bt_app(&a.package_name, &a.label)
+            })
+            || (!self.config.bt_music_package.is_empty()
+                && self.config.bt_music_package == self.config.bt_phone_package
+                && bt_phone_valid);
+        if !bt_music_valid {
             if let Some(btm) = detect_best_bt_music_app(&self.installed_apps) {
+                if self.config.bt_music_package != btm.package_name {
+                    bt_config_healed = true;
+                }
                 self.config.bt_music_package = btm.package_name.clone();
             } else if !self.config.bt_phone_package.is_empty() {
+                if self.config.bt_music_package != self.config.bt_phone_package {
+                    bt_config_healed = true;
+                }
                 self.config.bt_music_package = self.config.bt_phone_package.clone();
+            } else if !self.config.bt_music_package.is_empty() {
+                self.config.bt_music_package.clear();
+                bt_config_healed = true;
             }
         }
-        if self.config.phone_package.is_empty() {
+        let phone_pkg_valid = !self.config.phone_package.is_empty()
+            && self.installed_apps.iter().any(|a| {
+                a.package_name == self.config.phone_package && score_bt_phone_app(a) >= 45
+            });
+        if !phone_pkg_valid {
             if !self.config.bt_phone_package.is_empty() {
+                if self.config.phone_package != self.config.bt_phone_package {
+                    bt_config_healed = true;
+                }
                 self.config.phone_package = self.config.bt_phone_package.clone();
             } else if let Some(ph) = detect_best_phone_app(&self.installed_apps) {
+                if self.config.phone_package != ph.package_name {
+                    bt_config_healed = true;
+                }
                 self.config.phone_package = ph.package_name.clone();
             }
         }
@@ -569,6 +612,8 @@ impl LauncherEngine {
                 build_default_page3_slots(&self.installed_apps, &self.config.map_package);
             self.config.bg_mode = BgMode::PureBlack;
             self.config.initialized = true;
+            self.save_config();
+        } else if bt_config_healed {
             self.save_config();
         }
         self.update_overlay_max_scroll();

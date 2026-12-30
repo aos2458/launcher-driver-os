@@ -2742,7 +2742,7 @@ mod tests {
         assert!(!engine.config.live_wp_enabled);
         assert_eq!(engine.config.live_wp_source, 1);
         assert_eq!(engine.config.live_wp_res, 0);
-        assert_eq!(engine.ota.current_version, "1.3.H11");
+        assert_eq!(engine.ota.current_version, "1.3.H12");
 
         // Low-RAM profile (<= 1200MB) defaults auto FPS to 30
         engine.update_live_wallpaper_hardware(true, "Low-RAM (1.0GB) | Max HW: 1080p".to_string(), false, false);
@@ -2879,5 +2879,52 @@ mod tests {
         engine.set_device_telemetry_mode(true);
         let (std_items, _) = engine.compute_settings_layout();
         assert!(!std_items.iter().any(|i| i.id == state::settings_id::TOGGLE_KEEP_BT_AUDIO_BG));
+    }
+
+    #[test]
+    fn test_alpha_finnix_bt_routing_and_stale_car_assistant_auto_heal() {
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1280.0, 720.0, 1.5);
+
+        // Simulate an existing install whose saved config mistakenly pointed to a 3D Car / Car Assistant / MainUI app
+        engine.config.initialized = true;
+        engine.config.bt_phone_package = "com.forfan.carassistant".to_string();
+        engine.config.bt_phone_label = "ผู้ช่วยรถ".to_string();
+        engine.config.phone_package = "com.ts.MainUI".to_string();
+        engine.config.bt_music_package = "com.forfan.carassistant".to_string();
+
+        let apps = vec![
+            InstalledApp { package_name: "com.ts.MainUI".into(), label: "3D Car".into(), is_system: true },
+            InstalledApp { package_name: "com.forfan.carassistant".into(), label: "ผู้ช่วยรถ".into(), is_system: true },
+            InstalledApp { package_name: "com.car.bt.driving".into(), label: "carDrivingEq".into(), is_system: true },
+            InstalledApp { package_name: "com.car.theme".into(), label: "ธีม".into(), is_system: true },
+            InstalledApp { package_name: "com.car.settings".into(), label: "การตั้งค่ารถ".into(), is_system: true },
+            InstalledApp { package_name: "com.android.telecom.stub".into(), label: "Telecom".into(), is_system: true },
+            InstalledApp { package_name: "com.atc.bthf".into(), label: "บลูทูธ".into(), is_system: true },
+            InstalledApp { package_name: "com.car.music".into(), label: "เพลง".into(), is_system: true },
+        ];
+
+        // 1. Auto-heal replaces blacklisted Car Assistant / MainUI with the real "บลูทูธ" app!
+        engine.set_installed_apps(apps);
+        assert_eq!(engine.config.bt_phone_package, "com.atc.bthf");
+        assert_eq!(engine.config.bt_phone_label, "บลูทูธ");
+        assert_eq!(engine.config.phone_package, "com.atc.bthf");
+        assert_eq!(engine.config.bt_music_package, "com.atc.bthf");
+
+        // 2. Tapping Bluetooth card & Call card on Home Page 1 routes strictly to "บลูทูธ" (com.atc.bthf)
+        while engine.pop_action().is_some() {}
+        let bt_card = engine.layout.info_bt_card;
+        engine.on_touch(0, bt_card.cx(), bt_card.cy(), 100);
+        engine.on_touch(2, bt_card.cx(), bt_card.cy(), 120);
+        let bt_act = engine.pop_action().expect("Expected OPEN_BLUETOOTH");
+        assert_eq!(bt_act.kind, state::action_kind::OPEN_BLUETOOTH);
+        assert_eq!(bt_act.arg, "com.atc.bthf");
+
+        let call_card = engine.layout.info_call_card;
+        engine.on_touch(0, call_card.cx(), call_card.cy(), 200);
+        engine.on_touch(2, call_card.cx(), call_card.cy(), 220);
+        let call_act = engine.pop_action().expect("Expected LAUNCH_PHONE");
+        assert_eq!(call_act.kind, state::action_kind::LAUNCH_PHONE);
+        assert_eq!(call_act.arg, "com.atc.bthf");
     }
 }

@@ -11,6 +11,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.ServiceConnection;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -73,9 +74,10 @@ public final class BtAudioKeepAliveService extends Service {
     private static final int TX_JANCAR_MEDIA_OPEN = IBinder.FIRST_CALL_TRANSACTION; // #1
     private static final int JANCAR_MEDIA_TYPE_A2DP = 7;
 
-    // Known aftermarket Android Car Stereo OEM BT Audio & BT Service packages
-    // (Alpha Finnix / MTK / Topway TS / FYT SYU / XYAuto AC8257 / Goodocom / Jancar / QF / Microntek / CarBT)
-    private static final String[] KNOWN_OEM_BT_MUSIC_PKGS = {
+    // Known aftermarket Android Car Stereo OEM BT Service packages (for headless BIND_AUTO_CREATE ONLY!
+    // NEVER launch unified BT Phone/Dialer packages or com.ts.MainUI default Activity — only pure headless
+    // backend services or explicitly exported BtMusicActivity components!)
+    private static final String[] KNOWN_OEM_BT_SERVICE_PKGS = {
             "com.xyauto.btmusic",
             "com.xyauto.bt",
             "com.ts.btmusic",
@@ -111,6 +113,21 @@ public final class BtAudioKeepAliveService extends Service {
             "com.zx.bt",
             "com.wt.bt",
             "com.fyt.bt"
+    };
+
+    // Dedicated standalone BT-Music-ONLY APK package names (safe for silent background Activity warm-up;
+    // NEVER includes unified BT Phone/Dialer APKs or com.ts.MainUI!)
+    private static final String[] STANDALONE_BT_MUSIC_PKGS = {
+            "com.xyauto.btmusic",
+            "com.ts.btmusic",
+            "com.syu.btmusic",
+            "com.syu.btav",
+            "com.jancar.btmusic",
+            "com.qf.btmusic",
+            "com.microntek.btmusic",
+            "com.hct.btmusic",
+            "com.car.btmusic",
+            "com.tw.btmusic"
     };
 
     private static final int MAX_HELD_SERVICE_BINDS = 4;
@@ -318,12 +335,16 @@ public final class BtAudioKeepAliveService extends Service {
         if (!EditionConfig.IS_CAR_STEREO || ctx == null) return;
         String cleanMusic = pickCleanExternalPkg(ctx, btMusicPkg, dockBtAudioPkg);
         String cleanPhone = pickCleanExternalPkg(ctx, btPhonePkg, "");
+        if (isBlacklistedNonBtPkg(cleanMusic)) cleanMusic = "";
+        if (isBlacklistedNonBtPkg(cleanPhone)) cleanPhone = "";
         try {
             SharedPreferences prefs = ctx.getApplicationContext()
                     .getSharedPreferences(CarBootWakeReceiver.PREFS, MODE_PRIVATE);
             SharedPreferences.Editor ed = prefs.edit();
             if (!cleanMusic.isEmpty()) ed.putString(CarBootWakeReceiver.KEY_CACHED_BT_MUSIC_PKG, cleanMusic);
+            else ed.remove(CarBootWakeReceiver.KEY_CACHED_BT_MUSIC_PKG);
             if (!cleanPhone.isEmpty()) ed.putString(CarBootWakeReceiver.KEY_CACHED_BT_PHONE_PKG, cleanPhone);
+            else ed.remove(CarBootWakeReceiver.KEY_CACHED_BT_PHONE_PKG);
             ed.apply();
         } catch (Throwable ignored) {}
         BtAudioKeepAliveService inst = sInstance;
@@ -401,16 +422,23 @@ public final class BtAudioKeepAliveService extends Service {
         boolean en = isKeepBtAudioBgEnabled(ctx);
         BtAudioKeepAliveService inst = sInstance;
         int boundCount = 0;
+        StringBuilder svcNames = new StringBuilder();
         if (inst != null) {
             for (BoundOemService b : inst.heldBindings) {
-                if (b.connected) boundCount++;
+                if (b.connected) {
+                    if (boundCount > 0) svcNames.append(',');
+                    String cn = b.component.getShortClassName();
+                    int dot = cn.lastIndexOf('.');
+                    svcNames.append(dot >= 0 ? cn.substring(dot + 1) : cn);
+                    boundCount++;
+                }
             }
         }
-        String pkg = sResolvedBtAudioPkg.isEmpty() ? "auto" : sResolvedBtAudioPkg;
+        String pkg = sResolvedBtAudioPkg.isEmpty() ? "headless" : sResolvedBtAudioPkg;
         return "BGAUDIO: " + (en ? "ON" : "OFF")
                 + " pkg=" + pkg
                 + " svc=" + boundCount
-                + " warm=" + (sWarmedThisWake ? 1 : 0)
+                + (svcNames.length() > 0 ? "[" + svcNames + "]" : "")
                 + " (" + sLastWarmupResult + ")";
     }
 
@@ -563,9 +591,14 @@ public final class BtAudioKeepAliveService extends Service {
             } catch (Throwable ignored) {}
         }
 
-        Intent btIntent = resolveBestBtAudioActivityIntent();
+        Intent btIntent = resolveDedicatedBtMusicActivityIntent();
         if (btIntent == null) {
-            sLastWarmupResult = "no-bt-app";
+            // Unified BT Phone/Dialer apps (e.g. Alpha Finnix T7 2K) have no standalone BT Music Activity:
+            // stay 100% headless via Layer 1 (BIND_AUTO_CREATE) + Layer 2 (A2DP acquire) so we NEVER
+            // pop up the OEM floating phone call bar or dialer screen!
+            sWarmedThisWake = true;
+            sLastWarmupElapsedMs = now;
+            sLastWarmupResult = "headless-svc-only";
             return;
         }
 
@@ -653,24 +686,54 @@ public final class BtAudioKeepAliveService extends Service {
 
     private boolean looksLikeBtAudioKeepAliveService(String className) {
         String low = className.toLowerCase(Locale.US);
-        // Never bind unrelated OS/Google/sync/job/accessibility services
-        if (low.contains("job") || low.contains("firebase") || low.contains("workmanager")
-                || low.contains("sync") || low.contains("backup") || low.contains("accessibility")
-                || low.contains("notification") || low.contains("dream") || low.contains("wallpaper")
-                || low.contains("dump") || low.contains("test")) {
+        // STRICT BLACKLIST: NEVER touch Call / Phone / Dialer / Floating Window / Overlay / UI /
+        // Car Assistant / 3D Car / Theme / Launcher services! Calling startService/bindService on
+        // OEM FloatCall / PhoneWindow / CallBar services spawns a stuck floating dialer bar (00:00)!
+        if (low.contains("call") || low.contains("dial") || low.contains("phone")
+                || low.contains("tel") || low.contains("incall") || low.contains("ring")
+                || low.contains("float") || low.contains("wind") || low.contains("overlay")
+                || low.contains("pop") || low.contains("pip") || low.contains("dialog")
+                || low.contains("toast") || low.contains("banner") || low.contains("bar")
+                || low.contains("ui") || low.contains("view") || low.contains("screen")
+                || low.contains("activity") || low.contains("assistant") || low.contains("theme")
+                || low.contains("3d") || low.contains("driving") || low.contains("launcher")
+                || low.contains("saver") || low.contains("dream") || low.contains("setting")
+                || low.contains("contact") || low.contains("pbap") || low.contains("sms")
+                || low.contains("mms") || low.contains("msg") || low.contains("sync")
+                || low.contains("job") || low.contains("firebase") || low.contains("workmanager")
+                || low.contains("backup") || low.contains("accessibility") || low.contains("notification")
+                || low.contains("wallpaper") || low.contains("dump") || low.contains("test")
+                || low.contains("update") || low.contains("ota") || low.contains("canbus")
+                || low.contains("reverse") || low.contains("camera") || low.contains("dvr")
+                || low.contains("radio") || low.contains("navi") || low.contains("gps")
+                || low.contains("speech") || low.contains("voice") || low.contains("tts")
+                || low.contains("asr") || low.contains("carplay") || low.contains("zlink")
+                || low.contains("tlink") || low.contains("carlink")) {
             return false;
         }
-        return low.contains("bt")
-                || low.contains("blue")
-                || low.contains("a2dp")
+        // STRICT ALLOWLIST: ONLY pure headless A2DP / BT Audio / GOCSDK / BT-core backend daemons
+        return low.contains("a2dp")
                 || low.contains("avrcp")
-                || low.contains("music")
-                || low.contains("audio")
-                || low.contains("media")
-                || low.contains("goc")
-                || low.contains("main")
-                || low.contains("core")
-                || low.contains("mcu");
+                || low.contains("btmusic")
+                || low.contains("bt_music")
+                || low.contains("btaudio")
+                || low.contains("bt_audio")
+                || low.contains("btav")
+                || low.contains("musicservice")
+                || low.contains("audioservice")
+                || low.contains("gocsdk")
+                || low.contains("gocservice")
+                || low.contains("btservice")
+                || low.contains("bluetoothservice")
+                || low.contains("btcore")
+                || low.contains("btdaemon")
+                || low.contains("btserver")
+                || low.contains("btmanager")
+                || low.contains("btstack")
+                || low.contains("btproxy")
+                || low.contains("bthost")
+                || low.contains("btbackend")
+                || low.contains("bthfservice");
     }
 
     private boolean isComponentAlreadyHeld(ComponentName cn) {
@@ -683,10 +746,9 @@ public final class BtAudioKeepAliveService extends Service {
     private void bindSingleOemService(final ComponentName cn) {
         final Intent intent = new Intent();
         intent.setComponent(cn);
-        try {
-            startService(intent);
-        } catch (Throwable ignored) {}
-
+        // CRITICAL: NEVER call startService(intent) on discovered OEM services!
+        // BIND_AUTO_CREATE keeps the OEM Bluetooth audio daemon alive in Android LMK / MTK DuraSpeed
+        // WITHOUT firing onStartCommand() side effects (such as inflating OEM floating call/dialer overlays!).
         final BoundOemService[] holder = new BoundOemService[1];
         ServiceConnection conn = new ServiceConnection() {
             @Override
@@ -785,33 +847,53 @@ public final class BtAudioKeepAliveService extends Service {
         }
     }
 
-    private Intent resolveBestBtAudioActivityIntent() {
+    /**
+     * Resolves ONLY a verified, dedicated Bluetooth-Music / A2DP-ONLY Activity.
+     * STRICTLY NEVER launches a unified BT Phone/Dialer Activity (e.g. "บลูทูธ", com.xyauto.bt,
+     * com.ts.bt, com.syu.bt, com.qf.bt, cachedPhone), com.ts.MainUI's default 3D Car Activity,
+     * or any Car Assistant / Theme / local media app — preventing floating call bars & dialer popups!
+     */
+    private Intent resolveDedicatedBtMusicActivityIntent() {
         PackageManager pm = getPackageManager();
         if (pm == null) return null;
 
-        // Priority 1: Topway TS explicit BT Music Activity inside com.ts.MainUI
-        if (isPkgInstalled("com.ts.MainUI")) {
-            try {
-                Intent tsBt = new Intent();
-                tsBt.setComponent(new ComponentName("com.ts.MainUI", "com.ts.bt.BtMusicActivity"));
-                ResolveInfo ri = pm.resolveActivity(tsBt, 0);
-                if (ri != null && ri.activityInfo != null && ri.activityInfo.exported) {
-                    sResolvedBtAudioPkg = "com.ts.MainUI/BtMusic";
-                    return tsBt;
-                }
-            } catch (Throwable ignored) {}
+        // Priority 1: Explicit exported BtMusicActivity inside Topway com.ts.MainUI or any OEM BT package
+        List<String> candidatePkgs = collectCandidateBtPackages();
+        for (String pkg : candidatePkgs) {
+            if (pkg == null || pkg.isEmpty() || "com.nwd.bt.music".equals(pkg)) continue;
+            Intent explicitMusic = findExportedBtMusicActivityInPackage(pm, pkg);
+            if (explicitMusic != null) {
+                ComponentName cn = explicitMusic.getComponent();
+                sResolvedBtAudioPkg = (cn != null) ? cn.flattenToShortString() : pkg;
+                return explicitMusic;
+            }
         }
 
-        // Priority 2: Cached BT Music package from Rust auto-detector / Home Dock BT Audio slot
+        // Priority 2: Dedicated standalone BT-Music-ONLY APK packages
+        for (String pkg : STANDALONE_BT_MUSIC_PKGS) {
+            Intent in = buildSafeLaunchIntent(pm, pkg);
+            if (in != null) {
+                sResolvedBtAudioPkg = pkg;
+                return in;
+            }
+        }
+
+        // Priority 3: Cached BT Music package ONLY when it is explicitly a standalone BT-Music APK
+        // (and NOT equal to the unified BT Phone/Dialer package!)
         SharedPreferences prefs = getSharedPreferences(CarBootWakeReceiver.PREFS, MODE_PRIVATE);
         String cachedMusic = prefs.getString(CarBootWakeReceiver.KEY_CACHED_BT_MUSIC_PKG, "");
-        Intent i1 = buildSafeLaunchIntent(pm, cachedMusic);
-        if (i1 != null) {
-            sResolvedBtAudioPkg = cachedMusic;
-            return i1;
+        String cachedPhone = prefs.getString(CarBootWakeReceiver.KEY_CACHED_BT_PHONE_PKG, "");
+        if (!cachedMusic.isEmpty()
+                && !cachedMusic.equals(cachedPhone)
+                && isExplicitStandaloneBtMusicPkg(cachedMusic)) {
+            Intent i1 = buildSafeLaunchIntent(pm, cachedMusic);
+            if (i1 != null) {
+                sResolvedBtAudioPkg = cachedMusic;
+                return i1;
+            }
         }
 
-        // Priority 3: Scan installed launcher activities for dedicated BT Music / BT Audio APKs
+        // Priority 4: Scan launcher activities strictly for a standalone BT-Music-ONLY APK
         try {
             Intent query = new Intent(Intent.ACTION_MAIN, null);
             query.addCategory(Intent.CATEGORY_LAUNCHER);
@@ -822,20 +904,24 @@ public final class BtAudioKeepAliveService extends Service {
                 for (ResolveInfo ri : list) {
                     if (ri == null || ri.activityInfo == null) continue;
                     String pkg = ri.activityInfo.packageName;
-                    if (pkg == null || pkg.equals(getPackageName()) || "com.nwd.bt.music".equals(pkg)) continue;
+                    if (pkg == null || pkg.equals(getPackageName())
+                            || "com.nwd.bt.music".equals(pkg)
+                            || pkg.equals(cachedPhone)) {
+                        continue;
+                    }
                     String lowP = pkg.toLowerCase(Locale.US);
                     String lbl = "";
                     try {
                         CharSequence cs = ri.loadLabel(pm);
                         if (cs != null) lbl = cs.toString().trim().toLowerCase(Locale.US);
                     } catch (Throwable ignored) {}
-                    int score = scoreBtAudioCandidate(lowP, lbl);
+                    int score = scoreDedicatedBtMusicOnly(lowP, lbl);
                     if (score > bestScore) {
                         bestScore = score;
                         best = ri;
                     }
                 }
-                if (best != null && bestScore >= 70) {
+                if (best != null && bestScore >= 120) {
                     Intent actIntent = new Intent(Intent.ACTION_MAIN);
                     actIntent.addCategory(Intent.CATEGORY_LAUNCHER);
                     actIntent.setComponent(new ComponentName(best.activityInfo.packageName, best.activityInfo.name));
@@ -845,47 +931,81 @@ public final class BtAudioKeepAliveService extends Service {
             }
         } catch (Throwable ignored) {}
 
-        // Priority 4: Known OEM BT packages (including unified BT Phone + BT Audio apps on MTK/XYAuto/FYT/QF)
-        for (String pkg : KNOWN_OEM_BT_MUSIC_PKGS) {
-            if ("com.jancar.btservice".equals(pkg)) continue;
-            Intent in = buildSafeLaunchIntent(pm, pkg);
-            if (in != null) {
-                sResolvedBtAudioPkg = pkg;
-                return in;
-            }
-        }
-
-        // Priority 5: Cached BT Phone package (many head units combine BT Phone & BT Audio in one APK!)
-        String cachedPhone = prefs.getString(CarBootWakeReceiver.KEY_CACHED_BT_PHONE_PKG, "");
-        Intent iPhone = buildSafeLaunchIntent(pm, cachedPhone);
-        if (iPhone != null) {
-            sResolvedBtAudioPkg = cachedPhone;
-            return iPhone;
-        }
         return null;
     }
 
-    private static int scoreBtAudioCandidate(String lowP, String lbl) {
-        if (lowP.contains("settings") || lowP.contains("zlink") || lowP.contains("tlink")
-                || lowP.contains("carlink") || lowP.contains("spotify") || lowP.contains("youtube")) {
+    private Intent findExportedBtMusicActivityInPackage(PackageManager pm, String pkg) {
+        try {
+            PackageInfo pi = pm.getPackageInfo(pkg, PackageManager.GET_ACTIVITIES);
+            if (pi == null || pi.activities == null) return null;
+            for (ActivityInfo ai : pi.activities) {
+                if (ai == null || !ai.enabled || !ai.exported || ai.name == null) continue;
+                String low = ai.name.toLowerCase(Locale.US);
+                if (low.contains("call") || low.contains("dial") || low.contains("phone")
+                        || low.contains("float") || low.contains("wind") || low.contains("connect")
+                        || low.contains("pair") || low.contains("setting") || low.contains("contact")
+                        || low.contains("record") || low.contains("log") || low.contains("assistant")
+                        || low.contains("3d") || low.contains("theme") || low.contains("launcher")
+                        || low.contains("driving") || low.contains("mainactivity")) {
+                    continue;
+                }
+                if (low.contains("btmusic") || low.contains("bt_music")
+                        || low.contains("btaudio") || low.contains("bt_audio")
+                        || low.contains("btav") || low.contains("a2dp")
+                        || (low.contains("musicactivity") && !pkg.equals("com.ts.MainUI"))) {
+                    Intent i = new Intent();
+                    i.setComponent(new ComponentName(ai.packageName, ai.name));
+                    return i;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static boolean isExplicitStandaloneBtMusicPkg(String pkg) {
+        if (pkg == null || pkg.isEmpty() || isBlacklistedNonBtPkg(pkg)) return false;
+        String lowP = pkg.toLowerCase(Locale.US);
+        if (lowP.contains("phone") || lowP.contains("dial") || lowP.contains("call")) return false;
+        return lowP.contains("btmusic") || lowP.contains("bt.music") || lowP.contains("bt_music")
+                || lowP.contains("bluetoothmusic") || lowP.contains("bluetooth.music")
+                || lowP.contains("btaudio") || lowP.contains("bt_audio")
+                || lowP.contains("btav") || lowP.contains("a2dp");
+    }
+
+    private static int scoreDedicatedBtMusicOnly(String lowP, String lbl) {
+        if (isBlacklistedNonBtPkg(lowP)
+                || lowP.contains("phone") || lowP.contains("dial") || lowP.contains("call")
+                || lowP.contains("spotify") || lowP.contains("youtube")
+                || lbl.equals("bluetooth") || lbl.equals("บลูทูธ")
+                || lbl.equals("phone") || lbl.equals("โทรศัพท์") || lbl.equals("เพลง")) {
             return 0;
         }
         int score = 0;
         if (lowP.contains("btmusic") || lowP.contains("bt.music") || lowP.contains("bt_music")
                 || lowP.contains("bluetoothmusic") || lowP.contains("btaudio") || lowP.contains("bt_audio")
                 || lowP.contains("btav") || lowP.contains("a2dp")) {
-            score += 140;
-        } else if (lowP.endsWith(".bt") || lowP.contains(".bt.") || lowP.contains("gocsdk") || lowP.contains("btapp")) {
-            score += 85;
+            score += 150;
         }
         if (lbl.equals("bt music") || lbl.equals("bluetooth audio") || lbl.equals("bluetooth music")
                 || lbl.equals("bt audio") || lbl.equals("เพลงบลูทูธ") || lbl.equals("เสียงบลูทูธ")) {
-            score += 130;
+            score += 140;
         } else if (lbl.contains("bt music") || lbl.contains("bluetooth music")
-                || lbl.contains("bluetooth audio") || lbl.contains("bt audio") || lbl.contains("บลูทูธ")) {
-            score += 90;
+                || lbl.contains("bluetooth audio") || lbl.contains("bt audio")
+                || lbl.contains("เพลงบลูทูธ") || lbl.contains("เสียงบลูทูธ")) {
+            score += 120;
         }
         return score;
+    }
+
+    private static boolean isBlacklistedNonBtPkg(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        String low = pkg.toLowerCase(Locale.US);
+        return low.contains("settings") || low.contains("zlink") || low.contains("tlink")
+                || low.contains("carlink") || low.contains("carbit") || low.contains("easyconn")
+                || low.contains("assistant") || low.contains("driving") || low.contains("3d")
+                || low.contains("theme") || low.contains("launcher") || low.contains("screensaver")
+                || low.contains("carinfo") || low.contains("carset") || low.contains("dashboard")
+                || low.contains("mainui");
     }
 
     private List<String> collectCandidateBtPackages() {
@@ -893,9 +1013,9 @@ public final class BtAudioKeepAliveService extends Service {
         SharedPreferences prefs = getSharedPreferences(CarBootWakeReceiver.PREFS, MODE_PRIVATE);
         String cMusic = prefs.getString(CarBootWakeReceiver.KEY_CACHED_BT_MUSIC_PKG, "");
         String cPhone = prefs.getString(CarBootWakeReceiver.KEY_CACHED_BT_PHONE_PKG, "");
-        if (cMusic != null && !cMusic.isEmpty()) set.add(cMusic);
-        if (cPhone != null && !cPhone.isEmpty()) set.add(cPhone);
-        for (String p : KNOWN_OEM_BT_MUSIC_PKGS) {
+        if (cMusic != null && !cMusic.isEmpty() && !isBlacklistedNonBtPkg(cMusic)) set.add(cMusic);
+        if (cPhone != null && !cPhone.isEmpty() && !isBlacklistedNonBtPkg(cPhone)) set.add(cPhone);
+        for (String p : KNOWN_OEM_BT_SERVICE_PKGS) {
             if (isPkgInstalled(p)) set.add(p);
         }
         return new ArrayList<>(set);

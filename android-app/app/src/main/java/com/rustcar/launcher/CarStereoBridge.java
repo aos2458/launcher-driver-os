@@ -275,15 +275,26 @@ public final class CarStereoBridge {
             "com.ts.bt.connect",
             "com.ts.bt.info",
             "com.ts.bt.music",
+            "com.ts.bt.ACTION_BT_STATE",
+            "com.ts.bt.ACTION_A2DP_STATE",
+            "com.ts.bt.ACTION_HFP_STATE",
+            "com.ts.bt.ACTION_MUSIC_INFO",
             "com.ts.MainUI.music",
             "com.ts.MainUI.volume",
             "com.tw.bt.state",
+            "com.tw.bt.connect",
+            "com.tw.bt.info",
+            "com.tw.bt.music",
             "com.tw.music.info",
             "com.forfan.carassistant.bt",
-            // XYAuto / 8227L / AutoChips / Goodocom GOCSDK
+            // XYAuto / 8227L / AutoChips / Goodocom GOCSDK (Alpha Finnix T7 2K & MediaTek head units)
             "com.xyauto.bt.state",
             "com.xyauto.bt.connect",
+            "com.xyauto.bt.hfp.state",
+            "com.xyauto.bt.a2dp.state",
+            "com.xyauto.bt.device",
             "com.xyauto.bt.music",
+            "com.xyauto.bt.music.info",
             "com.xyauto.bt.battery",
             "com.xyauto.bt.signal",
             "com.xyauto.music.info",
@@ -291,11 +302,21 @@ public final class CarStereoBridge {
             "com.atc.bt.state",
             "com.atc.bt.music",
             "com.autochips.bluetooth.hf.BluetoothHfUtility.action.callStateChange",
+            "com.autochips.bluetooth.hf.BluetoothHfUtility.action.connectionStateChange",
+            "com.autochips.bluetooth.a2dpsink.action.CONNECTION_STATE_CHANGED",
+            "com.autochips.bluetooth.avrcp.action.TRACK_CHANGED",
+            "com.autochips.bluetooth.avrcp.action.PLAYBACK_STATE_CHANGED",
             "com.goodocom.gocsdk.btstate",
             "com.goodocom.gocsdk.battery",
             "com.goodocom.gocsdk.signal",
             "com.goodocom.gocsdk.musicinfo",
-            // Microntek / MTC / HCT / QF / KSW
+            "com.goodocom.gocsdk.ACTION_HFP_STATUS",
+            "com.goodocom.gocsdk.ACTION_A2DP_STATUS",
+            "com.goodocom.gocsdk.ACTION_CURRENT_DEVICE_NAME",
+            "com.goodocom.gocsdk.ACTION_CURRENT_DEVICE_ADDR",
+            "com.goodocom.gocsdk.ACTION_MUSIC_INFO",
+            "com.goodocom.gocsdk.ACTION_PLAY_STATUS",
+            // Microntek / MTC / HCT / QF / KSW / CarBT / HZBHD / Generic AOSP
             "com.microntek.bt.report",
             "com.microntek.btmusic.report",
             "com.microntek.music.report",
@@ -305,10 +326,23 @@ public final class CarStereoBridge {
             "com.hct.bt.music",
             "com.qf.action.VOLUME_CHANGED",
             "com.qf.bt.state",
+            "com.qf.bt.connect",
+            "com.qf.bt.info",
             "com.qf.bt.music",
+            "com.qf.bt.music.info",
             "com.wits.ksw.bt.state",
             "com.car.bt.state",
-            "com.car.bt.music"
+            "com.car.bt.connect",
+            "com.car.bt.info",
+            "com.car.bt.music",
+            "com.car.bt.music.info",
+            "com.hzbhd.bt.state",
+            "com.hzbhd.bt.music",
+            "com.android.bt.state",
+            "com.android.bt.music",
+            "android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED",
+            "android.bluetooth.headset.profile.action.CONNECTION_STATE_CHANGED",
+            "android.bluetooth.avrcp-controller.profile.action.CONNECTION_STATE_CHANGED"
     };
 
     private static final String[] OEM_CALLLOG_URIS = {
@@ -316,6 +350,9 @@ public final class CarStereoBridge {
             "content://com.syu.bt.provider/calllog",
             "content://com.xyauto.bt/calllog",
             "content://com.ts.bt/calllog",
+            "content://com.tw.bt/calllog",
+            "content://com.qf.bt/calllog",
+            "content://com.car.bt/calllog",
             "content://com.microntek.bt/calllog",
             "content://com.goodocom.gocsdk/calllog"
     };
@@ -326,7 +363,12 @@ public final class CarStereoBridge {
             "content://com.syu.bt/device",
             "content://com.syu.bt.provider/device",
             "content://com.ts.bt/device",
+            "content://com.tw.bt/device",
             "content://com.xyauto.bt/device",
+            "content://com.qf.bt/device",
+            "content://com.car.bt/device",
+            "content://com.autochips.bluetooth/device",
+            "content://com.atc.bt/device",
             "content://com.goodocom.gocsdk/device",
             "content://com.microntek.bt/device"
     };
@@ -393,6 +435,7 @@ public final class CarStereoBridge {
     private volatile long lastNwdPairReqMs = 0L;
     private volatile long lastNwdQueryTriggerMs = 0L;
     private volatile long lastOemProviderProbeMs = 0L;
+    private volatile long lastDynamicSettingsScanMs = 0L;
     private volatile int nwdNameRetryCount = 0;
 
     private final Runnable nwdNameRetryRunnable = new Runnable() {
@@ -2707,28 +2750,42 @@ public final class CarStereoBridge {
     }
 
     private void probeOemSettingsAndProps(BtSnapshot out) {
-        // NOTE: Never include "bt_state" here — on NWD/OEM ROMs it is BT adapter power state (0..3), NOT connected phone!
+        // NOTE: Never include bare "bt_state" here — on NWD/OEM ROMs it is BT adapter power state (0..3), NOT connected phone!
         String[] connKeys = {
-                "bt_connect_state", "syu_bt_connect", "ts_bt_connect", "xy_bt_connect",
-                "nwd_bt_connect", "goc_bt_connect", "hct_bt_connect", "ksw_bt_connect"
+                "bt_connect_state", "bt_connected", "bt_conn_state", "bt_hfp_state", "bt_a2dp_state",
+                "bt_is_connect", "bluetooth_connect_state", "bt_link_state", "phone_bt_state",
+                "syu_bt_connect", "ts_bt_connect", "tw_bt_connect", "xy_bt_connect",
+                "nwd_bt_connect", "goc_bt_connect", "gocsdk_bt_connect", "hct_bt_connect",
+                "ksw_bt_connect", "qf_bt_connect", "car_bt_connect", "atc_bt_connect", "mtc_bt_connect"
         };
         String[] nameKeys = {
                 "bt_device_name", "bt_phone_name", "bt_connect_name", "bt_connect_device_name",
+                "bt_connect_device", "bt_cur_name", "bt_connected_name", "bt_dev_name",
                 "bt_remote_name", "bt_last_connect_name", "bt_hfp_name", "bt_a2dp_name",
+                "bt_hfp_device_name", "bt_a2dp_device_name", "bluetooth_connect_name",
                 "nwd_bt_name", "nwd_bt_device_name",
                 "syu_bt_name", "syu_bt_phone_name", "fyt_bt_name",
                 "ts_bt_name", "tw_bt_name", "bt_conn_name",
                 "xy_bt_name", "xyauto_bt_name", "atc_bt_name",
+                "qf_bt_name", "car_bt_name", "gocsdk_bt_name",
                 "goc_bt_name", "hct_bt_name", "mtc_bt_name", "ksw_bt_name"
         };
         String[] addrKeys = {
-                "bt_device_addr", "bt_connect_addr", "bt_phone_addr",
-                "syu_bt_addr", "ts_bt_addr", "xy_bt_addr", "nwd_bt_addr"
+                "bt_device_addr", "bt_connect_addr", "bt_phone_addr", "bt_cur_addr", "bt_remote_addr",
+                "syu_bt_addr", "ts_bt_addr", "tw_bt_addr", "xy_bt_addr", "qf_bt_addr", "goc_bt_addr", "nwd_bt_addr"
+        };
+        String[] propConnKeys = {
+                "sys.bt.connect", "persist.bt.connect", "persist.sys.bt.connect",
+                "sys.bt.hfp.state", "sys.bt.a2dp.state",
+                "persist.syu.bt.connect", "persist.ts.bt.connect", "persist.xy.bt.connect",
+                "persist.goc.bt.connect", "sys.qf.bt.connect", "sys.tw.bt.connect"
         };
         String[] propNameKeys = {
                 "sys.bt.name", "sys.bt.connect.name", "sys.bt.device.name",
+                "persist.bt.name", "persist.sys.bt.name",
                 "persist.syu.bt.name", "sys.syu.bt.name", "sys.fyt.bt.name",
-                "persist.ts.bt.name", "sys.ts.bt.name", "sys.xy.bt.name",
+                "persist.ts.bt.name", "sys.ts.bt.name", "sys.tw.bt.name",
+                "sys.xy.bt.name", "sys.qf.bt.name",
                 "sys.goc.bt.name", "sys.hct.bt.name", "sys.nwd.bt.name"
         };
         String[] batKeys = {"bt_battery", "bt_battery_level", "phone_battery", "nwd_bt_battery", "bt_phone_battery", "syu_bt_battery"};
@@ -2744,11 +2801,20 @@ public final class CarStereoBridge {
             }
         }
         if (!out.connected) {
-            String pConn = getSystemProperty("sys.bt.connect");
-            if (pConn.isEmpty()) pConn = getSystemProperty("persist.syu.bt.connect");
-            if ("1".equals(pConn) || "true".equalsIgnoreCase(pConn)) {
-                out.connected = true;
+            for (String pk : propConnKeys) {
+                String pConn = getSystemProperty(pk);
+                if ("1".equals(pConn) || "2".equals(pConn) || "true".equalsIgnoreCase(pConn)) {
+                    out.connected = true;
+                    break;
+                }
             }
+        }
+        // Rate-limited (8s) strict-suffix Settings scan for OEM head units (e.g. Alpha Finnix T7 2K / MTK / GOCSDK)
+        // that store live HFP/A2DP state & connected phone name under custom vendor key prefixes.
+        long nowMono = SystemClock.elapsedRealtime();
+        if ((!out.connected || out.deviceName.isEmpty()) && (nowMono - lastDynamicSettingsScanMs) >= 8_000L) {
+            lastDynamicSettingsScanMs = nowMono;
+            scanDynamicOemBtSettings(out);
         }
         // Only enrich device name, battery & signal when an active connection is confirmed!
         // Never allow a stale/placeholder Settings string (e.g. "Nobody") to fabricate connected = true.
@@ -2813,6 +2879,70 @@ public final class CarStereoBridge {
                 int ps = parseIntOrDefault(getSystemProperty("sys.bt.signal"), Integer.MIN_VALUE);
                 int bars = parseSignalToBars(ps);
                 if (bars >= 0) out.signalBars = bars;
+            }
+        }
+    }
+
+    private void scanDynamicOemBtSettings(BtSnapshot out) {
+        Uri[] uris = {Settings.System.CONTENT_URI, Settings.Global.CONTENT_URI};
+        String foundRemoteName = "";
+        String foundRemoteAddr = "";
+        for (Uri uri : uris) {
+            Cursor c = null;
+            try {
+                c = appCtx.getContentResolver().query(uri, new String[]{"name", "value"}, null, null, null);
+                if (c == null) continue;
+                while (c.moveToNext()) {
+                    String k = safeStr(c.getString(0));
+                    String v = sanitizeOemStr(c.getString(1));
+                    if (k.isEmpty() || v.isEmpty()) continue;
+                    String lk = k.toLowerCase(Locale.US);
+                    boolean isBtKey = lk.contains("bt_") || lk.contains("_bt") || lk.contains("blue")
+                            || lk.contains("goc") || lk.contains("hfp") || lk.contains("a2dp");
+                    if (!isBtKey) continue;
+                    if (lk.contains("auto") || lk.contains("recon") || lk.contains("sound")
+                            || lk.contains("tone") || lk.contains("ring") || lk.contains("beep")
+                            || lk.contains("notify") || lk.contains("toast") || lk.contains("popup")
+                            || lk.contains("float") || lk.contains("prompt") || lk.contains("enable")
+                            || lk.contains("switch") || lk.contains("discover") || lk.contains("visible")
+                            || lk.contains("pair") || lk.contains("support") || lk.contains("allow")
+                            || lk.contains("last") || lk.contains("history") || lk.equals("bt_state")
+                            || lk.contains("bluetooth_on") || lk.contains("mic") || lk.contains("vol")
+                            || lk.contains("pin") || lk.contains("pwd") || lk.contains("pass")) {
+                        continue;
+                    }
+                    if (!out.connected && (lk.endsWith("_connect") || lk.endsWith("_connected")
+                            || lk.endsWith("_connect_state") || lk.endsWith("_conn_state")
+                            || lk.endsWith("_hfp_state") || lk.endsWith("_a2dp_state")
+                            || lk.endsWith("_link_state") || lk.endsWith("_is_connect")
+                            || lk.endsWith("_is_connected"))) {
+                        if ("1".equals(v) || "2".equals(v) || "true".equalsIgnoreCase(v)) {
+                            out.connected = true;
+                        }
+                    } else if (foundRemoteAddr.isEmpty() && (lk.endsWith("_addr") || lk.endsWith("_mac")
+                            || lk.endsWith("_address")) && !lk.contains("local") && !lk.contains("self")) {
+                        String ma = normalizeMac(v);
+                        if (!ma.isEmpty()) foundRemoteAddr = ma;
+                    } else if (foundRemoteName.isEmpty() && (lk.endsWith("_name") || lk.endsWith("_device"))
+                            && !lk.contains("local") && !lk.contains("my_") && !lk.contains("self")
+                            && !lk.contains("host") && !lk.contains("adapter") && !lk.equals("bt_name")
+                            && !lk.equals("bluetooth_name")) {
+                        if (isUsableRemoteBtName(v)) {
+                            foundRemoteName = v;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (c != null) c.close();
+            }
+        }
+        if (out.connected) {
+            if (out.deviceAddress.isEmpty() && !foundRemoteAddr.isEmpty()) {
+                out.deviceAddress = foundRemoteAddr;
+            }
+            if (out.deviceName.isEmpty() && !foundRemoteName.isEmpty()) {
+                out.deviceName = foundRemoteName;
             }
         }
     }
@@ -2945,8 +3075,21 @@ public final class CarStereoBridge {
                     appCtx.sendBroadcast(new Intent(act));
                     break;
                 }
-                default:
+                case QF: {
+                    String act = (action == NativeBridge.ACTION_MEDIA_PREV) ? "com.qf.bt.music.prev"
+                            : (action == NativeBridge.ACTION_MEDIA_NEXT ? "com.qf.bt.music.next" : "com.qf.bt.music.playpause");
+                    appCtx.sendBroadcast(new Intent(act));
                     break;
+                }
+                default: {
+                    if (isPkgInstalled(appCtx.getPackageManager(), "com.goodocom.gocsdk")
+                            || isPkgInstalled(appCtx.getPackageManager(), "com.goodocom.gocsdkfinal")) {
+                        String act = (action == NativeBridge.ACTION_MEDIA_PREV) ? "com.goodocom.gocsdk.music.prev"
+                                : (action == NativeBridge.ACTION_MEDIA_NEXT ? "com.goodocom.gocsdk.music.next" : "com.goodocom.gocsdk.music.playpause");
+                        appCtx.sendBroadcast(new Intent(act));
+                    }
+                    break;
+                }
             }
 
             String btMusic = getActiveBtMusicPackage();

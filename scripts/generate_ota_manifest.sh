@@ -3,13 +3,13 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${OTA_REPO_SLUG:-aos2458/launcher-driver-os}"
-RELEASE_TAG="${OTA_RELEASE_TAG:-v1.3.H11}"
+RELEASE_TAG="${OTA_RELEASE_TAG:-v1.3.H12}"
 LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-v1.3-android7.1+.apk}"
 STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-v1.3-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-v1.3.H11 (Car Stereo Edition): แก้อาการจอ Alpha Finnix T7 2K (และจอแอนดรอยด์ MediaTek/Topway/FYT/XYAuto/Jancar) ต่อ Bluetooth ปกติแล้วเสียงไม่ออก — เพิ่มระบบ BtAudioKeepAliveService รันและยึดเซอร์วิสแอพ Bluetooth Audio ของตัวจอไว้เบื้องหลังตลอดเวลาทั้งตอน Restart/Cold Boot, ปิด-เปิดกุญแจ (ACC OFF -> ACC ON) และตอนเชื่อม Bluetooth พร้อมปลด Mute/เปิดช่องเสียง A2DP อัตโนมัติ (ไม่กวน CarPlay/Android Auto และไม่เด้งหน้าสีฟ้า NWD) + สวิตช์ BT Audio BG Keep-Alive ใน Settings -> Car}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-v1.3.H12 (Car Stereo Edition): แก้ไขเฉพาะทางสำหรับจอ Alpha Finnix T7 2K และจอแอนดรอยด์ติดรถ — (1) แก้อาการแถบตัวโทรลอย (00:00) เด้งค้างบนหน้าจอ โดยตัด startService/การรัน Service ฝั่งโทร-หน้าต่างลอย และไม่ยิงเปิดแอพ Phone/Dialer หรือ MainUI ซ้ำใน BtAudioKeepAliveService (ยึดเฉพาะ daemon เสียง BT เบื้องหลังแบบไร้หน้าต่าง) (2) แก้ปุ่ม Bluetooth/Phone หน้าหลักไม่ให้เด้งเข้าแอพ 3D รถ/ผู้ช่วยรถ แต่เข้าแอพ บลูทูธ จริงโดยตรง พร้อมระบบ Auto-Heal ค่าที่จำผิดเดิมอัตโนมัติ (3) ปรับปรุงการตรวจจับสถานะการเชื่อมต่อ Bluetooth และชื่ออุปกรณ์บน Android 12–14 / MediaTek / GOCSDK / Topway / XYAuto / QF ให้ไม่ค้าง No-devices}"
 STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-v1.3.H10 (Standard Android Edition): แก้ไขปัญหาเพิ่ม-ลดเสียงและปุ่ม Recent Apps บนจอ Jancar JCRK01 (RK3326 / Android 11 API 30) — รองรับเชื่อมต่อฮาร์ดแวร์เสียง Jancar IAudio/IVoice อัตโนมัติเมื่อตรวจพบบนจอรถ และเพิ่มระบบ Recent Apps 4 ชั้นพร้อมหน้าจอ Recent Apps Switcher สไตล์ Pioneer ในตัวเมื่อ ROM ตัด SystemUI Recents หรือ Accessibility}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-รองรับอัปเดต OTA ผ่าน GitHub ในตัวแอพ (ตรวจ SHA-256 + อัปเดตทับได้ทันที)}"
 
