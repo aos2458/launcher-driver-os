@@ -3,14 +3,14 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${OTA_REPO_SLUG:-aos2458/launcher-driver-os}"
-RELEASE_TAG="${OTA_RELEASE_TAG:-v1.3.H13}"
+RELEASE_TAG="${OTA_RELEASE_TAG:-v1.3.H14}"
 LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-v1.3-android7.1+.apk}"
 STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-v1.3-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-v1.3.H13 (Car Stereo Edition): แก้ปัญหาเสียงเพลงเบา/ดรอปและหายหลังโทรเข้า-โทรออกแล้ววางสายแบบครบวงจรสำหรับจอแอนดรอยด์ทุกรุ่น (Alpha Finnix/MTK, Topway TS, FYT/SYU, XYAuto/AutoChips/GOCSDK, NWD, Jancar, QF, Microntek, KSW) — เพิ่ม CallAudioRecoveryManager ตรวจจับสายเข้า-ออกและวางสายจาก 6 แหล่งพร้อมกัน (Telephony, HFP Client, AudioPlaybackCallback, OnModeChangedListener, SCO/OEM Call Broadcasts, Call Notification) + ถอด Session-0 EQ/DynamicsProcessing ช่วงคุยสายแล้วสร้างใหม่หลังวางสาย + รีเซ็ต AudioManager MODE_NORMAL/SCO/Mute + AudioFocus Jolt ปลดอาการเสียงเบา (Ducking) + ปลด Mute ฮาร์ดแวร์ MCU/DSP และคืนเพลงต่ออัตโนมัติ (ตรวจสอบซ้ำ 3 จังหวะ 450ms/1350ms/2600ms โดยไม่รบกวนขณะคุยสาย)}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-v1.3.H13 (Standard Android Edition): แก้ปัญหาเสียงเพลงเบา/ดรอปและหายหลังโทรเข้า-โทรออกแล้ววางสายสำหรับจอแอนดรอยด์และอุปกรณ์แอนดรอยด์ทุกรุ่น — เพิ่มระบบ CallAudioRecoveryManager ถอดและสร้าง Session-0 EQ/DynamicsProcessing ใหม่อัตโนมัติหลังวางสาย + รีเซ็ต AudioManager MODE_NORMAL/SCO/Mute + AudioFocus Jolt ปลดอาการเสียงเบา (Ducking) + รองรับปลด Mute ฮาร์ดแวร์ Jancar อัตโนมัติ}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-v1.3.H14 (Car Stereo Edition): แก้อาการหลังโทรเข้า-ออกแล้วลำโพงประตู 4 ตัวหลับ/เงียบ เหลือแต่เสียงเบสจาก Subbox ที่ต่อแยก (เฉพาะทางสำหรับจอ NWD K4811 / K2401 / K2501 และจอแอนดรอยด์ทุกรุ่น) — ปลุกภาคขยายลำโพงภายใน (SettingFeature.setAmplifierSwitch TX #33 + setMute TX #10) + สั่งปลดล็อกโหมด Phone AppID 10 และคืนแหล่งเสียง MCU Source + รีโหลดชิปฮาร์ดแวร์ DSP AK7604/AK7735 ผ่าน com.nwd.audioset (ACTION_REINIT_DSP_DATA) แบบไม่เด้งหน้าต่าง + ปลด A2DP Mute Flag 32 + ตรวจสถานะสายจริงจากฮาร์ดแวร์ BTFeature.getCallState() (TX #52) แม้ AudioManager ค้าง MODE_NORMAL + กัน NwdAudioService ไม่ให้ Mute ซ้ำตอน AudioFocus Jolt + ตรวจจับชิป AK7604/AK7735 ในหน้า Sound/About}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-v1.3.H14 (Standard Android Edition): อัปเกรดระบบกู้เสียงหลังวางสาย (CallAudioRecoveryManager) เพิ่มการปลด speakerphone ค้าง + คืนระดับเสียง STREAM_MUSIC ที่โดนลดทอนหลังวางสาย + รองรับการตรวจจับชิปฮาร์ดแวร์ DSP AKM AK7604/AK7735 ในหน้า Sound/About}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-รองรับอัปเดต OTA ผ่าน GitHub ในตัวแอพ (ตรวจ SHA-256 + อัปเดตทับได้ทันที)}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"

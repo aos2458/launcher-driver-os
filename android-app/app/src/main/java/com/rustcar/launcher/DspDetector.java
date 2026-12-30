@@ -197,7 +197,17 @@ public final class DspDetector {
             }
         }
 
-        // 1D. Read-only /proc/asound/cards hardware DSP chip probe
+        // 1D. NWD K4811 / AKM ARM DSP kernel sysfs nodes (AK7604 / AK7735)
+        try {
+            if (new File("/sys/devices/virtual/misc/ak7604-dsp/user_dsp_exist").exists()) {
+                return "AKM AK7604 Hardware DSP";
+            }
+            if (new File("/sys/devices/virtual/misc/ak7735-dsp/user_dsp_exist").exists()) {
+                return "AKM AK7735 Hardware DSP";
+            }
+        } catch (Throwable ignored) {}
+
+        // 1E. Read-only /proc/asound/cards hardware DSP chip probe
         String asoundChip = probeProcAsoundCards();
         if (!asoundChip.isEmpty()) {
             return asoundChip;

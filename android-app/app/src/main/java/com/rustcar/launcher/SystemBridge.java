@@ -958,7 +958,25 @@ public final class SystemBridge {
                     }
 
                     @Override
+                    public boolean isNwdCarStereo() {
+                        return EditionConfig.IS_CAR_STEREO && carStereoBridge.isNwdPlatform();
+                    }
+
+                    @Override
+                    public boolean isCarHardwareCallActive() {
+                        return EditionConfig.IS_CAR_STEREO && carStereoBridge.isCarHardwareCallActive();
+                    }
+
+                    @Override
+                    public boolean isCarHardwareAudioStuck(boolean expectBtMusic) {
+                        return EditionConfig.IS_CAR_STEREO && carStereoBridge.isCarHardwareAudioStuck(expectBtMusic);
+                    }
+
+                    @Override
                     public void onCallStartedSuspendAudioEffects() {
+                        if (EditionConfig.IS_CAR_STEREO) {
+                            carStereoBridge.snapshotPreCallHardwareState();
+                        }
                         // Release session-0 DynamicsProcessing / Equalizer / BassBoost / Virtualizer cleanly
                         // before AudioFlinger routes into HFP/VOICE_CALL so they NEVER lock attenuated/silent!
                         if (eqEnabled) {
@@ -984,9 +1002,10 @@ public final class SystemBridge {
                     public void onCallEndedRecoverCarHardware(
                             boolean preCallLocalMediaPlaying,
                             boolean preCallBtMusicPlaying,
-                            boolean phoneLinkFg) {
+                            boolean phoneLinkFg,
+                            int passIndex) {
                         carStereoBridge.recoverAudioAfterCall(
-                                preCallLocalMediaPlaying, preCallBtMusicPlaying, phoneLinkFg);
+                                preCallLocalMediaPlaying, preCallBtMusicPlaying, phoneLinkFg, passIndex);
                     }
 
                     @Override

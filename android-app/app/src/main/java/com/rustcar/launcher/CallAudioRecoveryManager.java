@@ -57,9 +57,12 @@ public final class CallAudioRecoveryManager {
         boolean isLocalMediaPlaying();
         boolean isCarBtMusicPlaying();
         boolean isPhoneLinkForeground();
+        boolean isNwdCarStereo();
+        boolean isCarHardwareCallActive();
+        boolean isCarHardwareAudioStuck(boolean expectBtMusic);
         void onCallStartedSuspendAudioEffects();
         void onCallEndedRestoreAudioEffects();
-        void onCallEndedRecoverCarHardware(boolean preCallLocalMediaPlaying, boolean preCallBtMusicPlaying, boolean phoneLinkFg);
+        void onCallEndedRecoverCarHardware(boolean preCallLocalMediaPlaying, boolean preCallBtMusicPlaying, boolean phoneLinkFg, int passIndex);
         void onCallEndedResumePlaybackIfStillPaused(boolean preCallLocalMediaPlaying, boolean preCallBtMusicPlaying);
         void onPostCallSyncVolume();
     }
@@ -103,6 +106,11 @@ public final class CallAudioRecoveryManager {
             "com.bt.ACTION_HANGUP",
             "com.bt.ACTION_CALL_STATE_CHANGE",
             "com.bt.ACTION_BT_CALL_STATE_CHANGE",
+            "com.bt.ACTION_BT_HFP_RELEASE",
+            "com.bt.ACTION_HFP_RELEASE",
+            "com.bt.ACTION_SOUND_CHANNEL_CHANGE",
+            "com.nwd.ACTION_BT_VOICE_AT_CAR",
+            "com.nwd.ACTION_BT_VOICE_AT_PHONE",
             "com.nwd.ACTION_HFP_STATE_SINK",
             // FYT / SYU
             "com.syu.bt.call",
@@ -131,12 +139,13 @@ public final class CallAudioRecoveryManager {
             "com.hzbhd.bt.call"
     };
 
-    private static final long PASS1_DELAY_MS = 450L;
-    private static final long PASS2_DELAY_MS = 1350L;
-    private static final long PASS3_DELAY_MS = 2600L;
+    private static final long PASS1_DELAY_MS = 550L;
+    private static final long PASS2_DELAY_MS = 1550L;
+    private static final long PASS3_DELAY_MS = 3100L;
     private static final long FOCUS_JOLT_HOLD_MS = 150L;
     private static final long LEGACY_MODE_POLL_MS = 1500L;
     private static final long CALL_STALE_EXPIRY_MS = 180_000L; // 3 min fallback guard for missed OEM end events
+    private static final long RECENT_CALL_PLAY_GUARD_MS = 30_000L;
 
     private final Context appCtx;
     private final AudioManager audioManager;
@@ -150,20 +159,42 @@ public final class CallAudioRecoveryManager {
     private volatile Object api26PlaybackCallback;
     private volatile Object api31ModeListener;
     private volatile int lastPolledAudioMode = AudioManager.MODE_NORMAL;
+    private volatile boolean lastPolledHwCallActive = false;
+    private volatile long lastCallEndedElapsedMs = 0L;
 
-    // Pre-API 31 (Android 7.1–11) lightweight mode transition watcher (1 integer read every 1.5s when screen ON;
-    // zero allocations; mirrors Android 12+ AudioManager.OnModeChangedListener on older head units!)
+    // Lightweight mode & hardware-call transition watcher (API 25-30 AudioManager mode + ALL APIs Car Stereo
+    // hardware BT call state such as NWD K4811 BC03 UART BTFeature.getCallState(), zero CPU when screen OFF!)
     private final Runnable legacyModePollRunnable = new Runnable() {
         @Override
         public void run() {
-            if (destroyed || !started || audioManager == null || Build.VERSION.SDK_INT >= 31) return;
+            if (destroyed || !started || audioManager == null) return;
+            boolean needModePoll = (Build.VERSION.SDK_INT < 31);
+            boolean needHwCallPoll = EditionConfig.IS_CAR_STEREO;
+            if (!needModePoll && !needHwCallPoll) return;
             try {
                 PowerManager pm = (PowerManager) appCtx.getSystemService(Context.POWER_SERVICE);
                 if (pm == null || pm.isInteractive()) {
-                    int mode = audioManager.getMode();
-                    if (mode != lastPolledAudioMode) {
-                        lastPolledAudioMode = mode;
-                        onAudioModeChanged(mode);
+                    if (needModePoll) {
+                        int mode = audioManager.getMode();
+                        if (mode != lastPolledAudioMode) {
+                            lastPolledAudioMode = mode;
+                            onAudioModeChanged(mode);
+                        }
+                    }
+                    if (needHwCallPoll && callback.isNwdCarStereo()) {
+                        bgExec.execute(() -> {
+                            if (destroyed || !started) return;
+                            boolean hwCall = false;
+                            try { hwCall = callback.isCarHardwareCallActive(); } catch (Throwable ignored) {}
+                            if (hwCall != lastPolledHwCallActive) {
+                                lastPolledHwCallActive = hwCall;
+                                if (hwCall) {
+                                    markCallSourceActive(SRC_OEM_BT);
+                                } else {
+                                    markCallSourceEnded(SRC_OEM_BT, true);
+                                }
+                            }
+                        });
                     }
                 }
             } catch (Throwable ignored) {}
@@ -222,7 +253,8 @@ public final class CallAudioRecoveryManager {
         if (Build.VERSION.SDK_INT >= 31 && audioManager != null) {
             api31ModeListener = Api31AudioHelper.registerModeListener(
                     audioManager, bgExec, this::onAudioModeChanged);
-        } else if (audioManager != null) {
+        }
+        if (audioManager != null && (Build.VERSION.SDK_INT < 31 || EditionConfig.IS_CAR_STEREO)) {
             try { lastPolledAudioMode = audioManager.getMode(); } catch (Throwable ignored) {}
             mainHandler.removeCallbacks(legacyModePollRunnable);
             mainHandler.postDelayed(legacyModePollRunnable, LEGACY_MODE_POLL_MS);
@@ -267,8 +299,9 @@ public final class CallAudioRecoveryManager {
     public void onLauncherResumed(final boolean phoneLinkFg) {
         if (destroyed || audioManager == null) return;
         bgExec.execute(() -> {
-            if (destroyed || isLiveTelephonyCallActive()) return;
-            boolean stuckAudio = isAudioManagerStuckInCallOrMuted();
+            if (destroyed || isLiveTelephonyCallActive() || isHardwareCallActiveSafe()) return;
+            boolean stuckAudio = isAudioManagerStuckInCallOrMuted()
+                    || isCarHardwareAudioStuckSafe(callback.isCarBtMusicPlaying());
             boolean inCallAudioModeOrSco = false;
             try {
                 inCallAudioModeOrSco = isCallAudioMode(audioManager.getMode()) || audioManager.isBluetoothScoOn();
@@ -281,7 +314,7 @@ public final class CallAudioRecoveryManager {
                         | SRC_PLAYBACK | SRC_NOTIF)) != 0;
                 // Protect an active OEM BT call while user glances at Home/Maps:
                 // ONLY treat OEM BT call as finished on resume if Android audio mode & SCO already normalized
-                // (meaning call ended without sending an OEM end broadcast) OR call tracking expired!
+                // AND hardware BT call state is idle OR call tracking expired!
                 if (callSessionOpen && !hardCallAlive) {
                     boolean oemCallStillLive = (activeCallMask & SRC_OEM_BT) != 0
                             && inCallAudioModeOrSco
@@ -299,8 +332,8 @@ public final class CallAudioRecoveryManager {
     }
 
     /**
-     * Called right when user taps Play on DriveOS Media Player: if the head unit's audio path is
-     * stuck in call mode / SCO / muted after an untracked call, heals it immediately!
+     * Called right when user taps Play on DriveOS Media Player: if the head unit's audio path or
+     * K4811 hardware speaker amp/DSP is stuck muted/asleep after a call, heals it immediately!
      */
     public void ensureAudioPathHealthyBeforePlay(final boolean phoneLinkFg) {
         if (destroyed || audioManager == null) return;
@@ -314,8 +347,16 @@ public final class CallAudioRecoveryManager {
                     callSessionOpen = false;
                 }
             }
-            if (needEqRestore || isAudioManagerStuckInCallOrMuted()) {
-                runAndroidAudioUnblockPass(true, phoneLinkFg, callback.isLocalMediaPlaying(), callback.isCarBtMusicPlaying());
+            boolean localPlaying = callback.isLocalMediaPlaying();
+            boolean btPlaying = callback.isCarBtMusicPlaying();
+            boolean recentCallOnNwd = callback.isNwdCarStereo()
+                    && lastCallEndedElapsedMs > 0L
+                    && (SystemClock.elapsedRealtime() - lastCallEndedElapsedMs) < RECENT_CALL_PLAY_GUARD_MS;
+            if (needEqRestore
+                    || isAudioManagerStuckInCallOrMuted()
+                    || isCarHardwareAudioStuckSafe(btPlaying)
+                    || recentCallOnNwd) {
+                runAndroidAudioUnblockPass(true, phoneLinkFg, localPlaying, btPlaying, 1);
                 mainHandler.post(callback::onCallEndedRestoreAudioEffects);
             }
         });
@@ -389,7 +430,7 @@ public final class CallAudioRecoveryManager {
                         if (st >= 0 && st <= 5) {
                             markCallSourceActive(SRC_HFP_CALL);
                         } else if (st == 7) {
-                            markCallSourceEnded(SRC_HFP_CALL);
+                            markCallSourceEnded(SRC_HFP_CALL, true);
                         }
                     }
                 }
@@ -438,7 +479,23 @@ public final class CallAudioRecoveryManager {
                 || "com.ts.bt.ACTION_CALL_END".equals(act)
                 || "com.goodocom.gocsdk.ACTION_HANGUP".equals(act)
                 || "com.goodocom.gocsdk.ACTION_CALL_END".equals(act)) {
-            markCallSourceEnded(SRC_OEM_BT);
+            markCallSourceEnded(SRC_OEM_BT, true);
+            return;
+        }
+        if ("com.bt.ACTION_BT_HFP_RELEASE".equals(act) || "com.bt.ACTION_HFP_RELEASE".equals(act)) {
+            // If BT disconnected mid-call, cleanly terminate call tracking and recover speaker audio
+            markCallSourceEnded(SRC_OEM_BT, false);
+            return;
+        }
+        if ("com.nwd.ACTION_BT_VOICE_AT_CAR".equals(act)
+                || "com.nwd.ACTION_BT_VOICE_AT_PHONE".equals(act)
+                || "com.bt.ACTION_SOUND_CHANNEL_CHANGE".equals(act)) {
+            // Voice-channel handoff during an active NWD call ensures callSessionOpen is tracked (off UI thread)
+            bgExec.execute(() -> {
+                if (!destroyed && isHardwareCallActiveSafe()) {
+                    markCallSourceActive(SRC_OEM_BT);
+                }
+            });
             return;
         }
 
@@ -532,7 +589,12 @@ public final class CallAudioRecoveryManager {
     }
 
     private void markCallSourceEnded(int sourceBit) {
+        markCallSourceEnded(sourceBit, false);
+    }
+
+    private void markCallSourceEnded(int sourceBit, boolean explicitCallEndEvent) {
         boolean shouldRecover = false;
+        boolean checkHwStuckAsync = false;
         synchronized (stateLock) {
             boolean wasBitSet = (activeCallMask & sourceBit) != 0;
             activeCallMask &= ~sourceBit;
@@ -547,15 +609,30 @@ public final class CallAudioRecoveryManager {
                 shouldRecover = true;
             } else if (!callSessionOpen && wasBitSet) {
                 shouldRecover = true;
-            } else if (!callSessionOpen
-                    && (sourceBit == SRC_TELEPHONY || sourceBit == SRC_HFP_CALL || sourceBit == SRC_OEM_BT)
-                    && isAudioManagerStuckInCallOrMuted()) {
-                // Even if call-start broadcast was missed, an explicit hangup while audio is stuck triggers recovery!
+            } else if (!callSessionOpen && explicitCallEndEvent && EditionConfig.IS_CAR_STEREO) {
+                // Explicit one-shot hangup (e.g. NWD ACTION_BT_END_CALL) ALWAYS runs hardware recovery on Car Stereo
+                // even if call-start broadcast was missed (because AudioManager mode stays MODE_NORMAL on NWD K4811!)
                 shouldRecover = true;
+            } else if (!callSessionOpen
+                    && (sourceBit == SRC_TELEPHONY || sourceBit == SRC_HFP_CALL || sourceBit == SRC_OEM_BT)) {
+                if (isAudioManagerStuckInCallOrMuted()) {
+                    shouldRecover = true;
+                } else if (EditionConfig.IS_CAR_STEREO) {
+                    checkHwStuckAsync = true;
+                }
             }
         }
         if (shouldRecover) {
+            lastCallEndedElapsedMs = SystemClock.elapsedRealtime();
             schedulePostCallRecovery(callback.isPhoneLinkForeground());
+        } else if (checkHwStuckAsync) {
+            bgExec.execute(() -> {
+                if (destroyed || isAnyRealCallStillActive()) return;
+                if (isCarHardwareAudioStuckSafe(callback.isCarBtMusicPlaying())) {
+                    lastCallEndedElapsedMs = SystemClock.elapsedRealtime();
+                    schedulePostCallRecovery(callback.isPhoneLinkForeground());
+                }
+            });
         }
     }
 
@@ -593,22 +670,28 @@ public final class CallAudioRecoveryManager {
             callSessionOpen = false;
         }
 
-        // Pass 1 (+450ms): Clear stuck SCO / AudioMode / Mute + Hardware MCU restore + AudioFocus duck-release jolt
+        // Pass 1 (+550ms): Clear stuck SCO / AudioMode / Mute + Hardware MCU/Amp/DSP restore + Focus jolt
         mainHandler.postDelayed(() -> {
             if (destroyed || !isSeqCurrent(seq)) return;
             bgExec.execute(() -> {
                 if (destroyed || !isSeqCurrent(seq) || isAnyRealCallStillActive()) return;
-                runAndroidAudioUnblockPass(true, phoneLinkFg, wasLocalPlaying, wasBtPlaying);
+                runAndroidAudioUnblockPass(true, phoneLinkFg, wasLocalPlaying, wasBtPlaying, 1);
             });
         }, PASS1_DELAY_MS);
 
-        // Pass 2 (+1350ms): Re-verify mode/mute, rebuild clean session-0 EQ, and resume music if it was playing
+        // Pass 2 (+1550ms): Re-verify mode/mute, ALWAYS re-assert Car Stereo MCU/Amp/DSP after slow HFP teardown
+        // (crucial on NWD K4811 where MCU teardown finishes at 700-1400ms while AudioManager stays MODE_NORMAL!),
+        // rebuild clean session-0 EQ, and resume music if it was playing.
         mainHandler.postDelayed(() -> {
             if (destroyed || !isSeqCurrent(seq)) return;
             bgExec.execute(() -> {
                 if (destroyed || !isSeqCurrent(seq) || isAnyRealCallStillActive()) return;
-                if (isAudioManagerStuckInCallOrMuted()) {
-                    runAndroidAudioUnblockPass(true, phoneLinkFg, wasLocalPlaying, wasBtPlaying);
+                if (isAudioManagerStuckInCallOrMuted() || isCarHardwareAudioStuckSafe(wasBtPlaying)) {
+                    runAndroidAudioUnblockPass(true, phoneLinkFg, wasLocalPlaying, wasBtPlaying, 2);
+                } else if (EditionConfig.IS_CAR_STEREO) {
+                    try {
+                        callback.onCallEndedRecoverCarHardware(wasLocalPlaying, wasBtPlaying, phoneLinkFg, 2);
+                    } catch (Throwable ignored) {}
                 }
                 mainHandler.post(() -> {
                     if (destroyed || !isSeqCurrent(seq)) return;
@@ -625,13 +708,14 @@ public final class CallAudioRecoveryManager {
             });
         }, PASS2_DELAY_MS);
 
-        // Pass 3 (+2600ms): Final safety verification for slow OEM MCUs (MTK/FYT/Topway) that finish HFP teardown late
+        // Pass 3 (+3100ms): Final safety verification for slow OEM MCUs / K4811 AK7604 DSP post-call settle
         mainHandler.postDelayed(() -> {
             if (destroyed || !isSeqCurrent(seq)) return;
             bgExec.execute(() -> {
                 if (destroyed || !isSeqCurrent(seq) || isAnyRealCallStillActive()) return;
-                if (isAudioManagerStuckInCallOrMuted()) {
-                    runAndroidAudioUnblockPass(true, phoneLinkFg, wasLocalPlaying, wasBtPlaying);
+                boolean stuck = isAudioManagerStuckInCallOrMuted() || isCarHardwareAudioStuckSafe(wasBtPlaying);
+                if (stuck) {
+                    runAndroidAudioUnblockPass(true, phoneLinkFg, wasLocalPlaying, wasBtPlaying, 3);
                     mainHandler.post(() -> {
                         if (!destroyed && isSeqCurrent(seq)) {
                             callback.onCallEndedRestoreAudioEffects();
@@ -639,6 +723,11 @@ public final class CallAudioRecoveryManager {
                         }
                     });
                 } else {
+                    if (callback.isNwdCarStereo()) {
+                        try {
+                            callback.onCallEndedRecoverCarHardware(wasLocalPlaying, wasBtPlaying, phoneLinkFg, 3);
+                        } catch (Throwable ignored) {}
+                    }
                     mainHandler.post(() -> {
                         if (!destroyed && isSeqCurrent(seq)) {
                             callback.onPostCallSyncVolume();
@@ -653,7 +742,8 @@ public final class CallAudioRecoveryManager {
             boolean doFocusJolt,
             boolean phoneLinkFg,
             boolean preCallLocalPlaying,
-            boolean preCallBtPlaying) {
+            boolean preCallBtPlaying,
+            int passIndex) {
         if (audioManager == null) return;
         final boolean userPreMuted;
         final int savedVol;
@@ -661,12 +751,16 @@ public final class CallAudioRecoveryManager {
             userPreMuted = preCallWasStreamMuted;
             savedVol = preCallMusicVol;
         }
+        final boolean isNwd = callback.isNwdCarStereo();
 
-        // 1. Tear down stuck Bluetooth SCO narrowband voice pipe
+        // 1. Tear down stuck Bluetooth SCO narrowband voice pipe & stuck speakerphone mono routing
         try {
             if (audioManager.isBluetoothScoOn()) {
                 audioManager.stopBluetoothSco();
                 audioManager.setBluetoothScoOn(false);
+            }
+            if (Build.VERSION.SDK_INT < 31 && audioManager.isSpeakerphoneOn()) {
+                audioManager.setSpeakerphoneOn(false);
             }
         } catch (Throwable ignored) {}
 
@@ -695,27 +789,33 @@ public final class CallAudioRecoveryManager {
             }
         } catch (Throwable ignored) {}
 
-        // 5. Restore STREAM_MUSIC volume if an OEM call-duck bug accidentally zeroed it
+        // 5. Restore STREAM_MUSIC volume if an OEM call-duck bug zeroed or severely attenuated it
+        //    (On NWD K4811, STREAM_MUSIC must stay at its pre-call ceiling because MCU controls master volume!)
         try {
             if (!userPreMuted && savedVol > 0 && !audioManager.isVolumeFixed()) {
                 int cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
                 int max = Math.max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
-                if (cur == 0) {
+                boolean severelyDucked = (cur == 0)
+                        || (isNwd && cur < savedVol)
+                        || (EditionConfig.IS_CAR_STEREO && cur < savedVol && cur <= Math.max(2, savedVol / 3));
+                if (severelyDucked) {
                     audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, Math.min(max, savedVol), 0);
                 }
             }
         } catch (Throwable ignored) {}
 
-        // 6. Hardware Car Stereo MCU / DSP audio unmute & A2DP channel restore (NWD / Jancar / FYT / Topway / XYAuto / GOCSDK / QF)
-        try {
-            callback.onCallEndedRecoverCarHardware(preCallLocalPlaying, preCallBtPlaying, phoneLinkFg);
-        } catch (Throwable ignored) {}
-
-        // 7. Transient AudioFocus Jolt (150ms request -> abandon) forces Android MediaFocusControl to
-        //    lift stuck 20% ducking and dispatch fresh AUDIOFOCUS_GAIN to underlying music players!
-        if (doFocusJolt) {
+        // 6. Transient AudioFocus Jolt (150ms request -> abandon) lifts stuck 20% ducking for local Android players.
+        //    CRITICAL NWD K4811 RULE: NwdAudioService intercepts non-NWD requestAudioFocus() and fires ACTION_A2DP_MUTE!
+        //    Therefore SKIP focus jolt on NWD when BT Music (not local Spotify/YT) was active, and ALWAYS run hardware
+        //    recovery AFTER focus jolt so NwdAudioService can never re-mute our speakers!
+        if (doFocusJolt && (!isNwd || preCallLocalPlaying)) {
             performAudioFocusDuckReleaseJolt();
         }
+
+        // 7. Hardware Car Stereo MCU / Power Amp / DSP audio unmute & channel restore (NWD K4811 / Jancar / FYT / Topway / XYAuto / GOCSDK / QF)
+        try {
+            callback.onCallEndedRecoverCarHardware(preCallLocalPlaying, preCallBtPlaying, phoneLinkFg, passIndex);
+        } catch (Throwable ignored) {}
     }
 
     @SuppressWarnings("deprecation")
@@ -770,10 +870,26 @@ public final class CallAudioRecoveryManager {
     }
 
     private boolean isAnyRealCallStillActive() {
-        if (isLiveTelephonyCallActive()) return true;
+        if (isLiveTelephonyCallActive() || isHardwareCallActiveSafe()) return true;
         synchronized (stateLock) {
             // Only hard real-call signals block recovery (NOT stale SRC_MODE / SRC_SCO which we are healing!)
             return (activeCallMask & (SRC_TELEPHONY | SRC_HFP_CALL | SRC_PLAYBACK | SRC_NOTIF)) != 0;
+        }
+    }
+
+    private boolean isHardwareCallActiveSafe() {
+        try {
+            return callback.isCarHardwareCallActive();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private boolean isCarHardwareAudioStuckSafe(boolean expectBtMusic) {
+        try {
+            return callback.isCarHardwareAudioStuck(expectBtMusic);
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 
