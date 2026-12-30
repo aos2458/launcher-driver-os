@@ -3,14 +3,14 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${OTA_REPO_SLUG:-aos2458/launcher-driver-os}"
-RELEASE_TAG="${OTA_RELEASE_TAG:-v1.3.H9}"
+RELEASE_TAG="${OTA_RELEASE_TAG:-v1.3.H10}"
 LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-v1.3-android7.1+.apk}"
 STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-v1.3-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-v1.3.H9 (Car Stereo Edition): ออกแบบไอคอน Update บนหน้าหลักใหม่สไตล์ Kenwood + Pioneer (วงแหวนอลูมิเนียมปัดด้านพร้อมหัวลูกศรเหลี่ยม CNC + ลูกศรดาวน์โหลดสีฟ้า Instrument Blue ตรงกลาง ไม่มีกรอบสีฟ้าเงา) และแสดงจุดสีส้มเฉพาะข้างคำว่า Update ● เท่านั้น}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-v1.3.H9 (Standard Android Edition): ออกแบบไอคอน Update บนหน้าหลักใหม่สไตล์ Kenwood + Pioneer (วงแหวนอลูมิเนียมปัดด้านพร้อมหัวลูกศรเหลี่ยม CNC + ลูกศรดาวน์โหลดสีฟ้า Instrument Blue ตรงกลาง ไม่มีกรอบสีฟ้าเงา) และแสดงจุดสีส้มเฉพาะข้างคำว่า Update ● เท่านั้น}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-v1.3.H10 (Car Stereo Edition): แก้ไขปัญหาเพิ่ม-ลดเสียงและปุ่ม Recent Apps ไม่ทำงานบนจอ Jancar JCRK01 (RK3326 / Android 11 API 30) แบบละเอียดครบทุกชั้น — เพิ่ม Platform.JANCAR + เชื่อมต่อ com.jancar.services (IAudio / IVoice / ISystem) โดยตรงพร้อมระบบตรวจสอบการขยับเสียงอัตโนมัติ, แยกไม่ชนกับ NWD mcu_system_volume, เพิ่มระบบตรวจจับการเปิด Recent Apps 4 ชั้น + หน้าจอ Recent Apps Switcher สไตล์ Pioneer ในตัวพร้อมปุ่มปิดแอพคืน RAM (ISystem.closeApp)}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-v1.3.H10 (Standard Android Edition): แก้ไขปัญหาเพิ่ม-ลดเสียงและปุ่ม Recent Apps บนจอ Jancar JCRK01 (RK3326 / Android 11 API 30) — รองรับเชื่อมต่อฮาร์ดแวร์เสียง Jancar IAudio/IVoice อัตโนมัติเมื่อตรวจพบบนจอรถ และเพิ่มระบบ Recent Apps 4 ชั้นพร้อมหน้าจอ Recent Apps Switcher สไตล์ Pioneer ในตัวเมื่อ ROM ตัด SystemUI Recents หรือ Accessibility}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-รองรับอัปเดต OTA ผ่าน GitHub ในตัวแอพ (ตรวจ SHA-256 + อัปเดตทับได้ทันที)}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"

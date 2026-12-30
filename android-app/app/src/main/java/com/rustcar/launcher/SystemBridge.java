@@ -2,6 +2,9 @@ package com.rustcar.launcher;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.app.ActivityManager;
+import android.app.usage.UsageStats;
+import android.app.usage.UsageStatsManager;
 import android.bluetooth.BluetoothA2dp;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
@@ -85,8 +88,10 @@ import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -113,11 +118,28 @@ public final class SystemBridge {
         }
     }
 
+    public static final class RecentAppItem {
+        public final String packageName;
+        public final String label;
+        public final long lastUsedMs;
+        public final boolean isPlaying;
+        public final boolean isRunning;
+
+        public RecentAppItem(String packageName, String label, long lastUsedMs, boolean isPlaying, boolean isRunning) {
+            this.packageName = packageName;
+            this.label = label;
+            this.lastUsedMs = lastUsedMs;
+            this.isPlaying = isPlaying;
+            this.isRunning = isRunning;
+        }
+    }
+
     public interface UpdateListener {
         void onSystemStateUpdated();
         void onAlbumArtUpdated(Bitmap art);
         void onAppsLoaded();
         void onPowerStateChanged(boolean powerOn);
+        void onOpenBuiltInRecentsRequested();
     }
 
     private final Context appCtx;
@@ -125,6 +147,14 @@ public final class SystemBridge {
     private final ExecutorService bgExec = Executors.newSingleThreadExecutor();
     private final ExecutorService iconExec = Executors.newFixedThreadPool(2);
     private final UpdateListener listener;
+
+    private static final String PREFS_RECENT_APPS = "driveos_recent_apps";
+    private static final String KEY_RECENT_APPS_LIST = "mru_entries";
+    private static final int MAX_RECENT_APPS = 16;
+    private final LinkedHashMap<String, Long> recentAppsMru = new LinkedHashMap<>();
+    private volatile boolean activityWindowFocused = true;
+    private volatile boolean nativeRecentsConfirmedUnavailable = false;
+    private volatile int recentsAttemptSeq = 0;
 
     private final AudioManager audioManager;
     private final CarStereoBridge carStereoBridge;
@@ -366,6 +396,28 @@ public final class SystemBridge {
             if (intent == null || intent.getAction() == null) return;
             String act = intent.getAction();
             String low = act.toLowerCase(Locale.US);
+
+            if (CarBootWakeReceiver.ACTION_JANCAR_ACC.equals(act)) {
+                boolean accOn = intent.getBooleanExtra("acc", true);
+                if (!accOn) {
+                    wasAccOrScreenOff = true;
+                    onPowerOrScreenOff();
+                } else {
+                    boolean fromOff = wasAccOrScreenOff || checkDeepSleepWakeDelta();
+                    wasAccOrScreenOff = false;
+                    onPowerOrScreenOn();
+                    if (fromOff) {
+                        armAccWakeHomeGuard();
+                    }
+                }
+                return;
+            }
+            if (CarBootWakeReceiver.ACTION_JANCAR_WAKE.equals(act)) {
+                wasAccOrScreenOff = false;
+                onPowerOrScreenOn();
+                armAccWakeHomeGuard();
+                return;
+            }
 
             if (CarBootWakeReceiver.ACTION_NWD_MCU_STATE.equals(act)) {
                 int st = CarBootWakeReceiver.readNwdMcuState(intent);
@@ -859,6 +911,11 @@ public final class SystemBridge {
                             NativeBridge.nativeUpdateVolume(normalPct);
                             listener.onSystemStateUpdated();
                         }));
+
+        loadRecentAppsMru();
+        CarAccessibilityService.setConnectionListener(() -> {
+            nativeRecentsConfirmedUnavailable = false;
+        });
     }
 
     public void setKnownBtPackages(String btPhonePkg, String btMusicPkg) {
@@ -900,8 +957,13 @@ public final class SystemBridge {
             carStereoBridge.start();
             mainHandler.removeCallbacks(carBtKeepaliveRunnable);
             mainHandler.postDelayed(carBtKeepaliveRunnable, CAR_BT_KEEPALIVE_MS);
-        } else if (localTelemetry != null) {
-            localTelemetry.start(bgExec);
+        } else {
+            if (localTelemetry != null) {
+                localTelemetry.start(bgExec);
+            }
+            if (carStereoBridge.isJancarPlatform()) {
+                carStereoBridge.startJancarVolumeOnly();
+            }
         }
         ensureSessionsListenerRegistered();
         refreshMediaController();
@@ -931,8 +993,13 @@ public final class SystemBridge {
             carStereoBridge.refreshNwdStateAsync();
             mainHandler.removeCallbacks(carBtKeepaliveRunnable);
             mainHandler.postDelayed(carBtKeepaliveRunnable, CAR_BT_KEEPALIVE_MS);
-        } else if (localTelemetry != null) {
-            bgExec.execute(localTelemetry::refreshNow);
+        } else {
+            if (localTelemetry != null) {
+                bgExec.execute(localTelemetry::refreshNow);
+            }
+            if (carStereoBridge.isJancarPlatform()) {
+                carStereoBridge.onLauncherResume();
+            }
         }
         ensureSessionsListenerRegistered();
         refreshMediaController();
@@ -1347,6 +1414,7 @@ public final class SystemBridge {
             if (i != null) {
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 appCtx.startActivity(i);
+                recordRecentApp(pkg);
                 return true;
             }
         } catch (Throwable ignored) {}
@@ -1359,6 +1427,7 @@ public final class SystemBridge {
                             Process.myUserHandle(),
                             null,
                             null);
+                    recordRecentApp(pkg);
                     return true;
                 }
             } catch (Throwable ignored) {}
@@ -1532,20 +1601,403 @@ public final class SystemBridge {
         }
     }
 
+    public void onActivityWindowFocusChanged(boolean hasFocus) {
+        activityWindowFocused = hasFocus;
+    }
+
+    public boolean isJancarHardwareVolumeActive() {
+        return carStereoBridge.isJancarPlatform();
+    }
+
     public void openRecentApps() {
         clearAccWakeGuard();
-        if (CarAccessibilityService.openRecents()) {
+        // If native Recents was already verified broken/stripped on this ROM (e.g. Jancar JCRK01 Android 11)
+        // and Accessibility hasn't newly connected, open DriveOS Recent Apps Switcher instantly in 0ms!
+        if (nativeRecentsConfirmedUnavailable) {
+            mainHandler.post(listener::onOpenBuiltInRecentsRequested);
             return;
         }
-        mainHandler.post(() -> {
+
+        final int seq = ++recentsAttemptSeq;
+
+        // Layer 1: Android Accessibility GLOBAL_ACTION_RECENTS (verified via actual window focus loss!)
+        if (CarAccessibilityService.isConnected() && CarAccessibilityService.openRecents()) {
+            mainHandler.postDelayed(() -> {
+                if (seq != recentsAttemptSeq) return;
+                if (!activityWindowFocused || !isResumed) {
+                    // Native Android Overview genuinely took foreground focus!
+                    nativeRecentsConfirmedUnavailable = false;
+                    return;
+                }
+                // SystemUI / Quickstep silently swallowed GLOBAL_ACTION_RECENTS (Jancar Android 11 bug!)
+                tryDirectSystemRecentsOrBuiltInOverlay(seq);
+            }, 260L);
+            return;
+        }
+
+        // Layer 2: Direct StatusBar / SystemUI / Quickstep / OEM Recents without Accessibility
+        tryDirectSystemRecentsOrBuiltInOverlay(seq);
+    }
+
+    private void tryDirectSystemRecentsOrBuiltInOverlay(final int seq) {
+        boolean dispatchedAny = false;
+        // 2A. Hidden IStatusBarService.toggleRecentApps() (works on permissive OEM head units without Accessibility)
+        dispatchedAny |= tryStatusBarServiceRecents();
+        // 2B. Explicit resolved SystemUI / Quickstep / Jancar Recents Activity
+        if (!dispatchedAny) {
+            dispatchedAny |= tryExplicitRecentsActivity();
+        }
+        // 2C. Standard SystemUI & Jancar Recents broadcasts
+        if (!dispatchedAny) {
             try {
-                Toast.makeText(
-                        appCtx,
-                        "Enable 'DriveOS Recent Apps' in Accessibility",
-                        Toast.LENGTH_LONG).show();
+                Intent toggle = new Intent("com.android.systemui.recents.TOGGLE_RECENTS");
+                appCtx.sendBroadcast(toggle);
+                Intent scoped = new Intent("com.android.systemui.recents.TOGGLE_RECENTS");
+                scoped.setPackage("com.android.systemui");
+                appCtx.sendBroadcast(scoped);
+                if (carStereoBridge.isJancarPlatform()) {
+                    appCtx.sendBroadcast(new Intent("com.jancar.action.RECENTS"));
+                    appCtx.sendBroadcast(new Intent("com.jancar.systemui.TOGGLE_RECENTS"));
+                }
+                dispatchedAny = true;
             } catch (Throwable ignored) {}
+        }
+
+        // Layer 3 -> Layer 4: Verify focus actually moved within 280ms; if not, pop DriveOS Recent Apps Switcher!
+        long verifyDelayMs = dispatchedAny ? 280L : 20L;
+        mainHandler.postDelayed(() -> {
+            if (seq != recentsAttemptSeq) return;
+            if (!activityWindowFocused || !isResumed) {
+                nativeRecentsConfirmedUnavailable = false;
+                return;
+            }
+            nativeRecentsConfirmedUnavailable = true;
+            listener.onOpenBuiltInRecentsRequested();
+        }, verifyDelayMs);
+    }
+
+    private boolean tryStatusBarServiceRecents() {
+        try {
+            Class<?> sm = Class.forName("android.os.ServiceManager");
+            Method getService = sm.getMethod("getService", String.class);
+            Object binderObj = getService.invoke(null, "statusbar");
+            if (!(binderObj instanceof android.os.IBinder)) return false;
+            Class<?> stub = Class.forName("com.android.internal.statusbar.IStatusBarService$Stub");
+            Method asInterface = stub.getMethod("asInterface", android.os.IBinder.class);
+            Object svc = asInterface.invoke(null, binderObj);
+            if (svc == null) return false;
+            Method toggle = svc.getClass().getMethod("toggleRecentApps");
+            toggle.invoke(svc);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private boolean tryExplicitRecentsActivity() {
+        PackageManager pm = appCtx.getPackageManager();
+        if (pm == null) return false;
+        String[][] candidates = {
+                {"com.android.systemui", "com.android.systemui.recents.RecentsActivity"},
+                {"com.android.systemui", "com.android.systemui.recent.RecentsActivity"},
+                {"com.android.systemui", "com.android.systemui.recents.RecentsTvActivity"},
+                {"com.android.launcher3", "com.android.quickstep.RecentsActivity"}
+        };
+        for (String[] c : candidates) {
+            try {
+                Intent i = new Intent();
+                i.setComponent(new ComponentName(c[0], c[1]));
+                ResolveInfo ri = pm.resolveActivity(i, 0);
+                if (ri != null && ri.activityInfo != null && ri.activityInfo.exported) {
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
+                    appCtx.startActivity(i);
+                    return true;
+                }
+            } catch (Throwable ignored) {}
+        }
+        return false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Built-in DriveOS Recent Apps MRU Tracker & Task Manager
+    // -------------------------------------------------------------------------
+
+    private void loadRecentAppsMru() {
+        try {
+            SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_RECENT_APPS, Context.MODE_PRIVATE);
+            String raw = prefs.getString(KEY_RECENT_APPS_LIST, "");
+            if (raw == null || raw.isEmpty()) return;
+            synchronized (recentAppsMru) {
+                recentAppsMru.clear();
+                for (String line : raw.split("\n")) {
+                    int tab = line.indexOf('\t');
+                    if (tab <= 0) continue;
+                    String pkg = line.substring(0, tab).trim();
+                    if (pkg.isEmpty() || pkg.equals(appCtx.getPackageName()) || pkg.startsWith("internal://")) {
+                        continue;
+                    }
+                    long ts = 0L;
+                    try { ts = Long.parseLong(line.substring(tab + 1).trim()); } catch (Throwable ignored) {}
+                    recentAppsMru.put(pkg, ts);
+                    if (recentAppsMru.size() >= MAX_RECENT_APPS) break;
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void saveRecentAppsMru() {
+        try {
+            StringBuilder sb = new StringBuilder();
+            synchronized (recentAppsMru) {
+                for (Map.Entry<String, Long> e : recentAppsMru.entrySet()) {
+                    sb.append(e.getKey()).append('\t').append(e.getValue()).append('\n');
+                }
+            }
+            appCtx.getSharedPreferences(PREFS_RECENT_APPS, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_RECENT_APPS_LIST, sb.toString())
+                    .apply();
+        } catch (Throwable ignored) {}
+    }
+
+    public void recordRecentApp(String pkg) {
+        if (pkg == null || pkg.isEmpty() || pkg.startsWith("internal://") || pkg.equals(appCtx.getPackageName())) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        synchronized (recentAppsMru) {
+            LinkedHashMap<String, Long> updated = new LinkedHashMap<>();
+            updated.put(pkg, now);
+            for (Map.Entry<String, Long> e : recentAppsMru.entrySet()) {
+                if (!pkg.equals(e.getKey())) {
+                    updated.put(e.getKey(), e.getValue());
+                    if (updated.size() >= MAX_RECENT_APPS) break;
+                }
+            }
+            recentAppsMru.clear();
+            recentAppsMru.putAll(updated);
+        }
+        saveRecentAppsMru();
+    }
+
+    @SuppressWarnings("deprecation")
+    public List<RecentAppItem> queryRecentApps() {
+        String selfPkg = appCtx.getPackageName();
+        PackageManager pm = appCtx.getPackageManager();
+
+        String playingPkg = "";
+        if (activeMediaController != null) {
+            String p = safeStr(activeMediaController.getPackageName());
+            if (!p.isEmpty() && isStatePlaying(activeMediaController.getPlaybackState())) {
+                playingPkg = p;
+            }
+        }
+
+        // Collect currently running / active notification packages for subtle "Active" indicator
+        HashSet<String> runningPkgs = new HashSet<>();
+        List<String> notifPkgs = CarNotificationListener.getActiveNotificationPackages();
+        runningPkgs.addAll(notifPkgs);
+
+        LinkedHashMap<String, Long> merged = new LinkedHashMap<>();
+
+        // 1. Active media session package first
+        if (!playingPkg.isEmpty() && !selfPkg.equals(playingPkg)) {
+            merged.put(playingPkg, System.currentTimeMillis());
+        } else if (activeMediaController != null) {
+            String p = safeStr(activeMediaController.getPackageName());
+            if (!p.isEmpty() && !selfPkg.equals(p)) {
+                merged.put(p, System.currentTimeMillis() - 1000L);
+            }
+        }
+
+        // 2. Live UsageStats foreground history (if PACKAGE_USAGE_STATS granted by ROM)
+        try {
+            UsageStatsManager usm = (UsageStatsManager) appCtx.getSystemService(Context.USAGE_STATS_SERVICE);
+            if (usm != null) {
+                long now = System.currentTimeMillis();
+                List<UsageStats> stats = usm.queryUsageStats(
+                        UsageStatsManager.INTERVAL_DAILY, now - 24L * 3600_000L, now);
+                if (stats != null && !stats.isEmpty()) {
+                    Collections.sort(stats, (a, b) -> Long.compare(b.getLastTimeUsed(), a.getLastTimeUsed()));
+                    for (UsageStats u : stats) {
+                        if (u == null || u.getLastTimeUsed() <= 0L) continue;
+                        String pkg = u.getPackageName();
+                        if (pkg == null || pkg.isEmpty() || selfPkg.equals(pkg)) continue;
+                        if (!merged.containsKey(pkg) && isLaunchableExternalPackage(pm, pkg)) {
+                            merged.put(pkg, u.getLastTimeUsed());
+                            if (merged.size() >= MAX_RECENT_APPS) break;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        // 3. DriveOS persisted MRU launch history (100% zero-permission, always populated!)
+        synchronized (recentAppsMru) {
+            for (Map.Entry<String, Long> e : recentAppsMru.entrySet()) {
+                String pkg = e.getKey();
+                if (pkg == null || pkg.isEmpty() || selfPkg.equals(pkg)) continue;
+                Long existing = merged.get(pkg);
+                if (existing == null || e.getValue() > existing) {
+                    if (isLaunchableExternalPackage(pm, pkg)) {
+                        merged.put(pkg, e.getValue());
+                    }
+                }
+            }
+        }
+
+        // 4. ActivityManager running tasks / processes (catches apps opened via SWC or OEM bar on Android 7.1-11!)
+        try {
+            ActivityManager am = (ActivityManager) appCtx.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) {
+                try {
+                    List<ActivityManager.RunningTaskInfo> tasks = am.getRunningTasks(16);
+                    if (tasks != null) {
+                        for (ActivityManager.RunningTaskInfo t : tasks) {
+                            if (t == null || t.baseActivity == null) continue;
+                            String pkg = t.baseActivity.getPackageName();
+                            if (pkg == null || pkg.isEmpty() || selfPkg.equals(pkg)) continue;
+                            runningPkgs.add(pkg);
+                            if (!merged.containsKey(pkg) && isLaunchableExternalPackage(pm, pkg)) {
+                                merged.put(pkg, System.currentTimeMillis() - 5_000L);
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {}
+                try {
+                    List<ActivityManager.RunningAppProcessInfo> procs = am.getRunningAppProcesses();
+                    if (procs != null) {
+                        for (ActivityManager.RunningAppProcessInfo p : procs) {
+                            if (p == null || p.pkgList == null) continue;
+                            for (String pkg : p.pkgList) {
+                                if (pkg == null || pkg.isEmpty() || selfPkg.equals(pkg)) continue;
+                                runningPkgs.add(pkg);
+                                if (p.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+                                        && !merged.containsKey(pkg)
+                                        && isLaunchableExternalPackage(pm, pkg)) {
+                                    merged.put(pkg, System.currentTimeMillis() - 10_000L);
+                                }
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
+        } catch (Throwable ignored) {}
+
+        // 5. Active notification packages (e.g. Maps turn-by-turn / Phone / Spotify)
+        for (String pkg : notifPkgs) {
+            if (pkg == null || pkg.isEmpty() || selfPkg.equals(pkg)) continue;
+            if (!merged.containsKey(pkg) && isLaunchableExternalPackage(pm, pkg)) {
+                merged.put(pkg, System.currentTimeMillis() - 15_000L);
+            }
+        }
+
+        List<RecentAppItem> out = new ArrayList<>();
+        for (Map.Entry<String, Long> e : merged.entrySet()) {
+            String pkg = e.getKey();
+            String label = getAppLabel(pkg);
+            if (label.isEmpty()) label = pkg;
+            boolean isPlaying = pkg.equals(playingPkg);
+            boolean isRunning = runningPkgs.contains(pkg);
+            out.add(new RecentAppItem(pkg, label, e.getValue(), isPlaying, isRunning));
+        }
+
+        Collections.sort(out, (a, b) -> {
+            if (a.isPlaying != b.isPlaying) return a.isPlaying ? -1 : 1;
+            return Long.compare(b.lastUsedMs, a.lastUsedMs);
         });
-        openAccessibilitySettings();
+        if (out.size() > MAX_RECENT_APPS) {
+            return new ArrayList<>(out.subList(0, MAX_RECENT_APPS));
+        }
+        return out;
+    }
+
+    private boolean isLaunchableExternalPackage(PackageManager pm, String pkg) {
+        if (pkg == null || pkg.isEmpty() || pkg.startsWith("internal://")
+                || pkg.equals(appCtx.getPackageName())
+                || "android".equals(pkg)
+                || "com.android.systemui".equals(pkg)) {
+            return false;
+        }
+        synchronized (appMap) {
+            if (appMap.containsKey(pkg)) return true;
+        }
+        if (pm == null) return false;
+        try {
+            return pm.getLaunchIntentForPackage(pkg) != null
+                    || pm.getLeanbackLaunchIntentForPackage(pkg) != null;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    public void switchToRecentApp(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return;
+        clearAccWakeGuard();
+        recordRecentApp(pkg);
+        // 1. Try instant moveTaskToFront when an existing task ID is visible
+        try {
+            ActivityManager am = (ActivityManager) appCtx.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) {
+                List<ActivityManager.RunningTaskInfo> tasks = am.getRunningTasks(16);
+                if (tasks != null) {
+                    for (ActivityManager.RunningTaskInfo t : tasks) {
+                        if (t != null && t.baseActivity != null && pkg.equals(t.baseActivity.getPackageName())) {
+                            am.moveTaskToFront(t.id, ActivityManager.MOVE_TASK_WITH_HOME);
+                            return;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        // 2. Clean resume-to-front launch intent (never resets user's in-app state!)
+        try {
+            PackageManager pm = appCtx.getPackageManager();
+            Intent i = pm.getLaunchIntentForPackage(pkg);
+            if (i == null) i = pm.getLeanbackLaunchIntentForPackage(pkg);
+            if (i != null) {
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                        | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                appCtx.startActivity(i);
+                return;
+            }
+        } catch (Throwable ignored) {}
+        launchPackage(pkg);
+    }
+
+    public void closeRecentApp(String pkg) {
+        if (pkg == null || pkg.isEmpty() || pkg.equals(appCtx.getPackageName())) return;
+        synchronized (recentAppsMru) {
+            recentAppsMru.remove(pkg);
+        }
+        saveRecentAppsMru();
+        killSingleBackgroundPackage(pkg);
+    }
+
+    public void clearAllRecentApps(List<String> pkgs) {
+        synchronized (recentAppsMru) {
+            recentAppsMru.clear();
+        }
+        saveRecentAppsMru();
+        if (pkgs != null) {
+            for (String pkg : pkgs) {
+                killSingleBackgroundPackage(pkg);
+            }
+        }
+    }
+
+    private void killSingleBackgroundPackage(String pkg) {
+        if (pkg == null || pkg.isEmpty() || pkg.equals(appCtx.getPackageName())) return;
+        // On Jancar JCRK01 / ivi-services, ISystem.closeApp(pkg) (#15) cleanly frees RAM at system level!
+        carStereoBridge.closeJancarApp(pkg);
+        try {
+            ActivityManager am = (ActivityManager) appCtx.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) {
+                am.killBackgroundProcesses(pkg);
+            }
+        } catch (Throwable ignored) {}
     }
 
     // -------------------------------------------------------------------------
@@ -1554,6 +2006,18 @@ public final class SystemBridge {
 
     public void adjustVolume(boolean up) {
         try {
+            // If running on a real Jancar head unit (JCRK01 / RK3326 / AC8227L / AC8257),
+            // ALWAYS route to Jancar ivi-services hardware volume engine in BOTH Car Stereo & Standard builds!
+            if (carStereoBridge.isJancarPlatform()) {
+                int pct = carStereoBridge.adjustVolume(up);
+                if (pct >= 0) {
+                    NativeBridge.nativeUpdateVolume(pct);
+                    listener.onSystemStateUpdated();
+                } else {
+                    syncVolumeToRust(true);
+                }
+                return;
+            }
             if (!EditionConfig.IS_CAR_STEREO && overVolume != null) {
                 int pct = overVolume.adjustVolume(up, eq13Engine);
                 if (pct >= 0) {
@@ -3597,6 +4061,9 @@ public final class SystemBridge {
             f.addAction("com.xyauto.acc.on");
             f.addAction("com.android.ecar.recv.action.ACC_OFF");
             f.addAction("com.android.ecar.recv.action.ACC_ON");
+            // Jancar (JCRK01 / JCAC / AC8227L / AC8257) ACC & wake broadcasts
+            f.addAction(CarBootWakeReceiver.ACTION_JANCAR_ACC);
+            f.addAction(CarBootWakeReceiver.ACTION_JANCAR_WAKE);
             if (Build.VERSION.SDK_INT >= 33) {
                 appCtx.registerReceiver(powerAndAccReceiver, f, Context.RECEIVER_EXPORTED);
             } else {

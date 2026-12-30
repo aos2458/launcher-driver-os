@@ -49,6 +49,7 @@ import com.bt.BTDevice;
 
 /**
  * Universal Android Car Stereo Hardware Bridge supporting:
+ *   - Jancar (JCRK01 RK3326 / JCAC / AC8227L / AC8257 / UIS7862): ivi-services IAudio + IVoice + ISystem Binder
  *   - NWD (K2401 / K4811 / K2501 / K2001): SettingService Binder + MCU 9-byte key frame + BTFeature Binder
  *   - FYT / SYU (UIS7862 / UIS8581 / Mekede / Joying / Teyes)
  *   - Topway (TS7 / TS10 / TS18 / Forfan)
@@ -63,6 +64,7 @@ import com.bt.BTDevice;
 public final class CarStereoBridge {
 
     public enum Platform {
+        JANCAR,
         NWD,
         FYT_SYU,
         TOPWAY_TS,
@@ -113,6 +115,37 @@ public final class CarStereoBridge {
     public static final int PROFILE_A2DP_SINK = 11;
     public static final int PROFILE_AVRCP_CONTROLLER = 12;
     public static final int PROFILE_HEADSET_CLIENT = 16;
+
+    // Jancar (JCRK01 RK3326 / JCAC / AC8227L / AC8257) ivi-services raw AIDL constants (zero external JARs)
+    private static final String JANCAR_SERVICES_PKG = "com.jancar.services";
+    private static final String ACTION_JANCAR_AUDIO = "com.jancar.services.action.audio";
+    private static final String DESC_JANCAR_IAUDIO = "com.jancar.services.audio.IAudio";
+    private static final String DESC_JANCAR_IAUDIO_CB = "com.jancar.services.audio.IAudioCallback";
+    private static final int TX_JANCAR_AUDIO_REG_CB = IBinder.FIRST_CALL_TRANSACTION + 1;          // #2
+    private static final int TX_JANCAR_AUDIO_UNREG_CB = IBinder.FIRST_CALL_TRANSACTION + 2;        // #3
+    private static final int TX_JANCAR_AUDIO_GET_PARAM = IBinder.FIRST_CALL_TRANSACTION + 7;       // #8
+    private static final int TX_JANCAR_AUDIO_SET_PARAM = IBinder.FIRST_CALL_TRANSACTION + 8;       // #9
+    private static final int TX_JANCAR_AUDIO_GET_ACTIVE_VOL = IBinder.FIRST_CALL_TRANSACTION + 42; // #43
+    private static final int TX_JANCAR_AUDIO_GET_MASTER_MIN = IBinder.FIRST_CALL_TRANSACTION + 43; // #44
+    private static final int TX_JANCAR_AUDIO_GET_MASTER_MAX = IBinder.FIRST_CALL_TRANSACTION + 44; // #45
+    private static final int JANCAR_PARAM_MUTE = 1;
+    private static final int JANCAR_PARAM_MUTE_SECONDARY = 2;
+    private static final int JANCAR_PARAM_VOLUME_MASTER = 10;
+    private static final int JANCAR_PARAM_CAR_AMP_MUTE = 108;
+    private static final int JANCAR_CB_VOLUME_CHANGED = 1;
+    private static final int JANCAR_CB_MUTE_CHANGED = 2;
+    private static final int JANCAR_CB_VOLUME_BAR = 3;
+
+    private static final String ACTION_JANCAR_VOICE = "com.jancar.services.action.voice";
+    private static final String DESC_JANCAR_IVOICE = "com.jancar.services.voice.IVoice";
+    private static final int TX_JANCAR_VOICE_INC_VOL = IBinder.FIRST_CALL_TRANSACTION + 10;        // #11
+    private static final int TX_JANCAR_VOICE_DEC_VOL = IBinder.FIRST_CALL_TRANSACTION + 11;        // #12
+    private static final int TX_JANCAR_VOICE_SET_VOL = IBinder.FIRST_CALL_TRANSACTION + 12;        // #13
+    private static final int TX_JANCAR_VOICE_SET_MUTE = IBinder.FIRST_CALL_TRANSACTION + 13;       // #14
+
+    private static final String ACTION_JANCAR_SYSTEM = "com.jancar.services.action.system";
+    private static final String DESC_JANCAR_ISYSTEM = "com.jancar.services.system.ISystem";
+    private static final int TX_JANCAR_SYSTEM_CLOSE_APP = IBinder.FIRST_CALL_TRANSACTION + 14;     // #15
 
     // NWD K2401/K4811 SettingService (MCU volume) raw AIDL constants (zero external SDK dependency)
     private static final String NWD_SETTING_PKG = "com.nwd.setting.service";
@@ -311,6 +344,24 @@ public final class CarStereoBridge {
     private volatile BluetoothProfile hfpClientProxy;
     private volatile BluetoothProfile a2dpSinkProxy;
 
+    // Jancar ivi-services (IAudio + IVoice + ISystem) live state
+    private volatile IBinder jancarAudioBinder;
+    private volatile boolean jancarAudioBound = false;
+    private volatile IBinder jancarVoiceBinder;
+    private volatile boolean jancarVoiceBound = false;
+    private volatile IBinder jancarSystemBinder;
+    private volatile boolean jancarSystemBound = false;
+    private volatile int jancarVol = -1;
+    private volatile int jancarMinVol = 0;
+    private volatile int jancarMaxVol = 40;
+    private volatile int jancarLastNonZeroVol = 10;
+    private volatile boolean jancarMuted = false;
+    private volatile int jancarPendingTargetVol = -1;
+    private volatile long jancarLastWriteElapsedMs = 0L;
+    private volatile int jancarWriteSeq = 0;
+    private volatile boolean jancarIAudioWriteUnsupported = false;
+    private volatile boolean jancarOnlyStarted = false;
+
     // NWD SettingService (MCU Volume) live state
     private volatile IBinder nwdSettingBinder;
     private volatile boolean nwdSettingBound = false;
@@ -379,6 +430,148 @@ public final class CarStereoBridge {
     private volatile boolean volumeObserverRegistered = false;
     private volatile int lastObservedMusicVol = -1;
     private volatile int lastObservedNwdVol = -1;
+
+    private final Runnable reconnectJancarServicesRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (destroyed || !shouldTryJancarServices()) return;
+            bindJancarServices();
+        }
+    };
+
+    private final Binder jancarAudioCallbackBinder = new Binder() {
+        @Override
+        protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws android.os.RemoteException {
+            if (code == INTERFACE_TRANSACTION) {
+                if (reply != null) reply.writeString(DESC_JANCAR_IAUDIO_CB);
+                return true;
+            }
+            if (code >= 1 && code <= 5) {
+                try {
+                    data.enforceInterface(DESC_JANCAR_IAUDIO_CB);
+                    long now = SystemClock.elapsedRealtime();
+                    boolean isSelfEcho = (now - jancarLastWriteElapsedMs) < 420L;
+                    if (code == JANCAR_CB_VOLUME_CHANGED) {
+                        int paramId = data.readInt();
+                        int val = data.readInt();
+                        int activeId = jancarGetActiveVolumeId(jancarAudioBinder);
+                        if ((paramId == JANCAR_PARAM_VOLUME_MASTER || paramId == activeId)
+                                && val >= 0 && val <= 100) {
+                            if (val > jancarMaxVol) jancarMaxVol = val;
+                            jancarVol = val;
+                            if (val > 0) {
+                                jancarLastNonZeroVol = val;
+                                jancarMuted = false;
+                            }
+                            if (!isSelfEcho) {
+                                callback.onCarVolumeChanged(toVolumePct(val, jancarMaxVol));
+                            }
+                        }
+                    } else if (code == JANCAR_CB_MUTE_CHANGED) {
+                        boolean muted = data.readInt() != 0;
+                        int source = data.readInt();
+                        if (source != JANCAR_PARAM_MUTE_SECONDARY) {
+                            if (!(isSelfEcho && muted && jancarPendingTargetVol > 0)) {
+                                jancarMuted = muted;
+                                if (!isSelfEcho) {
+                                    int v = muted ? 0 : Math.max(0, jancarVol);
+                                    callback.onCarVolumeChanged(toVolumePct(v, jancarMaxVol));
+                                }
+                            }
+                        }
+                    } else if (code == JANCAR_CB_VOLUME_BAR) {
+                        int paramId = data.readInt();
+                        int val = data.readInt();
+                        int max = data.readInt();
+                        // Jancar emits onVolumeBar(0, 0, 0) in a loop when hidden — ignore invalid rows!
+                        if (paramId > 0 && max > 0 && max <= 100 && val >= 0 && val <= max) {
+                            jancarMaxVol = max;
+                            jancarVol = val;
+                            if (val > 0) {
+                                jancarLastNonZeroVol = val;
+                                jancarMuted = false;
+                            }
+                            if (!isSelfEcho) {
+                                callback.onCarVolumeChanged(toVolumePct(val, max));
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {}
+                if (reply != null && (flags & IBinder.FLAG_ONEWAY) == 0) {
+                    reply.writeNoException();
+                }
+                return true;
+            }
+            return super.onTransact(code, data, reply, flags);
+        }
+    };
+
+    private final ServiceConnection jancarAudioConn = new ServiceConnection() {
+        @Override
+        public void onServiceConnected(ComponentName name, IBinder service) {
+            jancarAudioBinder = service;
+            jancarIAudioWriteUnsupported = false;
+            bgExec.execute(() -> {
+                jancarRegisterAudioCallback(service, true);
+                int minV = jancarGetMasterVolumeMin(service);
+                if (minV >= 0 && minV < 100) jancarMinVol = minV;
+                int maxV = jancarGetMasterVolumeMax(service);
+                if (maxV >= 10 && maxV <= 100) {
+                    jancarMaxVol = maxV;
+                } else {
+                    int sMax = readIntSetting(NWD_SETTING_MCU_MAX_VOL, -1);
+                    if (sMax >= 10 && sMax <= 100) jancarMaxVol = sMax;
+                }
+                int muteSt = jancarGetAudioParam(service, JANCAR_PARAM_MUTE);
+                if (muteSt == 0 || muteSt == 1) {
+                    jancarMuted = (muteSt == 1);
+                }
+                int cur = readLiveJancarVolume(service);
+                if (cur >= 0) {
+                    if (cur > jancarMaxVol && cur <= 100) jancarMaxVol = cur;
+                    jancarVol = cur;
+                    if (cur > 0) jancarLastNonZeroVol = cur;
+                    callback.onCarVolumeChanged(toVolumePct(jancarMuted ? 0 : cur, jancarMaxVol));
+                }
+            });
+        }
+
+        @Override
+        public void onServiceDisconnected(ComponentName name) {
+            jancarAudioBinder = null;
+            jancarAudioBound = false;
+            if (!destroyed && shouldTryJancarServices()) {
+                mainHandler.removeCallbacks(reconnectJancarServicesRunnable);
+                mainHandler.postDelayed(reconnectJancarServicesRunnable, 6000L);
+            }
+        }
+    };
+
+    private final ServiceConnection jancarVoiceConn = new ServiceConnection() {
+        @Override
+        public void onServiceConnected(ComponentName name, IBinder service) {
+            jancarVoiceBinder = service;
+        }
+
+        @Override
+        public void onServiceDisconnected(ComponentName name) {
+            jancarVoiceBinder = null;
+            jancarVoiceBound = false;
+        }
+    };
+
+    private final ServiceConnection jancarSystemConn = new ServiceConnection() {
+        @Override
+        public void onServiceConnected(ComponentName name, IBinder service) {
+            jancarSystemBinder = service;
+        }
+
+        @Override
+        public void onServiceDisconnected(ComponentName name) {
+            jancarSystemBinder = null;
+            jancarSystemBound = false;
+        }
+    };
 
     private final Runnable reconnectNwdServicesRunnable = new Runnable() {
         @Override
@@ -617,6 +810,30 @@ public final class CarStereoBridge {
     private final ContentObserver systemVolumeObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
         @Override
         public void onChange(boolean selfChange) {
+            if (platform == Platform.JANCAR) {
+                int mcuV = readNwdMcuVolumeSetting();
+                if (mcuV >= 0 && mcuV <= 100) {
+                    if (mcuV > jancarMaxVol) jancarMaxVol = mcuV;
+                    if (mcuV != jancarVol) {
+                        jancarVol = mcuV;
+                        if (mcuV > 0) jancarLastNonZeroVol = mcuV;
+                        callback.onCarVolumeChanged(toVolumePct(mcuV, jancarMaxVol));
+                    }
+                    return;
+                }
+                IBinder ja = jancarAudioBinder;
+                if (ja != null && ja.isBinderAlive()) {
+                    bgExec.execute(() -> {
+                        int cur = readLiveJancarVolume(ja);
+                        if (cur >= 0 && cur != jancarVol) {
+                            jancarVol = cur;
+                            if (cur > 0) jancarLastNonZeroVol = cur;
+                            callback.onCarVolumeChanged(toVolumePct(jancarMuted ? 0 : cur, jancarMaxVol));
+                        }
+                    });
+                    return;
+                }
+            }
             // Check NWD real MCU volume first!
             int mcuV = readNwdMcuVolumeSetting();
             if (mcuV >= 0) {
@@ -651,6 +868,28 @@ public final class CarStereoBridge {
             String low = act.toLowerCase(Locale.US);
 
             if (ACTION_VOLUME_CHANGED.equals(act) || ACTION_NWD_VOL_CHANGED.equals(act) || low.contains("volume")) {
+                if (platform == Platform.JANCAR) {
+                    IBinder ja = jancarAudioBinder;
+                    if (ja != null && ja.isBinderAlive()) {
+                        bgExec.execute(() -> {
+                            int cur = readLiveJancarVolume(ja);
+                            if (cur >= 0) {
+                                if (cur > jancarMaxVol && cur <= 100) jancarMaxVol = cur;
+                                jancarVol = cur;
+                                if (cur > 0) jancarLastNonZeroVol = cur;
+                                callback.onCarVolumeChanged(toVolumePct(jancarMuted ? 0 : cur, jancarMaxVol));
+                            }
+                        });
+                        return;
+                    }
+                    int jMcuV = readNwdMcuVolumeSetting();
+                    if (jMcuV >= 0 && jMcuV <= 100) {
+                        if (jMcuV > jancarMaxVol) jancarMaxVol = jMcuV;
+                        jancarVol = jMcuV;
+                        callback.onCarVolumeChanged(toVolumePct(jMcuV, jancarMaxVol));
+                        return;
+                    }
+                }
                 int mcuV = readNwdMcuVolumeSetting();
                 if (mcuV >= 0) {
                     if (mcuV > nwdMaxVol) nwdMaxVol = mcuV;
@@ -1048,7 +1287,15 @@ public final class CarStereoBridge {
         return platform;
     }
 
+    public boolean isJancarPlatform() {
+        return platform == Platform.JANCAR
+                || jancarAudioBinder != null
+                || jancarVoiceBinder != null
+                || jancarSystemBinder != null;
+    }
+
     public boolean isNwdPlatform() {
+        if (platform == Platform.JANCAR) return false;
         return platform == Platform.NWD
                 || nwdSettingBinder != null
                 || nwdBtBinder != null
@@ -1082,17 +1329,47 @@ public final class CarStereoBridge {
         return !activeBtMusicPkg.isEmpty() ? activeBtMusicPkg : activeBtPhonePkg;
     }
 
+    /**
+     * Lightweight Jancar-only startup for Standard Edition when installed on a Jancar head unit
+     * (zero overhead on regular phones/tablets where com.jancar.services does not exist).
+     */
+    public void startJancarVolumeOnly() {
+        if (!shouldTryJancarServices()) return;
+        destroyed = false;
+        jancarOnlyStarted = true;
+        int maxMcu = readIntSetting(NWD_SETTING_MCU_MAX_VOL, -1);
+        if (maxMcu >= 10 && maxMcu <= 100) {
+            jancarMaxVol = maxMcu;
+        }
+        int curMcu = readNwdMcuVolumeSetting();
+        if (curMcu >= 0 && curMcu <= 100) {
+            if (curMcu > jancarMaxVol) jancarMaxVol = curMcu;
+            jancarVol = curMcu;
+            if (curMcu > 0) jancarLastNonZeroVol = curMcu;
+        }
+        bindJancarServices();
+    }
+
     public void start() {
         destroyed = false;
         int maxMcu = readIntSetting(NWD_SETTING_MCU_MAX_VOL, -1);
         if (maxMcu >= 10 && maxMcu <= 100) {
             nwdMaxVol = maxMcu;
+            jancarMaxVol = maxMcu;
         }
         int curMcu = readNwdMcuVolumeSetting();
         if (curMcu >= 0) {
-            if (curMcu > nwdMaxVol) nwdMaxVol = curMcu;
-            nwdVol = curMcu;
-            lastObservedNwdVol = curMcu;
+            if (platform == Platform.JANCAR) {
+                if (curMcu <= 100) {
+                    if (curMcu > jancarMaxVol) jancarMaxVol = curMcu;
+                    jancarVol = curMcu;
+                    if (curMcu > 0) jancarLastNonZeroVol = curMcu;
+                }
+            } else {
+                if (curMcu > nwdMaxVol) nwdMaxVol = curMcu;
+                nwdVol = curMcu;
+                lastObservedNwdVol = curMcu;
+            }
         }
         if (audioManager != null) {
             try {
@@ -1102,23 +1379,41 @@ public final class CarStereoBridge {
         registerReceivers();
         initCarSinkProfiles();
         phoneBridge.start();
+        if (shouldTryJancarServices()) {
+            bindJancarServices();
+        }
         if (shouldTryNwdServices()) {
             bindNwdSettingService();
         }
-        bindNwdBtService();
+        if (shouldTryNwdBtService()) {
+            bindNwdBtService();
+        }
     }
 
     public void onLauncherResume() {
+        if (jancarOnlyStarted) {
+            if (shouldTryJancarServices()) bindJancarServices();
+            return;
+        }
         phoneBridge.resume();
-        refreshNwdStateAsync();
+        if (shouldTryJancarServices()) {
+            bindJancarServices();
+        }
+        if (shouldTryNwdServices() || shouldTryNwdBtService()) {
+            refreshNwdStateAsync();
+        }
     }
 
     public void onLauncherPause() {
-        phoneBridge.pause();
+        if (!jancarOnlyStarted) {
+            phoneBridge.pause();
+        }
     }
 
     public void onWifiConnected() {
-        phoneBridge.onNetworkOrBtChanged();
+        if (!jancarOnlyStarted) {
+            phoneBridge.onNetworkOrBtChanged();
+        }
     }
 
     public PhoneBridgeReceiver.Snapshot getPhoneBridgeSnapshot() {
@@ -1133,20 +1428,34 @@ public final class CarStereoBridge {
 
     public void destroy() {
         destroyed = true;
+        mainHandler.removeCallbacks(reconnectJancarServicesRunnable);
         mainHandler.removeCallbacks(reconnectNwdServicesRunnable);
         mainHandler.removeCallbacks(nwdNameRetryRunnable);
         phoneBridge.destroy();
         unregisterReceivers();
         closeCarSinkProfiles();
+        unbindJancarServices();
         unbindNwdSettingService();
         unbindNwdBtService();
     }
 
     public int getCurrentVolumePct() {
-        int mcuV = (nwdVol >= 0) ? nwdVol : readNwdMcuVolumeSetting();
-        if (mcuV >= 0) {
-            if (mcuV > nwdMaxVol) nwdMaxVol = mcuV;
-            return toVolumePct(mcuV, nwdMaxVol);
+        if (platform == Platform.JANCAR || jancarAudioBinder != null) {
+            if (jancarVol >= 0) {
+                return toVolumePct(jancarMuted ? 0 : jancarVol, jancarMaxVol);
+            }
+            int jMcu = readNwdMcuVolumeSetting();
+            if (jMcu >= 0 && jMcu <= 100) {
+                if (jMcu > jancarMaxVol) jancarMaxVol = jMcu;
+                return toVolumePct(jMcu, jancarMaxVol);
+            }
+        }
+        if (platform != Platform.JANCAR) {
+            int mcuV = (nwdVol >= 0) ? nwdVol : readNwdMcuVolumeSetting();
+            if (mcuV >= 0) {
+                if (mcuV > nwdMaxVol) nwdMaxVol = mcuV;
+                return toVolumePct(mcuV, nwdMaxVol);
+            }
         }
         if (audioManager != null) {
             try {
@@ -1164,6 +1473,13 @@ public final class CarStereoBridge {
 
     public int adjustVolume(boolean up) {
         int delta = up ? 1 : -1;
+
+        // Path J: Jancar (JCRK01 RK3326 / JCAC / AC8227L / AC8257) real hardware volume via ivi-services!
+        // Android STREAM_MUSIC is locked at fixed persist.action.volume.percent on Jancar; real volume
+        // lives in com.jancar.services IAudio (BD37534/BU32107/AK7604/MCU), IVoice, or mcu_system_volume.
+        if (platform == Platform.JANCAR || jancarAudioBinder != null || jancarVoiceBinder != null) {
+            return adjustJancarVolume(up);
+        }
 
         // Path A: NWD K2401 / K4811 / K2501 / K2001 real MCU volume!
         // Android STREAM_MUSIC is locked at max on NWD; real volume lives in SettingService (param 14) / mcu_system_volume.
@@ -1358,6 +1674,10 @@ public final class CarStereoBridge {
                                 : "com.wits.ksw.VOLUME_DOWN"));
                         break;
                     }
+                    case JANCAR: {
+                        dispatchJancarFallbackVolume(up);
+                        break;
+                    }
                     default: {
                         // Also try NWD MCU frame harmlessly on unidentified Chinese stereos (ignored if no NWD kernel)
                         sendNwdMcuVolumeKey(up);
@@ -1376,6 +1696,463 @@ public final class CarStereoBridge {
                 }
             }, 160L);
         });
+    }
+
+    // -------------------------------------------------------------------------
+    // 1.5 Jancar (JCRK01 RK3326 / JCAC / AC8227L / AC8257) ivi-services Engine
+    // -------------------------------------------------------------------------
+
+    private boolean shouldTryJancarServices() {
+        return platform == Platform.JANCAR
+                || isPkgInstalled(appCtx.getPackageManager(), JANCAR_SERVICES_PKG);
+    }
+
+    private void bindJancarServices() {
+        if (destroyed) return;
+        if (!jancarAudioBound && (jancarAudioBinder == null || !jancarAudioBinder.isBinderAlive())) {
+            try {
+                Intent i = new Intent(ACTION_JANCAR_AUDIO).setPackage(JANCAR_SERVICES_PKG);
+                jancarAudioBound = appCtx.bindService(i, jancarAudioConn, Context.BIND_AUTO_CREATE);
+            } catch (Throwable ignored) {
+                jancarAudioBound = false;
+            }
+        }
+        if (!jancarVoiceBound && (jancarVoiceBinder == null || !jancarVoiceBinder.isBinderAlive())) {
+            try {
+                Intent i = new Intent(ACTION_JANCAR_VOICE).setPackage(JANCAR_SERVICES_PKG);
+                jancarVoiceBound = appCtx.bindService(i, jancarVoiceConn, Context.BIND_AUTO_CREATE);
+            } catch (Throwable ignored) {
+                jancarVoiceBound = false;
+            }
+        }
+        if (!jancarSystemBound && (jancarSystemBinder == null || !jancarSystemBinder.isBinderAlive())) {
+            try {
+                Intent i = new Intent(ACTION_JANCAR_SYSTEM).setPackage(JANCAR_SERVICES_PKG);
+                jancarSystemBound = appCtx.bindService(i, jancarSystemConn, Context.BIND_AUTO_CREATE);
+            } catch (Throwable ignored) {
+                jancarSystemBound = false;
+            }
+        }
+    }
+
+    private void unbindJancarServices() {
+        IBinder ab = jancarAudioBinder;
+        jancarAudioBinder = null;
+        if (ab != null) {
+            jancarRegisterAudioCallback(ab, false);
+        }
+        if (jancarAudioBound) {
+            try { appCtx.unbindService(jancarAudioConn); } catch (Throwable ignored) {}
+            jancarAudioBound = false;
+        }
+        jancarVoiceBinder = null;
+        if (jancarVoiceBound) {
+            try { appCtx.unbindService(jancarVoiceConn); } catch (Throwable ignored) {}
+            jancarVoiceBound = false;
+        }
+        jancarSystemBinder = null;
+        if (jancarSystemBound) {
+            try { appCtx.unbindService(jancarSystemConn); } catch (Throwable ignored) {}
+            jancarSystemBound = false;
+        }
+    }
+
+    /** Closes a background app via Jancar ISystem.closeApp(pkg) (#15) when dismissing from Recent Apps. */
+    public void closeJancarApp(final String packageName) {
+        if (packageName == null || packageName.isEmpty() || appCtx.getPackageName().equals(packageName)) {
+            return;
+        }
+        if (!shouldTryJancarServices()) return;
+        final IBinder sys = jancarSystemBinder;
+        if (sys == null || !sys.isBinderAlive()) {
+            bindJancarServices();
+            return;
+        }
+        bgExec.execute(() -> {
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
+            try {
+                data.writeInterfaceToken(DESC_JANCAR_ISYSTEM);
+                data.writeString(packageName);
+                if (sys.transact(TX_JANCAR_SYSTEM_CLOSE_APP, data, reply, 0)) {
+                    reply.readException();
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                data.recycle();
+                reply.recycle();
+            }
+        });
+    }
+
+    private int adjustJancarVolume(final boolean up) {
+        final int delta = up ? 1 : -1;
+        final long now = SystemClock.elapsedRealtime();
+        final int seq = ++jancarWriteSeq;
+        final int maxV = Math.max(10, jancarMaxVol);
+        final int minV = Math.max(0, Math.min(maxV - 1, jancarMinVol));
+
+        int base;
+        if ((now - jancarLastWriteElapsedMs) < 380L && jancarPendingTargetVol >= 0) {
+            base = jancarPendingTargetVol;
+        } else if (jancarMuted && up) {
+            base = Math.max(minV, jancarLastNonZeroVol > 0 ? jancarLastNonZeroVol - 1 : 0);
+        } else if (jancarVol >= 0) {
+            base = jancarVol;
+        } else {
+            int sVol = readNwdMcuVolumeSetting();
+            base = (sVol >= 0 && sVol <= 100) ? sVol : Math.max(1, maxV / 3);
+        }
+
+        final int optimisticTarget = Math.max(minV, Math.min(maxV, base + delta));
+        jancarPendingTargetVol = optimisticTarget;
+        jancarLastWriteElapsedMs = now;
+        jancarVol = optimisticTarget;
+        if (optimisticTarget > 0) {
+            jancarLastNonZeroVol = optimisticTarget;
+            jancarMuted = false;
+        }
+
+        final IBinder audioB = jancarAudioBinder;
+        final IBinder voiceB = jancarVoiceBinder;
+        if (audioB == null || !audioB.isBinderAlive() || voiceB == null || !voiceB.isBinderAlive()) {
+            bindJancarServices();
+        }
+
+        bgExec.execute(() -> {
+            // Layer 1: Direct Jancar ivi-services IAudio Binder (exact hardware DSP/amplifier master volume)
+            if (audioB != null && audioB.isBinderAlive() && !jancarIAudioWriteUnsupported) {
+                int liveMax = jancarGetMasterVolumeMax(audioB);
+                if (liveMax >= 10 && liveMax <= 100) jancarMaxVol = liveMax;
+                int liveMin = jancarGetMasterVolumeMin(audioB);
+                if (liveMin >= 0 && liveMin < jancarMaxVol) jancarMinVol = liveMin;
+
+                int activeId = jancarGetActiveVolumeId(audioB);
+                int liveBefore = readLiveJancarVolume(audioB);
+                int muteBefore = jancarGetAudioParam(audioB, JANCAR_PARAM_MUTE);
+                boolean wasMuted = (muteBefore == 1) || jancarMuted;
+
+                int stepBase;
+                if ((SystemClock.elapsedRealtime() - jancarLastWriteElapsedMs) < 350L && seq == jancarWriteSeq) {
+                    stepBase = (liveBefore >= 0 && Math.abs(liveBefore - optimisticTarget) > 3)
+                            ? Math.max(jancarMinVol, Math.min(jancarMaxVol, liveBefore + delta))
+                            : optimisticTarget;
+                } else {
+                    stepBase = optimisticTarget;
+                }
+                if (wasMuted && up && stepBase <= 0) {
+                    stepBase = Math.max(1, jancarLastNonZeroVol);
+                }
+                final int target = Math.max(jancarMinVol, Math.min(jancarMaxVol, stepBase));
+
+                if (up && target > 0) {
+                    jancarMuted = false;
+                    jancarSetAudioParam(audioB, JANCAR_PARAM_MUTE, 0);
+                    jancarSetAudioParam(audioB, JANCAR_PARAM_CAR_AMP_MUTE, 0);
+                }
+                boolean wrote = false;
+                if (activeId != JANCAR_PARAM_VOLUME_MASTER) {
+                    wrote |= jancarSetAudioParam(audioB, activeId, target);
+                }
+                wrote |= jancarSetAudioParam(audioB, JANCAR_PARAM_VOLUME_MASTER, target);
+                tryWriteMcuVolumeSetting(target);
+
+                if (!wrote) {
+                    jancarEscalateAfterIAudio(up, voiceB);
+                    return;
+                }
+
+                // Self-verify hardware volume actually moved (catches RK3326 builds with altered IAudio ordinals!)
+                final int expectedBefore = liveBefore;
+                final boolean shouldMove = (liveBefore >= 0 && target != liveBefore) || (wasMuted && up);
+                mainHandler.postDelayed(() -> {
+                    if (destroyed || seq != jancarWriteSeq) return;
+                    bgExec.execute(() -> {
+                        int after = readLiveJancarVolume(audioB);
+                        if (shouldMove && after == expectedBefore) {
+                            jancarEscalateAfterIAudio(up, jancarVoiceBinder);
+                        } else if (after >= 0) {
+                            jancarVol = after;
+                            jancarPendingTargetVol = after;
+                            if (after > 0) {
+                                jancarLastNonZeroVol = after;
+                                jancarMuted = false;
+                            }
+                            callback.onCarVolumeChanged(toVolumePct(after, jancarMaxVol));
+                        }
+                    });
+                }, 200L);
+                return;
+            }
+
+            // Layer 2: Jancar ivi-services IVoice.incVolume() / decVolume() (#11 / #12)
+            if (voiceB != null && voiceB.isBinderAlive()) {
+                int before = readLiveJancarVolume(jancarAudioBinder);
+                boolean ok = jancarVoiceStepVolume(voiceB, up);
+                if (ok) {
+                    mainHandler.postDelayed(() -> {
+                        if (destroyed || seq != jancarWriteSeq) return;
+                        bgExec.execute(() -> {
+                            int after = readLiveJancarVolume(jancarAudioBinder);
+                            if (after >= 0 && after != before) {
+                                jancarVol = after;
+                                jancarPendingTargetVol = after;
+                                callback.onCarVolumeChanged(toVolumePct(after, jancarMaxVol));
+                            } else if (before >= 0 && after == before) {
+                                dispatchJancarFallbackVolume(up);
+                            }
+                        });
+                    }, 200L);
+                    return;
+                }
+            }
+
+            // Layer 3: Multi-stream AudioManager + CarAudioManager + KeyEvent + Jancar/Android broadcasts
+            dispatchJancarFallbackVolume(up);
+        });
+
+        return toVolumePct(optimisticTarget, jancarMaxVol);
+    }
+
+    private void jancarEscalateAfterIAudio(final boolean up, final IBinder voiceB) {
+        final int before = readLiveJancarVolume(jancarAudioBinder);
+        if (voiceB != null && voiceB.isBinderAlive() && jancarVoiceStepVolume(voiceB, up)) {
+            mainHandler.postDelayed(() -> {
+                if (destroyed) return;
+                bgExec.execute(() -> {
+                    int after = readLiveJancarVolume(jancarAudioBinder);
+                    if (after >= 0 && after != before) {
+                        jancarVol = after;
+                        jancarPendingTargetVol = after;
+                        callback.onCarVolumeChanged(toVolumePct(after, jancarMaxVol));
+                    } else {
+                        jancarIAudioWriteUnsupported = true;
+                        dispatchJancarFallbackVolume(up);
+                    }
+                });
+            }, 180L);
+        } else {
+            jancarIAudioWriteUnsupported = true;
+            dispatchJancarFallbackVolume(up);
+        }
+    }
+
+    private void dispatchJancarFallbackVolume(boolean up) {
+        int delta = up ? 1 : -1;
+        int dir = up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER;
+
+        // 3A. Try writing mcu_system_volume directly if ROM permits
+        int sBefore = readNwdMcuVolumeSetting();
+        if (sBefore >= 0 && sBefore <= 100) {
+            int target = Math.max(0, Math.min(Math.max(10, jancarMaxVol), sBefore + delta));
+            if (tryWriteMcuVolumeSetting(target)) {
+                int sAfter = readNwdMcuVolumeSetting();
+                if (sAfter >= 0 && sAfter != sBefore) {
+                    jancarVol = sAfter;
+                    jancarPendingTargetVol = sAfter;
+                    callback.onCarVolumeChanged(toVolumePct(sAfter, jancarMaxVol));
+                    return;
+                }
+            }
+        }
+
+        // 3B. Try Android AudioManager (adjustSuggestedStreamVolume + STREAM_MUSIC + adjustVolume)
+        boolean androidMoved = false;
+        int afterMusic = -1;
+        int maxMusic = 15;
+        if (audioManager != null) {
+            try {
+                boolean fixed = audioManager.isVolumeFixed();
+                maxMusic = Math.max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                int before = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                if (!fixed) {
+                    audioManager.adjustSuggestedStreamVolume(dir, AudioManager.STREAM_MUSIC, 0);
+                    afterMusic = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                    if (afterMusic == before) {
+                        audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, 0);
+                        afterMusic = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                    }
+                    if (afterMusic == before) {
+                        audioManager.adjustVolume(dir, 0);
+                        afterMusic = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                    }
+                    int desired = Math.max(0, Math.min(maxMusic, before + delta));
+                    if (afterMusic == before && desired != before) {
+                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, desired, 0);
+                        afterMusic = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                    }
+                    androidMoved = (afterMusic != before);
+                } else {
+                    afterMusic = before;
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        // 3C. Always dispatch hardware media key + unambiguous volume broadcasts if Android stream didn't move
+        if (!androidMoved) {
+            dispatchMediaKeyVolume(up);
+            try {
+                appCtx.sendBroadcast(new Intent(up ? "com.jancar.action.VOLUME_UP" : "com.jancar.action.VOLUME_DOWN"));
+                appCtx.sendBroadcast(new Intent(up ? "com.jancar.key.VOLUME_UP" : "com.jancar.key.VOLUME_DOWN"));
+                appCtx.sendBroadcast(new Intent(up ? "android.intent.action.VOLUME_UP" : "android.intent.action.VOLUME_DOWN"));
+            } catch (Throwable ignored) {}
+        }
+
+        if (afterMusic >= 0) {
+            lastObservedMusicVol = afterMusic;
+            final int pct = Math.round((afterMusic * 100f) / Math.max(1, maxMusic));
+            mainHandler.post(() -> callback.onCarVolumeChanged(pct));
+        }
+    }
+
+    private void jancarRegisterAudioCallback(IBinder binder, boolean register) {
+        if (binder == null) return;
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(DESC_JANCAR_IAUDIO);
+            data.writeStrongBinder(jancarAudioCallbackBinder);
+            binder.transact(register ? TX_JANCAR_AUDIO_REG_CB : TX_JANCAR_AUDIO_UNREG_CB, data, reply, 0);
+            reply.readException();
+        } catch (Throwable ignored) {
+        } finally {
+            data.recycle();
+            reply.recycle();
+        }
+    }
+
+    private int jancarGetActiveVolumeId(IBinder binder) {
+        if (binder == null || !binder.isBinderAlive()) return JANCAR_PARAM_VOLUME_MASTER;
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(DESC_JANCAR_IAUDIO);
+            if (binder.transact(TX_JANCAR_AUDIO_GET_ACTIVE_VOL, data, reply, 0)) {
+                reply.readException();
+                int id = reply.readInt();
+                if ((id >= 10 && id <= 19) || id == 65) return id;
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            data.recycle();
+            reply.recycle();
+        }
+        return JANCAR_PARAM_VOLUME_MASTER;
+    }
+
+    private int jancarGetMasterVolumeMin(IBinder binder) {
+        if (binder == null || !binder.isBinderAlive()) return -1;
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(DESC_JANCAR_IAUDIO);
+            if (binder.transact(TX_JANCAR_AUDIO_GET_MASTER_MIN, data, reply, 0)) {
+                reply.readException();
+                return reply.readInt();
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            data.recycle();
+            reply.recycle();
+        }
+        return -1;
+    }
+
+    private int jancarGetMasterVolumeMax(IBinder binder) {
+        if (binder == null || !binder.isBinderAlive()) return -1;
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(DESC_JANCAR_IAUDIO);
+            if (binder.transact(TX_JANCAR_AUDIO_GET_MASTER_MAX, data, reply, 0)) {
+                reply.readException();
+                return reply.readInt();
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            data.recycle();
+            reply.recycle();
+        }
+        return -1;
+    }
+
+    private int jancarGetAudioParam(IBinder binder, int paramId) {
+        if (binder == null || !binder.isBinderAlive()) return -1;
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(DESC_JANCAR_IAUDIO);
+            data.writeInt(paramId);
+            if (binder.transact(TX_JANCAR_AUDIO_GET_PARAM, data, reply, 0)) {
+                reply.readException();
+                return reply.readInt();
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            data.recycle();
+            reply.recycle();
+        }
+        return -1;
+    }
+
+    private boolean jancarSetAudioParam(IBinder binder, int paramId, int value) {
+        if (binder == null || !binder.isBinderAlive()) return false;
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(DESC_JANCAR_IAUDIO);
+            data.writeInt(paramId);
+            data.writeInt(value);
+            if (binder.transact(TX_JANCAR_AUDIO_SET_PARAM, data, reply, 0)) {
+                reply.readException();
+                return true;
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            data.recycle();
+            reply.recycle();
+        }
+        return false;
+    }
+
+    private boolean jancarVoiceStepVolume(IBinder binder, boolean up) {
+        if (binder == null || !binder.isBinderAlive()) return false;
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(DESC_JANCAR_IVOICE);
+            if (binder.transact(up ? TX_JANCAR_VOICE_INC_VOL : TX_JANCAR_VOICE_DEC_VOL, data, reply, 0)) {
+                reply.readException();
+                return true;
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            data.recycle();
+            reply.recycle();
+        }
+        return false;
+    }
+
+    private int readLiveJancarVolume(IBinder audioBinder) {
+        if (audioBinder != null && audioBinder.isBinderAlive()) {
+            int activeId = jancarGetActiveVolumeId(audioBinder);
+            int v = jancarGetAudioParam(audioBinder, activeId);
+            if (v >= 0 && v <= 100) return v;
+            if (activeId != JANCAR_PARAM_VOLUME_MASTER) {
+                int m = jancarGetAudioParam(audioBinder, JANCAR_PARAM_VOLUME_MASTER);
+                if (m >= 0 && m <= 100) return m;
+            }
+        }
+        int s = readNwdMcuVolumeSetting();
+        return (s >= 0 && s <= 100) ? s : -1;
+    }
+
+    private boolean tryWriteMcuVolumeSetting(int value) {
+        try {
+            return Settings.System.putInt(appCtx.getContentResolver(), NWD_SETTING_MCU_VOL, value);
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -2192,6 +2969,7 @@ public final class CarStereoBridge {
     // -------------------------------------------------------------------------
 
     private boolean shouldTryNwdServices() {
+        if (platform == Platform.JANCAR) return false;
         return platform == Platform.NWD
                 || readNwdMcuVolumeSetting() >= 0
                 || isPkgInstalled(appCtx.getPackageManager(), NWD_SETTING_PKG);
@@ -2222,6 +3000,7 @@ public final class CarStereoBridge {
     }
 
     private boolean shouldTryNwdBtService() {
+        if (platform == Platform.JANCAR) return false;
         return platform == Platform.NWD
                 || isPkgInstalled(appCtx.getPackageManager(), NWD_BT_PKG)
                 || isPkgInstalled(appCtx.getPackageManager(), "com.nwd.android.phone")
@@ -2571,11 +3350,19 @@ public final class CarStereoBridge {
                     bindNwdBtService();
                 }
 
-                // 1. Service & NWD BTFeature status
-                String l1 = "SVC: plat=" + platform + " bind=" + (bt != null && bt.isBinderAlive())
-                        + "(" + nwdBoundComponent + ") d=" + (nwdBtDevConnected ? 1 : 0)
-                        + " a=" + (nwdBtA2dpConnected ? 1 : 0) + " h=" + (nwdBtHfpConnected ? 1 : 0)
-                        + " loc='" + nwdLocalBtName + "'/" + localMac;
+                // 1. Service & NWD/Jancar hardware bridge status
+                String l1;
+                if (platform == Platform.JANCAR) {
+                    l1 = "SVC: plat=JANCAR IAudio=" + (jancarAudioBinder != null && jancarAudioBinder.isBinderAlive())
+                            + "(" + jancarVol + "/" + jancarMaxVol + ")"
+                            + " IVoice=" + (jancarVoiceBinder != null && jancarVoiceBinder.isBinderAlive())
+                            + " ISystem=" + (jancarSystemBinder != null && jancarSystemBinder.isBinderAlive());
+                } else {
+                    l1 = "SVC: plat=" + platform + " bind=" + (bt != null && bt.isBinderAlive())
+                            + "(" + nwdBoundComponent + ") d=" + (nwdBtDevConnected ? 1 : 0)
+                            + " a=" + (nwdBtA2dpConnected ? 1 : 0) + " h=" + (nwdBtHfpConnected ? 1 : 0)
+                            + " loc='" + nwdLocalBtName + "'/" + localMac;
+                }
 
                 // 2. Raw TX #38 & TX #16 responses
                 String l2 = "TX38: " + nwdLastTx38Diag + " | TX16: " + nwdLastTx16Diag;
@@ -3168,11 +3955,20 @@ public final class CarStereoBridge {
 
     private static Platform detectPlatform(Context ctx) {
         PackageManager pm = ctx.getPackageManager();
-        try {
-            if (Settings.System.getInt(ctx.getContentResolver(), NWD_SETTING_MCU_VOL, -1) >= 0) {
-                return Platform.NWD;
-            }
-        } catch (Throwable ignored) {}
+        // 1. Check Jancar FIRST (before mcu_system_volume, because both Jancar and NWD may expose mcu_system_volume!)
+        if (isPkgInstalled(pm, JANCAR_SERVICES_PKG)
+                || isPkgInstalled(pm, "com.jancar.settings")
+                || isPkgInstalled(pm, "com.jancar.setting")
+                || isPkgInstalled(pm, "com.jancar.audiosettings")
+                || isPkgInstalled(pm, "com.jancar.btservice")
+                || isPkgInstalled(pm, "com.jancar.radio")
+                || isPkgInstalled(pm, "com.jancar.launcher")
+                || isPkgInstalled(pm, "com.jancar.avin")
+                || isPkgInstalled(pm, "com.jancar.key")
+                || hasJancarFirmwareFingerprint()) {
+            return Platform.JANCAR;
+        }
+        // 2. Check explicit NWD packages before generic mcu_system_volume fallback
         if (isPkgInstalled(pm, NWD_SETTING_PKG)
                 || isPkgInstalled(pm, "com.nwd.android.phone")
                 || isPkgInstalled(pm, "com.nwd.bt.music")
@@ -3207,7 +4003,36 @@ public final class CarStereoBridge {
         if (isPkgInstalled(pm, "com.wits.ksw") || isPkgInstalled(pm, "com.wits.pms")) {
             return Platform.KSW;
         }
+        // 3. Fallback: mcu_system_volume setting indicates NWD MCU when not already identified as Jancar/other OEM
+        try {
+            if (Settings.System.getInt(ctx.getContentResolver(), NWD_SETTING_MCU_VOL, -1) >= 0) {
+                return Platform.NWD;
+            }
+        } catch (Throwable ignored) {}
         return Platform.GENERIC_CAR;
+    }
+
+    private static boolean hasJancarFirmwareFingerprint() {
+        String[] props = {
+                "persist.sys.jancar.deviceid",
+                "jancar.device.id",
+                "jancar.audio.channel.state",
+                "persist.action.volume.percent"
+        };
+        for (String k : props) {
+            if (!getSystemProperty(k).isEmpty()) return true;
+        }
+        String combined = (safeStr(Build.DISPLAY) + " "
+                + safeStr(Build.DEVICE) + " "
+                + safeStr(Build.PRODUCT) + " "
+                + safeStr(Build.BOARD) + " "
+                + safeStr(Build.MODEL) + " "
+                + getSystemProperty("ro.build.display.id")).toLowerCase(Locale.US);
+        if (combined.contains("jcrk") || combined.contains("jcac") || combined.contains("jancar")) {
+            return true;
+        }
+        // Jancar RK3326 builds (e.g. JCRK01 / rk3326_r) expose persist.action.ram.size on RK3326
+        return combined.contains("rk3326") && !getSystemProperty("persist.action.ram.size").isEmpty();
     }
 
     private static boolean isPkgInstalled(PackageManager pm, String pkg) {

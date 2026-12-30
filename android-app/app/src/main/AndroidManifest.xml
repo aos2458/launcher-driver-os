@@ -28,9 +28,12 @@
     <!-- System EQ / AudioEffect control -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
-    <!-- Package discovery for Android 11+ (API 30+) Home Launcher & GitHub OTA self-update -->
+    <!-- Package discovery for Android 11+ (API 30+) Home Launcher, Recent Apps & GitHub OTA self-update -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
+    <uses-permission android:name="android.permission.REORDER_TASKS" />
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
 
     <!-- Gallery image & live wallpaper video reading on Android 7.1–12 & Android 13+ -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
@@ -61,10 +64,35 @@
         <intent>
             <action android:name="com.bt.ACTION_START_SERVICE" />
         </intent>
+        <intent>
+            <action android:name="com.jancar.services.action.audio" />
+        </intent>
+        <intent>
+            <action android:name="com.jancar.services.action.voice" />
+        </intent>
+        <intent>
+            <action android:name="com.jancar.services.action.system" />
+        </intent>
+        <intent>
+            <action android:name="com.jancar.services.action.car" />
+        </intent>
+        <intent>
+            <action android:name="com.jancar.btservice.action.bluetooth" />
+        </intent>
+        <intent>
+            <action android:name="com.android.systemui.recents.TOGGLE_RECENTS" />
+        </intent>
         <package android:name="com.bt.bc03" />
         <package android:name="com.nwd.android.phone" />
         <package android:name="com.nwd.bt.music" />
         <package android:name="com.nwd.setting.service" />
+        <package android:name="com.jancar.services" />
+        <package android:name="com.jancar.btservice" />
+        <package android:name="com.jancar.settings" />
+        <package android:name="com.jancar.audiosettings" />
+        <package android:name="com.jancar.launcher" />
+        <package android:name="com.android.systemui" />
+        <package android:name="com.android.launcher3" />
     </queries>
 
     <application
@@ -147,6 +175,8 @@
                 <action android:name="com.hct.acc.on" />
                 <action android:name="com.xyauto.acc.on" />
                 <action android:name="com.android.ecar.recv.action.ACC_ON" />
+                <action android:name="com.jancar.services.action.acc" />
+                <action android:name="com.jancar.services.action.notify_wake_up" />
             </intent-filter>
         </receiver>
 

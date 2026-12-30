@@ -43,6 +43,7 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
     private static final int REQ_PICK_LIVE_VIDEO = 403;
 
     private LauncherView launcherView;
+    private RecentAppsOverlay recentAppsOverlay;
     private LiveWallpaperHost liveWallpaperHost;
     private WallpaperProfileManager.Profile wallpaperProfile;
     private int liveWallpaperResPreset = WallpaperProfileManager.RES_AUTO;
@@ -135,12 +136,60 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         launcherView = new LauncherView(this, systemBridge, this::dispatchRustAction);
         launcherView.setBackgroundColor(Color.TRANSPARENT);
 
-        // Zero-waste layered root: bottom-most LiveWallpaperHost behind transparent LauncherView
+        recentAppsOverlay = new RecentAppsOverlay(this, systemBridge, new RecentAppsOverlay.HostCallback() {
+            @Override
+            public void onSwitchToApp(String packageName) {
+                if (systemBridge != null) {
+                    systemBridge.switchToRecentApp(packageName);
+                }
+            }
+
+            @Override
+            public void onCloseApp(String packageName) {
+                if (systemBridge != null) {
+                    systemBridge.closeRecentApp(packageName);
+                }
+            }
+
+            @Override
+            public void onClearAllApps(List<String> packageNames) {
+                if (systemBridge != null) {
+                    systemBridge.clearAllRecentApps(packageNames);
+                }
+            }
+
+            @Override
+            public void onOpenAppDrawer() {
+                NativeBridge.nativeOpenAppDrawer();
+                if (launcherView != null) {
+                    launcherView.syncFromRust();
+                    launcherView.invalidate();
+                }
+            }
+
+            @Override
+            public void onOpenAccessibilitySettings() {
+                if (systemBridge != null) {
+                    systemBridge.openAccessibilitySettings();
+                }
+            }
+
+            @Override
+            public void onDismissed() {
+                if (launcherView != null) {
+                    launcherView.invalidate();
+                }
+            }
+        });
+
+        // Zero-waste layered root: bottom-most LiveWallpaperHost behind transparent LauncherView + RecentAppsOverlay
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         root.addView(liveWallpaperHost, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(launcherView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(recentAppsOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
 
@@ -161,6 +210,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         if (EditionConfig.IS_CAR_STEREO && systemBridge != null && intent != null
                 && intent.getBooleanExtra(CarBootWakeReceiver.EXTRA_ACC_WAKE, false)) {
             systemBridge.armAccWakeHomeGuard();
+        }
+        if (recentAppsOverlay != null && recentAppsOverlay.isOpen()) {
+            recentAppsOverlay.hide(false);
         }
         // Pressing hardware Home button or waking from ACC returns smoothly to Page 1!
         NativeBridge.nativeOnHomePressed();
@@ -248,6 +300,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        if (systemBridge != null) {
+            systemBridge.onActivityWindowFocusChanged(hasFocus);
+        }
         if (hasFocus) {
             applyImmersiveMode();
         }
@@ -255,6 +310,10 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
 
     @Override
     public void onBackPressed() {
+        if (recentAppsOverlay != null && recentAppsOverlay.isOpen()) {
+            recentAppsOverlay.hide(true);
+            return;
+        }
         // Handled by Rust: closes overlays / edit mode / returns to Page 1
         NativeBridge.nativeOnBackPressed();
         if (launcherView != null) {
@@ -266,6 +325,7 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (!EditionConfig.IS_CAR_STEREO && systemBridge != null
+                && !systemBridge.isJancarHardwareVolumeActive()
                 && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
             systemBridge.adjustVolume(keyCode == KeyEvent.KEYCODE_VOLUME_UP);
             return true;
@@ -276,6 +336,7 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
     @Override
     public boolean onKeyUp(int keyCode, KeyEvent event) {
         if (!EditionConfig.IS_CAR_STEREO
+                && (systemBridge == null || !systemBridge.isJancarHardwareVolumeActive())
                 && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
             return true;
         }
@@ -714,6 +775,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
                 systemBridge.openSystemSettings();
                 break;
             case NativeBridge.ACTION_SET_SCREEN_OFF:
+                if ("1".equals(arg) && recentAppsOverlay != null && recentAppsOverlay.isOpen()) {
+                    recentAppsOverlay.hide(false);
+                }
                 applyDisplayBlackout("1".equals(arg));
                 break;
             case NativeBridge.ACTION_MEDIA_SEEK:
@@ -722,7 +786,11 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
                 } catch (Throwable ignored) {}
                 break;
             case NativeBridge.ACTION_OPEN_RECENTS:
-                systemBridge.openRecentApps();
+                if (recentAppsOverlay != null && recentAppsOverlay.isOpen()) {
+                    recentAppsOverlay.hide(true);
+                } else {
+                    systemBridge.openRecentApps();
+                }
                 break;
             case NativeBridge.ACTION_OPEN_WIFI:
                 systemBridge.openWifiSettings();
@@ -791,6 +859,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             launcherView.syncFromRust();
             launcherView.invalidate();
         }
+        if (recentAppsOverlay != null && recentAppsOverlay.isOpen()) {
+            recentAppsOverlay.invalidate();
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -802,6 +873,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         if (launcherView != null) {
             launcherView.syncFromRust();
             launcherView.invalidate();
+        }
+        if (recentAppsOverlay != null && recentAppsOverlay.isOpen()) {
+            recentAppsOverlay.invalidate();
         }
     }
 
@@ -828,6 +902,14 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             liveWallpaperHost.onHostResume();
         } else {
             liveWallpaperHost.onHostPause();
+        }
+    }
+
+    @Override
+    public void onOpenBuiltInRecentsRequested() {
+        if (isFinishing() || isDestroyed()) return;
+        if (recentAppsOverlay != null) {
+            recentAppsOverlay.show();
         }
     }
 }

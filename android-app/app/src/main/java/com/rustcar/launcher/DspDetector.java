@@ -84,6 +84,7 @@ public final class DspDetector {
             {"com.xyauto.dsp", "XYAuto Hardware DSP", "Factory Head-Unit DSP"},
             {"com.microntek.eq", "Microntek Car DSP", "Factory Head-Unit DSP"},
             {"com.hct.eq", "HCT Car DSP", "Factory Head-Unit DSP"},
+            {"com.jancar.audiosettings", "Jancar Audio DSP", "Factory Head-Unit DSP"},
             {"com.jancar.eq", "Jancar Car DSP", "Factory Head-Unit DSP"},
             {"com.qf.eq", "Qianfeng Car DSP", "Factory Head-Unit DSP"},
             {"com.autochips.eq", "AutoChips Car DSP", "Factory Head-Unit DSP"},
@@ -439,6 +440,7 @@ public final class DspDetector {
         if (combined.contains("TS10")) return "TS10";
         if (combined.contains("UIS7862") || combined.contains("UMS512")) return "UIS7862";
         if (combined.contains("UIS8581")) return "UIS8581";
+        if (combined.contains("JCRK01") || combined.contains("JANCAR")) return "Jancar";
         if (combined.contains("K2401") || combined.contains("K4811")) return "NWD";
         return "";
     }

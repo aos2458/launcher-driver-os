@@ -30,6 +30,8 @@ public class CarBootWakeReceiver extends BroadcastReceiver {
     public static final String ACTION_NWD_OS_WAKE_UP = "com.nwd.ACTION_OS_WAKE_UP";
     public static final String ACTION_NWD_INIT_FINISH = "com.android.action.ACTION_INIT_FINISH";
     public static final String ACTION_NWD_KEY_VALUE = "com.nwd.action.ACTION_KEY_VALUE";
+    public static final String ACTION_JANCAR_ACC = "com.jancar.services.action.acc";
+    public static final String ACTION_JANCAR_WAKE = "com.jancar.services.action.notify_wake_up";
     private static final byte NWD_KEY_HOME = 20;
 
     @Override
@@ -50,6 +52,18 @@ public class CarBootWakeReceiver extends BroadcastReceiver {
             if ((prev == 0 || prev == 3) && state == 1) {
                 launchAndFollowUp(appCtx, true);
             }
+            return;
+        }
+
+        if (ACTION_JANCAR_ACC.equals(act)) {
+            boolean accOn = intent.getBooleanExtra("acc", true);
+            if (accOn) {
+                launchAndFollowUp(appCtx, false);
+            }
+            return;
+        }
+        if (ACTION_JANCAR_WAKE.equals(act)) {
+            launchAndFollowUp(appCtx, false);
             return;
         }
 

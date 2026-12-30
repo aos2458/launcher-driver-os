@@ -154,6 +154,14 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeWakeScreen
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeOpenAppDrawer(
+    _env: *mut JNIEnv,
+    _class: jclass,
+) {
+    with_engine(|e| e.open_overlay(Overlay::AppDrawer));
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeSetCustomBgImage(
     env: *mut JNIEnv,
     _class: jclass,
@@ -2732,7 +2740,7 @@ mod tests {
         assert!(!engine.config.live_wp_enabled);
         assert_eq!(engine.config.live_wp_source, 1);
         assert_eq!(engine.config.live_wp_res, 0);
-        assert_eq!(engine.ota.current_version, "1.3.H9");
+        assert_eq!(engine.ota.current_version, "1.3.H10");
 
         // Low-RAM profile (<= 1200MB) defaults auto FPS to 30
         engine.update_live_wallpaper_hardware(true, "Low-RAM (1.0GB) | Max HW: 1080p".to_string(), false, false);
@@ -2812,5 +2820,26 @@ mod tests {
         engine.on_touch(2, galaxy.cx(), galaxy.cy(), 420);
         assert!(!engine.config.live_wp_enabled);
         assert_eq!(engine.config.bg_mode, BgMode::Galaxy);
+    }
+
+    #[test]
+    fn test_recent_apps_sidebar_action_and_drawer_open() {
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1024.0, 600.0, 1.0);
+        engine.open_overlay(state::Overlay::Settings);
+        assert_eq!(engine.overlay, state::Overlay::Settings);
+        while engine.pop_action().is_some() {}
+
+        // Tapping left-rail Recent Apps button (index 1) closes any open Rust overlay & emits OPEN_RECENTS
+        let rec_btn = engine.layout.sidebar_items[1];
+        engine.on_touch(0, rec_btn.cx(), rec_btn.cy(), 100);
+        engine.on_touch(2, rec_btn.cx(), rec_btn.cy(), 120);
+        assert_eq!(engine.overlay, state::Overlay::None);
+        let act = engine.pop_action().expect("Expected OPEN_RECENTS action");
+        assert_eq!(act.kind, state::action_kind::OPEN_RECENTS);
+
+        // Direct open_overlay(AppDrawer) (called from RecentAppsOverlay empty state) opens AppDrawer cleanly
+        engine.open_overlay(state::Overlay::AppDrawer);
+        assert_eq!(engine.overlay, state::Overlay::AppDrawer);
     }
 }

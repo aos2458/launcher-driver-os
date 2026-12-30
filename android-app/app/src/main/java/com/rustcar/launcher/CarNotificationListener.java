@@ -108,6 +108,39 @@ public class CarNotificationListener extends NotificationListenerService {
     }
 
     /**
+     * Returns active notification package names (ongoing/media first) so Recent Apps can also
+     * surface live background navigation, phone, and streaming apps without UsageStats permission.
+     */
+    public static java.util.List<String> getActiveNotificationPackages() {
+        java.util.ArrayList<String> out = new java.util.ArrayList<>();
+        CarNotificationListener inst = sInstance;
+        if (inst == null || !sConnected) return out;
+        try {
+            StatusBarNotification[] list = inst.getActiveNotifications();
+            if (list == null) return out;
+            java.util.LinkedHashSet<String> ongoing = new java.util.LinkedHashSet<>();
+            java.util.LinkedHashSet<String> normal = new java.util.LinkedHashSet<>();
+            for (StatusBarNotification sbn : list) {
+                if (sbn == null) continue;
+                String pkg = sbn.getPackageName();
+                if (pkg == null || pkg.isEmpty() || "android".equals(pkg) || "com.android.systemui".equals(pkg)) {
+                    continue;
+                }
+                if (sbn.isOngoing()) {
+                    ongoing.add(pkg);
+                } else {
+                    normal.add(pkg);
+                }
+            }
+            out.addAll(ongoing);
+            for (String pkg : normal) {
+                if (!ongoing.contains(pkg)) out.add(pkg);
+            }
+        } catch (Throwable ignored) {}
+        return out;
+    }
+
+    /**
      * Extracts album artwork from an active notification posted by targetPkg.
      * Used as fallback when MediaMetadata omits raw Bitmap/URI artwork (common in Chrome, YouTube, JOOX, etc.).
      */
