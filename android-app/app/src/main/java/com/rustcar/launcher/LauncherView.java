@@ -78,7 +78,7 @@ public final class LauncherView extends View {
     // Pre-allocated JNI transfer buffers (0 allocations per frame)
     private final float[] rects = new float[468];
     private final float[] fState = new float[16];
-    private final int[] iState = new int[73];
+    private final int[] iState = new int[74];
     private final float[] settingsItems = new float[240];
     private int settingsItemCount = 0;
 
@@ -541,7 +541,7 @@ public final class LauncherView extends View {
                 parseSlotLine(15 + i < lines.length ? lines[15 + i] : "", homePkgs, homeLabels, i);
                 parseSlotLine(22 + i < lines.length ? lines[22 + i] : "", page3Pkgs, page3Labels, i);
             }
-            bridge.setKnownBtPackages(strSnap[29], strSnap[31]);
+            bridge.setKnownBtPackages(strSnap[29], strSnap[31], homePkgs[4]);
             bridge.prewarmIcons(homePkgs);
         }
         int curOverlay = iState[1];
@@ -3737,7 +3737,7 @@ public final class LauncherView extends View {
         if (strSnap[32] != null && !strSnap[32].isEmpty()) {
             otaSb.append(strSnap[32]);
         } else {
-            otaSb.append("1.3.H10");
+            otaSb.append(EditionConfig.IS_CAR_STEREO ? "1.3.H11" : "1.3.H10");
         }
         boolean hasDsp = (iState[65] == 1 && strSnap[35] != null && !strSnap[35].isEmpty());
         float bh = Math.max(26f, cardH * (hasDsp ? 0.096f : 0.105f));
@@ -3999,12 +3999,13 @@ public final class LauncherView extends View {
         float txtSz = Math.max(12f, Math.min(r.height() * 0.315f, 19.5f * sc));
         float iconSz = Math.max(16f, Math.min(r.height() * 0.45f, 28f * sc));
 
-        // 1. Toggle Switch Cards (Auto-Open DSP, Auto-Open Map, Built-in Equalizer ON/OFF, Auto Check Update, Live Wallpaper)
-        if (id == 200 || id == 202 || id == 207 || id == 209 || id == 210) {
+        // 1. Toggle Switch Cards (Auto-Open DSP, Auto-Open Map, Built-in Equalizer ON/OFF, Auto Check Update, Live Wallpaper, BT Audio BG Keep-Alive)
+        if (id == 200 || id == 202 || id == 207 || id == 209 || id == 210 || id == 215) {
             boolean on = (id == 207) ? (iState[64] == 1)
                     : ((id == 209) ? (iState[66] == 1)
                     : ((id == 210) ? (iState[67] == 1)
-                    : ((id == 200) ? (iState[15] == 1) : (iState[16] == 1))));
+                    : ((id == 215) ? (iState[73] == 1)
+                    : ((id == 200) ? (iState[15] == 1) : (iState[16] == 1)))));
             String title;
             if (id == 207) {
                 title = "Built-in Equalizer";
@@ -4012,6 +4013,8 @@ public final class LauncherView extends View {
                 title = "Auto Check Update";
             } else if (id == 210) {
                 title = "Live Wallpaper";
+            } else if (id == 215) {
+                title = "BT Audio BG Keep-Alive";
             } else if (id == 200) {
                 title = (activeTab == 0) ? "Auto-Open DSP" : "Auto-Open DSP (Page 2)";
             } else {
@@ -4031,6 +4034,7 @@ public final class LauncherView extends View {
             if (id == 207) drawEqSlidersIcon(c, icx, r.centerY(), iconSz);
             else if (id == 209) drawOtaSyncIcon(c, icx, r.centerY(), iconSz, on ? 0xFF76D4FF : 0xFFA0B2C8);
             else if (id == 210) drawWaveletPulseIcon(c, icx, r.centerY(), iconSz);
+            else if (id == 215) drawSettingsTabIcon(c, 3, icx, r.centerY(), iconSz, on ? 0xFF66CCFF : 0xFFA0B2C8);
             else if (id == 200) drawSpeedoIcon(c, icx, r.centerY(), iconSz);
             else drawMapPinRingIcon(c, icx, r.centerY(), iconSz);
 

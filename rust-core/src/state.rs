@@ -96,6 +96,7 @@ pub mod action_kind {
     pub const SET_AUTO_OTA: i32 = 27;
     pub const SET_LIVE_WALLPAPER: i32 = 28;
     pub const PICK_LIVE_VIDEO: i32 = 29;
+    pub const SET_KEEP_BT_AUDIO_BG: i32 = 30;
 }
 
 pub mod ota_status {
@@ -122,7 +123,7 @@ impl Default for OtaState {
         Self {
             status: ota_status::IDLE,
             progress: 0,
-            current_version: "1.3.H10".to_string(),
+            current_version: "1.3.H11".to_string(),
             latest_version: String::new(),
             message: "GitHub OTA · Tap to check".to_string(),
         }
@@ -361,6 +362,7 @@ pub mod settings_id {
     pub const PICK_LIVE_WP_VIDEO: i32 = 212;
     pub const CYCLE_LIVE_WP_FPS: i32 = 213;
     pub const CYCLE_LIVE_WP_RES: i32 = 214;
+    pub const TOGGLE_KEEP_BT_AUDIO_BG: i32 = 215;
 
     pub const EDIT_HOME_GRID: i32 = 300;
     pub const EDIT_PAGE3_GRID: i32 = 301;
@@ -502,6 +504,10 @@ impl LauncherEngine {
         engine.push_action(
             action_kind::SET_AUTO_OTA,
             if engine.config.auto_check_ota { "1".to_string() } else { "0".to_string() },
+        );
+        engine.push_action(
+            action_kind::SET_KEEP_BT_AUDIO_BG,
+            if engine.config.keep_bt_audio_bg { "1".to_string() } else { "0".to_string() },
         );
         engine.emit_live_wallpaper_state();
         engine
@@ -1858,6 +1864,12 @@ impl LauncherEngine {
                     id: settings_id::RESET_GRIDS,
                     rect: Rect::new(c.x, y, half_w, r_big),
                 });
+                if !self.local_device_telemetry {
+                    items.push(SettingsHitItem {
+                        id: settings_id::TOGGLE_KEEP_BT_AUDIO_BG,
+                        rect: Rect::new(c.x + half_w + gap_x * 1.4, y, half_w, r_big),
+                    });
+                }
                 y += r_big;
             }
             5 => {
@@ -2276,6 +2288,19 @@ impl LauncherEngine {
                     "Auto Check Update: OFF"
                 });
             }
+            settings_id::TOGGLE_KEEP_BT_AUDIO_BG => {
+                self.config.keep_bt_audio_bg = !self.config.keep_bt_audio_bg;
+                self.save_config();
+                self.push_action(
+                    action_kind::SET_KEEP_BT_AUDIO_BG,
+                    if self.config.keep_bt_audio_bg { "1".to_string() } else { "0".to_string() },
+                );
+                self.show_toast(if self.config.keep_bt_audio_bg {
+                    "BT Audio Background Keep-Alive: ON"
+                } else {
+                    "BT Audio Background Keep-Alive: OFF"
+                });
+            }
             settings_id::PICK_MAP_APP => {
                 self.open_overlay(Overlay::AppPicker(PickerTarget::MapApp));
             }
@@ -2397,6 +2422,7 @@ impl LauncherEngine {
                 self.config.auto_launch_dsp = false;
                 self.config.auto_launch_map = false;
                 self.config.auto_check_ota = true;
+                self.config.keep_bt_audio_bg = true;
                 self.config.live_wp_enabled = false;
                 self.config.live_wp_source = 1;
                 self.config.live_wp_fps = 0;
@@ -2421,6 +2447,7 @@ impl LauncherEngine {
                 self.push_action(action_kind::REBUILD_BG, String::new());
                 self.emit_apply_eq();
                 self.push_action(action_kind::SET_AUTO_OTA, "1".to_string());
+                self.push_action(action_kind::SET_KEEP_BT_AUDIO_BG, "1".to_string());
                 self.emit_live_wallpaper_state();
                 if self.local_device_telemetry {
                     self.push_action(action_kind::SET_OVER_VOLUME_MAX, eff.to_string());

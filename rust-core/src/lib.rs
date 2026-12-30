@@ -705,6 +705,8 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetFrameSt
             if e.live_wp_ram_low { 1 } else { 0 },
             if e.live_wp_has_video { 1 } else { 0 },
             e.config.live_wp_res.clamp(0, 6),
+            // Car Stereo Edition: Background BT Audio Keep-Alive [73]
+            if e.config.keep_bt_audio_bg { 1 } else { 0 },
         ];
         (f, i)
     });
@@ -2740,7 +2742,7 @@ mod tests {
         assert!(!engine.config.live_wp_enabled);
         assert_eq!(engine.config.live_wp_source, 1);
         assert_eq!(engine.config.live_wp_res, 0);
-        assert_eq!(engine.ota.current_version, "1.3.H10");
+        assert_eq!(engine.ota.current_version, "1.3.H11");
 
         // Low-RAM profile (<= 1200MB) defaults auto FPS to 30
         engine.update_live_wallpaper_hardware(true, "Low-RAM (1.0GB) | Max HW: 1080p".to_string(), false, false);
@@ -2841,5 +2843,41 @@ mod tests {
         // Direct open_overlay(AppDrawer) (called from RecentAppsOverlay empty state) opens AppDrawer cleanly
         engine.open_overlay(state::Overlay::AppDrawer);
         assert_eq!(engine.overlay, state::Overlay::AppDrawer);
+    }
+
+    #[test]
+    fn test_keep_bt_audio_bg_toggle_car_stereo_only_and_roundtrip() {
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1280.0, 720.0, 1.5);
+        assert!(engine.config.keep_bt_audio_bg);
+
+        // Visible in Car Stereo Edition (local_device_telemetry = false) on Settings -> Car (Tab 4)
+        engine.set_device_telemetry_mode(false);
+        engine.open_overlay(state::Overlay::Settings);
+        engine.settings_tab = 4;
+        while engine.pop_action().is_some() {}
+        let (items, _) = engine.compute_settings_layout();
+        let bg_bt = items
+            .iter()
+            .find(|i| i.id == state::settings_id::TOGGLE_KEEP_BT_AUDIO_BG)
+            .expect("Expected TOGGLE_KEEP_BT_AUDIO_BG on Car Stereo Tab 4")
+            .rect;
+
+        // Tap toggles OFF and emits SET_KEEP_BT_AUDIO_BG = "0"
+        engine.on_touch(0, bg_bt.cx(), bg_bt.cy(), 100);
+        engine.on_touch(2, bg_bt.cx(), bg_bt.cy(), 120);
+        assert!(!engine.config.keep_bt_audio_bg);
+        let a_off = engine.pop_action().expect("Expected SET_KEEP_BT_AUDIO_BG off action");
+        assert_eq!(a_off.kind, state::action_kind::SET_KEEP_BT_AUDIO_BG);
+        assert_eq!(a_off.arg, "0");
+
+        // Config roundtrip preserves keep_bt_audio_bg = false
+        let restored = LauncherConfig::deserialize(&engine.config.serialize());
+        assert!(!restored.keep_bt_audio_bg);
+
+        // Hidden on Standard Edition (local_device_telemetry = true)
+        engine.set_device_telemetry_mode(true);
+        let (std_items, _) = engine.compute_settings_layout();
+        assert!(!std_items.iter().any(|i| i.id == state::settings_id::TOGGLE_KEEP_BT_AUDIO_BG));
     }
 }

@@ -200,6 +200,10 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
                 || (getIntent() != null && getIntent().getBooleanExtra(CarBootWakeReceiver.EXTRA_ACC_WAKE, false)))) {
             systemBridge.armAccWakeHomeGuard();
         }
+        if (EditionConfig.IS_CAR_STEREO && getIntent() != null
+                && getIntent().getBooleanExtra(CarBootWakeReceiver.EXTRA_BT_BG_WARMUP, false)) {
+            BtAudioKeepAliveService.onExternalAccOrScreenOn(this);
+        }
         requestOptionalPermissionsIfNeeded();
     }
 
@@ -210,6 +214,10 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         if (EditionConfig.IS_CAR_STEREO && systemBridge != null && intent != null
                 && intent.getBooleanExtra(CarBootWakeReceiver.EXTRA_ACC_WAKE, false)) {
             systemBridge.armAccWakeHomeGuard();
+        }
+        if (EditionConfig.IS_CAR_STEREO && intent != null
+                && intent.getBooleanExtra(CarBootWakeReceiver.EXTRA_BT_BG_WARMUP, false)) {
+            BtAudioKeepAliveService.onExternalAccOrScreenOn(this);
         }
         if (recentAppsOverlay != null && recentAppsOverlay.isOpen()) {
             recentAppsOverlay.hide(false);
@@ -811,6 +819,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
                 break;
             case NativeBridge.ACTION_PICK_LIVE_VIDEO:
                 openLiveVideoPicker();
+                break;
+            case NativeBridge.ACTION_SET_KEEP_BT_AUDIO_BG:
+                systemBridge.setKeepBtAudioBgEnabled("1".equals(arg));
                 break;
             default:
                 break;

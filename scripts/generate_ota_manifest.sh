@@ -3,13 +3,13 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${OTA_REPO_SLUG:-aos2458/launcher-driver-os}"
-RELEASE_TAG="${OTA_RELEASE_TAG:-v1.3.H10}"
+RELEASE_TAG="${OTA_RELEASE_TAG:-v1.3.H11}"
 LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-v1.3-android7.1+.apk}"
 STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-v1.3-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-v1.3.H10 (Car Stereo Edition): แก้ไขปัญหาเพิ่ม-ลดเสียงและปุ่ม Recent Apps ไม่ทำงานบนจอ Jancar JCRK01 (RK3326 / Android 11 API 30) แบบละเอียดครบทุกชั้น — เพิ่ม Platform.JANCAR + เชื่อมต่อ com.jancar.services (IAudio / IVoice / ISystem) โดยตรงพร้อมระบบตรวจสอบการขยับเสียงอัตโนมัติ, แยกไม่ชนกับ NWD mcu_system_volume, เพิ่มระบบตรวจจับการเปิด Recent Apps 4 ชั้น + หน้าจอ Recent Apps Switcher สไตล์ Pioneer ในตัวพร้อมปุ่มปิดแอพคืน RAM (ISystem.closeApp)}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-v1.3.H11 (Car Stereo Edition): แก้อาการจอ Alpha Finnix T7 2K (และจอแอนดรอยด์ MediaTek/Topway/FYT/XYAuto/Jancar) ต่อ Bluetooth ปกติแล้วเสียงไม่ออก — เพิ่มระบบ BtAudioKeepAliveService รันและยึดเซอร์วิสแอพ Bluetooth Audio ของตัวจอไว้เบื้องหลังตลอดเวลาทั้งตอน Restart/Cold Boot, ปิด-เปิดกุญแจ (ACC OFF -> ACC ON) และตอนเชื่อม Bluetooth พร้อมปลด Mute/เปิดช่องเสียง A2DP อัตโนมัติ (ไม่กวน CarPlay/Android Auto และไม่เด้งหน้าสีฟ้า NWD) + สวิตช์ BT Audio BG Keep-Alive ใน Settings -> Car}"
 STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-v1.3.H10 (Standard Android Edition): แก้ไขปัญหาเพิ่ม-ลดเสียงและปุ่ม Recent Apps บนจอ Jancar JCRK01 (RK3326 / Android 11 API 30) — รองรับเชื่อมต่อฮาร์ดแวร์เสียง Jancar IAudio/IVoice อัตโนมัติเมื่อตรวจพบบนจอรถ และเพิ่มระบบ Recent Apps 4 ชั้นพร้อมหน้าจอ Recent Apps Switcher สไตล์ Pioneer ในตัวเมื่อ ROM ตัด SystemUI Recents หรือ Accessibility}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-รองรับอัปเดต OTA ผ่าน GitHub ในตัวแอพ (ตรวจ SHA-256 + อัปเดตทับได้ทันที)}"
 

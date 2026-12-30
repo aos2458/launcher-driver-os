@@ -20,6 +20,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.ServiceConnection;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.LauncherActivityInfo;
@@ -59,6 +60,7 @@ import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.Process;
@@ -155,6 +157,19 @@ public final class SystemBridge {
     private volatile boolean activityWindowFocused = true;
     private volatile boolean nativeRecentsConfirmedUnavailable = false;
     private volatile int recentsAttemptSeq = 0;
+    private volatile boolean btKeepAliveServiceBound = false;
+    private volatile boolean localNonBtPlayingFlag = false;
+    private volatile boolean phoneLinkFgFlag = false;
+
+    private final ServiceConnection btKeepAliveServiceConn = new ServiceConnection() {
+        @Override
+        public void onServiceConnected(ComponentName name, IBinder service) {}
+
+        @Override
+        public void onServiceDisconnected(ComponentName name) {
+            btKeepAliveServiceBound = false;
+        }
+    };
 
     private final AudioManager audioManager;
     private final CarStereoBridge carStereoBridge;
@@ -918,8 +933,46 @@ public final class SystemBridge {
         });
     }
 
-    public void setKnownBtPackages(String btPhonePkg, String btMusicPkg) {
-        carStereoBridge.setKnownBtPackages(btPhonePkg, btMusicPkg);
+    public void setKnownBtPackages(String btPhonePkg, String btMusicPkg, String dockBtAudioPkg) {
+        String effectiveMusic = (btMusicPkg != null && !btMusicPkg.isEmpty()) ? btMusicPkg : dockBtAudioPkg;
+        carStereoBridge.setKnownBtPackages(btPhonePkg, effectiveMusic);
+        if (EditionConfig.IS_CAR_STEREO) {
+            BtAudioKeepAliveService.saveDiscoveredBtPackages(appCtx, btPhonePkg, btMusicPkg, dockBtAudioPkg);
+        }
+    }
+
+    public void setKeepBtAudioBgEnabled(boolean enabled) {
+        if (EditionConfig.IS_CAR_STEREO) {
+            BtAudioKeepAliveService.setKeepBtAudioBgEnabled(appCtx, enabled);
+        }
+    }
+
+    private void bindBtKeepAliveService() {
+        if (!EditionConfig.IS_CAR_STEREO || btKeepAliveServiceBound) return;
+        try {
+            Intent svc = new Intent(appCtx, BtAudioKeepAliveService.class);
+            try { appCtx.startService(svc); } catch (Throwable ignored) {}
+            btKeepAliveServiceBound = appCtx.bindService(svc, btKeepAliveServiceConn, Context.BIND_AUTO_CREATE);
+        } catch (Throwable ignored) {
+            btKeepAliveServiceBound = false;
+        }
+    }
+
+    private void unbindBtKeepAliveService() {
+        if (!btKeepAliveServiceBound) return;
+        try {
+            appCtx.unbindService(btKeepAliveServiceConn);
+        } catch (Throwable ignored) {}
+        btKeepAliveServiceBound = false;
+    }
+
+    private static boolean isPhoneLinkBridgePackage(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        String low = pkg.toLowerCase(Locale.US);
+        return low.contains("zlink") || low.contains("tlink") || low.contains("carlink")
+                || low.contains("phonelink") || low.contains("carbit") || low.contains("autokit")
+                || low.contains("speedplay") || low.contains("carletter") || low.contains("headunit")
+                || low.contains("easyconn") || low.contains("projection.gearhead");
     }
 
     public String[] getCarBtDiagLines() {
@@ -955,6 +1008,8 @@ public final class SystemBridge {
         initBluetoothProfiles();
         if (EditionConfig.IS_CAR_STEREO) {
             carStereoBridge.start();
+            BtAudioKeepAliveService.updateLauncherState(true, localNonBtPlayingFlag, false);
+            bindBtKeepAliveService();
             mainHandler.removeCallbacks(carBtKeepaliveRunnable);
             mainHandler.postDelayed(carBtKeepaliveRunnable, CAR_BT_KEEPALIVE_MS);
         } else {
@@ -988,6 +1043,9 @@ public final class SystemBridge {
         }
         loadInstalledAppsAsync();
         if (EditionConfig.IS_CAR_STEREO) {
+            phoneLinkFgFlag = false;
+            BtAudioKeepAliveService.updateLauncherState(true, localNonBtPlayingFlag, false);
+            bindBtKeepAliveService();
             carStereoBridge.onLauncherResume();
             carStereoBridge.initCarSinkProfiles();
             carStereoBridge.refreshNwdStateAsync();
@@ -1075,6 +1133,11 @@ public final class SystemBridge {
             return;
         }
         if (!EditionConfig.IS_CAR_STEREO) {
+            return;
+        }
+        BtAudioKeepAliveService.updateLauncherState(false, localNonBtPlayingFlag, phoneLinkFgFlag);
+        // Never fight BtAudioKeepAliveService's own 700ms headless BT Audio warm-up pulse!
+        if (BtAudioKeepAliveService.isWarmupPulseInProgress()) {
             return;
         }
         if (checkDeepSleepWakeDelta() || wasAccOrScreenOff) {
@@ -1184,6 +1247,7 @@ public final class SystemBridge {
         closeActiveBtGatt();
         stopWeatherSync();
         pauseLocationUpdates();
+        unbindBtKeepAliveService();
         carStereoBridge.destroy();
         unregisterLauncherAppsCallback();
         unregisterPowerAndAccReceiver();
@@ -1412,6 +1476,10 @@ public final class SystemBridge {
                 i = pm.getLeanbackLaunchIntentForPackage(pkg);
             }
             if (i != null) {
+                if (EditionConfig.IS_CAR_STEREO && isPhoneLinkBridgePackage(pkg)) {
+                    phoneLinkFgFlag = true;
+                    BtAudioKeepAliveService.updateLauncherState(false, localNonBtPlayingFlag, true);
+                }
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 appCtx.startActivity(i);
                 recordRecentApp(pkg);
@@ -2483,6 +2551,15 @@ public final class SystemBridge {
             }
 
             boolean playing = isStatePlaying(ps);
+            if (EditionConfig.IS_CAR_STEREO) {
+                boolean isOemBtPkg = pkg.equals(carStereoBridge.getActiveBtMusicPackage())
+                        || pkg.equals(carStereoBridge.getActiveBtPhonePackage())
+                        || pkg.toLowerCase(Locale.US).contains("btmusic")
+                        || pkg.toLowerCase(Locale.US).contains("bt.music")
+                        || pkg.toLowerCase(Locale.US).contains("bluetooth");
+                localNonBtPlayingFlag = playing && !isOemBtPkg;
+                BtAudioKeepAliveService.updateLauncherState(isResumed, localNonBtPlayingFlag, phoneLinkFgFlag);
+            }
             long livePosMs = computeLivePositionMs(ps, duration);
             float progress = duration > 0L
                     ? Math.max(0f, Math.min(1f, (float) livePosMs / (float) duration))
@@ -2500,6 +2577,11 @@ public final class SystemBridge {
                 mainHandler.postDelayed(mediaProgressTicker, 1000L);
             }
             return;
+        }
+
+        if (EditionConfig.IS_CAR_STEREO && localNonBtPlayingFlag) {
+            localNonBtPlayingFlag = false;
+            BtAudioKeepAliveService.updateLauncherState(isResumed, false, phoneLinkFgFlag);
         }
 
         // Pure Notification fallback (for players with MediaStyle notification but no token)
@@ -4059,6 +4141,10 @@ public final class SystemBridge {
             f.addAction("com.hct.acc.on");
             f.addAction("com.xyauto.acc.off");
             f.addAction("com.xyauto.acc.on");
+            f.addAction("com.ts.MainUI.ACC_OFF");
+            f.addAction("com.ts.MainUI.ACC_ON");
+            f.addAction("com.autochips.acc.off");
+            f.addAction("com.autochips.acc.on");
             f.addAction("com.android.ecar.recv.action.ACC_OFF");
             f.addAction("com.android.ecar.recv.action.ACC_ON");
             // Jancar (JCRK01 / JCAC / AC8227L / AC8257) ACC & wake broadcasts
@@ -4094,6 +4180,9 @@ public final class SystemBridge {
         mainHandler.removeCallbacks(mediaProgressTicker);
         mainHandler.removeCallbacks(otaAutoCheckRunnable);
         carStereoBridge.onLauncherPause();
+        if (EditionConfig.IS_CAR_STEREO) {
+            BtAudioKeepAliveService.onExternalAccOrScreenOff();
+        }
         stopWeatherSync();
         pauseLocationUpdates();
         mainHandler.post(() -> listener.onPowerStateChanged(false));
@@ -4103,6 +4192,9 @@ public final class SystemBridge {
         displayBlackout = false;
         weatherSyncAllowed = true;
         carStereoBridge.onLauncherResume();
+        if (EditionConfig.IS_CAR_STEREO) {
+            BtAudioKeepAliveService.onExternalAccOrScreenOn(appCtx);
+        }
         startLocationUpdates();
         // Sync weather on ignition/screen wake (with 60s anti-bounce guard) + schedule every 50 min
         long elapsed = System.currentTimeMillis() - lastWeatherFetchMs;

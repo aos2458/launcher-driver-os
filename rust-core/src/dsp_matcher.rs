@@ -252,8 +252,13 @@ pub fn build_default_home_slots(apps: &[InstalledApp]) -> [Option<AppSlot>; MAX_
     slots[4] = pick(
         apps,
         &mut used,
-        &["com.nwd.bt.music", "bt.music", "btmusic", "btav", "bluetoothmusic", "a2dp", "syu.music", "ts.btmusic", "xyauto.btmusic", "microntek.btmusic", "hct.btmusic"],
-        &["bt music", "bluetooth audio", "bluetooth music", "เพลงบลูทูธ"],
+        &[
+            "com.nwd.bt.music", "com.xyauto.btmusic", "com.ts.btmusic", "com.syu.btmusic",
+            "com.jancar.btmusic", "com.qf.btmusic", "com.car.btmusic", "com.tw.btmusic",
+            "com.microntek.btmusic", "com.hct.btmusic", "bt.music", "bt_music", "btmusic",
+            "btav", "bluetoothmusic", "bluetooth.music", "btaudio", "bt_audio", "a2dp", "com.syu.music",
+        ],
+        &["bt music", "bluetooth audio", "bluetooth music", "bt audio", "เพลงบลูทูธ", "เสียงบลูทูธ"],
     )
     .map(|s| AppSlot::new(s.package_name, "Bluetooth Audio"))
     .or_else(|| Some(AppSlot::new(INTERNAL_BT_AUDIO_PKG, "Bluetooth Audio")));
@@ -396,11 +401,13 @@ pub fn detect_best_bt_music_app(apps: &[InstalledApp]) -> Option<&InstalledApp> 
     find_best_matching(
         apps,
         &[
-            "com.nwd.bt.music", "com.syu.btmusic", "com.ts.btmusic", "com.xyauto.btmusic",
-            "com.microntek.btmusic", "com.hct.btmusic", "bt.music", "btmusic", "btav",
-            "bluetoothmusic", "a2dp", "com.syu.music",
+            "com.nwd.bt.music", "com.xyauto.btmusic", "com.syu.btmusic", "com.syu.btav",
+            "com.ts.btmusic", "com.jancar.btmusic", "com.qf.btmusic", "com.car.btmusic",
+            "com.tw.btmusic", "com.microntek.btmusic", "com.hct.btmusic", "com.bt.btapp",
+            "bt.music", "bt_music", "btmusic", "btav", "bluetoothmusic", "bluetooth.music",
+            "btaudio", "bt_audio", "a2dp", "com.syu.music",
         ],
-        &["bt music", "bluetooth music", "bluetooth audio", "เพลงบลูทูธ"],
+        &["bt music", "bluetooth music", "bluetooth audio", "bt audio", "เพลงบลูทูธ", "เสียงบลูทูธ"],
     )
 }
 

@@ -2434,7 +2434,8 @@ public final class CarStereoBridge {
             return true;
         }
 
-        // Non-NWD Car Stereos (FYT/SYU, Topway TS, XYAuto, Microntek, AOSP Car):
+        // Non-NWD Car Stereos (Alpha Finnix / MTK / Topway TS / FYT / XYAuto / Jancar / QF / Microntek):
+        BtAudioKeepAliveService.pokeForBtPlayback(appCtx);
         sendOemMediaControl(action);
         return false;
     }
@@ -3445,9 +3446,9 @@ public final class CarStereoBridge {
                 auSb.append("] | ").append(CarNotificationListener.dumpOemBtNotificationsSummary());
                 String l7 = auSb.toString();
 
-                // 8. Installed BT / GOC / Phone packages & active Car BT selector
-                String l8 = "PKGS: sel=" + activeBtPhonePkg + "/" + activeBtMusicPkg
-                        + " | " + dumpInstalledBtPackages();
+                // 8. Background BT Audio Keep-Alive + installed BT packages
+                String l8 = BtAudioKeepAliveService.getDiagSummary(appCtx)
+                        + " | PKGS: " + dumpInstalledBtPackages();
 
                 btDiagLines = new String[]{l1, l2, l3, l4, l5, l6, l7, l8};
                 callback.onCarBtTelemetryUpdated();
