@@ -23,6 +23,10 @@ public class CarNotificationListener extends NotificationListenerService {
         void onMediaSessionsMaybeChanged();
     }
 
+    public interface CallNotifCallback {
+        void onCallNotificationStateChanged(boolean callNotifActive);
+    }
+
     public static final class MediaNotificationInfo {
         public final String packageName;
         public final String title;
@@ -60,11 +64,17 @@ public class CarNotificationListener extends NotificationListenerService {
     }
 
     private static volatile ListenerCallback sCallback;
+    private static volatile CallNotifCallback sCallCallback;
     private static volatile boolean sConnected = false;
+    private static volatile boolean sLastCallNotifActive = false;
     private static volatile CarNotificationListener sInstance;
 
     public static void setCallback(ListenerCallback cb) {
         sCallback = cb;
+    }
+
+    public static void setCallCallback(CallNotifCallback cb) {
+        sCallCallback = cb;
     }
 
     public static boolean isConnected() {
@@ -80,12 +90,14 @@ public class CarNotificationListener extends NotificationListenerService {
         if (cb != null) {
             cb.onMediaSessionsMaybeChanged();
         }
+        checkActiveCallNotificationState();
     }
 
     @Override
     public void onListenerDisconnected() {
         super.onListenerDisconnected();
         sConnected = false;
+        sLastCallNotifActive = false;
         if (sInstance == this) {
             sInstance = null;
         }
@@ -97,6 +109,7 @@ public class CarNotificationListener extends NotificationListenerService {
         if (cb != null) {
             cb.onMediaSessionsMaybeChanged();
         }
+        checkActiveCallNotificationState();
     }
 
     @Override
@@ -104,6 +117,31 @@ public class CarNotificationListener extends NotificationListenerService {
         ListenerCallback cb = sCallback;
         if (cb != null) {
             cb.onMediaSessionsMaybeChanged();
+        }
+        checkActiveCallNotificationState();
+    }
+
+    private void checkActiveCallNotificationState() {
+        CallNotifCallback callCb = sCallCallback;
+        if (callCb == null || !sConnected) return;
+        boolean hasCall = false;
+        try {
+            StatusBarNotification[] list = getActiveNotifications();
+            if (list != null) {
+                for (StatusBarNotification sbn : list) {
+                    if (sbn == null) continue;
+                    Notification n = sbn.getNotification();
+                    if (n == null) continue;
+                    if (Notification.CATEGORY_CALL.equals(n.category)) {
+                        hasCall = true;
+                        break;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        if (hasCall != sLastCallNotifActive) {
+            sLastCallNotifActive = hasCall;
+            callCb.onCallNotificationStateChanged(hasCall);
         }
     }
 

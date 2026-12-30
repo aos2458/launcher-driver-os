@@ -2483,6 +2483,100 @@ public final class CarStereoBridge {
         return false;
     }
 
+    /**
+     * Universal hardware MCU / DSP audio unmute & source restore after an incoming/outgoing phone
+     * call ends (NWD K2401/K4811, Jancar JCRK01/JCAC, FYT/SYU, Topway TS, XYAuto/AutoChips,
+     * Goodocom GOCSDK, Alpha Finnix T7 2K, QF, Microntek, KSW).
+     * Strictly headless — NEVER launches any UI Activity or floating call overlay!
+     */
+    public void recoverAudioAfterCall(
+            final boolean preCallLocalMediaPlaying,
+            final boolean preCallBtMusicPlaying,
+            final boolean phoneLinkFg) {
+        if (destroyed) return;
+        bgExec.execute(() -> {
+            // 1. Jancar ivi-services IAudio unmute + restore master volume if muted/ducked by BT HFP call
+            if (isJancarPlatform()) {
+                IBinder ja = jancarAudioBinder;
+                if (ja != null && ja.isBinderAlive()) {
+                    if (!jancarMuted) {
+                        jancarSetAudioParam(ja, JANCAR_PARAM_MUTE, 0);
+                        jancarSetAudioParam(ja, JANCAR_PARAM_MUTE_SECONDARY, 0);
+                        jancarSetAudioParam(ja, JANCAR_PARAM_CAR_AMP_MUTE, 0);
+                        int cur = readLiveJancarVolume(ja);
+                        if (cur == 0 && jancarLastNonZeroVol > 0) {
+                            jancarSetAudioParam(ja, JANCAR_PARAM_VOLUME_MASTER, jancarLastNonZeroVol);
+                        }
+                    }
+                }
+                if (EditionConfig.IS_CAR_STEREO && !preCallLocalMediaPlaying && preCallBtMusicPlaying && !phoneLinkFg) {
+                    BtAudioKeepAliveService.pokeHeadlessPostCallRecovery(appCtx, true);
+                }
+                return;
+            }
+
+            // 2. NWD K2401 / K4811 / K2501: unmute BT Music (TX #39), restore MCU volume if zeroed, re-claim BT Music if playing
+            if (isNwdPlatform()) {
+                IBinder bt = nwdBtBinder;
+                if (bt != null && bt.isBinderAlive()) {
+                    nwdBtSetMusicMute(bt, false);
+                    if (!preCallLocalMediaPlaying && preCallBtMusicPlaying && !phoneLinkFg) {
+                        claimNwdBtMusicSource();
+                    }
+                }
+                IBinder setting = nwdSettingBinder;
+                if (setting != null && setting.isBinderAlive() && nwdVol > 0) {
+                    int live = nwdSettingGetAudioParam(setting, NWD_AUDIO_VOLUME);
+                    if (live == 0) {
+                        nwdSettingSetAudioParam(setting, NWD_AUDIO_VOLUME, nwdVol);
+                    }
+                }
+                return;
+            }
+
+            // 3. All other Android Car Stereos (Alpha Finnix T7 2K / MTK / Topway TS / FYT SYU / XYAuto / GOCSDK / QF / MTC):
+            //    Pure headless A2DP channel unmute + keep-alive poke ONLY when no local streaming app was playing
+            //    (protects Spotify / YouTube Music / SmartTube / CarPlay / Android Auto while recovering UART BT A2DP!)
+            if (EditionConfig.IS_CAR_STEREO && !phoneLinkFg && !preCallLocalMediaPlaying) {
+                BtAudioKeepAliveService.pokeHeadlessPostCallRecovery(appCtx, true);
+                try {
+                    appCtx.sendBroadcast(new Intent("net.easyconn.a2dp.acquire"));
+                    if (platform == Platform.FYT_SYU) {
+                        appCtx.sendBroadcast(new Intent("com.syu.bt.music.unmute"));
+                    } else if (platform == Platform.TOPWAY_TS) {
+                        appCtx.sendBroadcast(new Intent("com.ts.bt.music.unmute"));
+                    } else if (platform == Platform.XYAUTO) {
+                        appCtx.sendBroadcast(new Intent("com.xyauto.bt.a2dp.open"));
+                    } else if (platform == Platform.QF) {
+                        appCtx.sendBroadcast(new Intent("com.qf.bt.music.unmute"));
+                    } else if (isPkgInstalled(appCtx.getPackageManager(), "com.goodocom.gocsdk")
+                            || isPkgInstalled(appCtx.getPackageManager(), "com.goodocom.gocsdkfinal")) {
+                        appCtx.sendBroadcast(new Intent("com.goodocom.gocsdk.music.unmute"));
+                    }
+                } catch (Throwable ignored) {}
+            }
+        });
+    }
+
+    /** Cleanly resumes Bluetooth A2DP playback after call end ONLY if BT music was playing before the call. */
+    public void resumeBtAudioAfterCall() {
+        if (destroyed) return;
+        bgExec.execute(() -> {
+            IBinder bt = nwdBtBinder;
+            if (bt != null && bt.isBinderAlive()) {
+                claimNwdBtMusicSource();
+                nwdBtSetMusicMute(bt, false);
+                nwdBtPlayControl(bt, NWD_BT_CMD_PLAY);
+                return;
+            }
+            sendOemMediaControl(NativeBridge.ACTION_MEDIA_PLAY_PAUSE);
+        });
+    }
+
+    public boolean isCarBtMusicCurrentlyPlaying() {
+        return oemMediaPlaying;
+    }
+
     private void claimNwdBtMusicSource() {
         try {
             Intent in = new Intent(ACTION_NWD_APP_IN_OUT);

@@ -2742,7 +2742,7 @@ mod tests {
         assert!(!engine.config.live_wp_enabled);
         assert_eq!(engine.config.live_wp_source, 1);
         assert_eq!(engine.config.live_wp_res, 0);
-        assert_eq!(engine.ota.current_version, "1.3.H12");
+        assert_eq!(engine.ota.current_version, "1.3.H13");
 
         // Low-RAM profile (<= 1200MB) defaults auto FPS to 30
         engine.update_live_wallpaper_hardware(true, "Low-RAM (1.0GB) | Max HW: 1080p".to_string(), false, false);

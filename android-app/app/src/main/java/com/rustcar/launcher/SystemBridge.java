@@ -179,6 +179,7 @@ public final class SystemBridge {
 
     private final AudioManager audioManager;
     private final CarStereoBridge carStereoBridge;
+    private final CallAudioRecoveryManager callAudioRecovery;
     private final LocalDeviceTelemetry localTelemetry;
     private final OverVolumeController overVolume;
     private final GitHubOtaUpdater otaUpdater;
@@ -255,6 +256,8 @@ public final class SystemBridge {
     private BassBoost bassBoost;
     private Virtualizer virtualizer;
     private volatile boolean eqEnabled = false;
+    private volatile boolean eqSuspendedForCall = false;
+    private volatile String lastAppliedEqCsv = "";
     private volatile String lastMediaSourcePkg = "";
 
     private static final long CAR_BT_KEEPALIVE_MS = 15_000L;
@@ -933,6 +936,83 @@ public final class SystemBridge {
                             listener.onSystemStateUpdated();
                         }));
 
+        this.callAudioRecovery = new CallAudioRecoveryManager(
+                this.appCtx,
+                this.audioManager,
+                this.bgExec,
+                this.mainHandler,
+                new CallAudioRecoveryManager.Callback() {
+                    @Override
+                    public boolean isLocalMediaPlaying() {
+                        return activeMediaController != null && isStatePlaying(activeMediaController.getPlaybackState());
+                    }
+
+                    @Override
+                    public boolean isCarBtMusicPlaying() {
+                        return carStereoBridge.isCarBtMusicCurrentlyPlaying();
+                    }
+
+                    @Override
+                    public boolean isPhoneLinkForeground() {
+                        return phoneLinkFgFlag;
+                    }
+
+                    @Override
+                    public void onCallStartedSuspendAudioEffects() {
+                        // Release session-0 DynamicsProcessing / Equalizer / BassBoost / Virtualizer cleanly
+                        // before AudioFlinger routes into HFP/VOICE_CALL so they NEVER lock attenuated/silent!
+                        if (eqEnabled) {
+                            eqSuspendedForCall = true;
+                            releaseAudioEffects();
+                        }
+                        if (overVolume != null) {
+                            overVolume.resetBoostForSafety(eq13Engine);
+                        }
+                    }
+
+                    @Override
+                    public void onCallEndedRestoreAudioEffects() {
+                        eqSuspendedForCall = false;
+                        // Always tear down any potentially stale session-0 effect handle before rebuilding fresh
+                        releaseAudioEffects();
+                        if (eqEnabled && !lastAppliedEqCsv.isEmpty()) {
+                            applyEqParams(lastAppliedEqCsv);
+                        }
+                    }
+
+                    @Override
+                    public void onCallEndedRecoverCarHardware(
+                            boolean preCallLocalMediaPlaying,
+                            boolean preCallBtMusicPlaying,
+                            boolean phoneLinkFg) {
+                        carStereoBridge.recoverAudioAfterCall(
+                                preCallLocalMediaPlaying, preCallBtMusicPlaying, phoneLinkFg);
+                    }
+
+                    @Override
+                    public void onCallEndedResumePlaybackIfStillPaused(
+                            boolean preCallLocalMediaPlaying,
+                            boolean preCallBtMusicPlaying) {
+                        refreshMediaController();
+                        if (preCallLocalMediaPlaying && activeMediaController != null) {
+                            try {
+                                if (!isStatePlaying(activeMediaController.getPlaybackState())) {
+                                    activeMediaController.getTransportControls().play();
+                                    return;
+                                }
+                            } catch (Throwable ignored) {}
+                        }
+                        if (preCallBtMusicPlaying && !phoneLinkFgFlag) {
+                            carStereoBridge.resumeBtAudioAfterCall();
+                        }
+                    }
+
+                    @Override
+                    public void onPostCallSyncVolume() {
+                        syncVolumeToRust(true);
+                    }
+                });
+
         loadRecentAppsMru();
         CarAccessibilityService.setConnectionListener(() -> {
             nativeRecentsConfirmedUnavailable = false;
@@ -1012,6 +1092,8 @@ public final class SystemBridge {
         registerBluetoothTelemetryReceiver();
         registerWifiTrackers();
         initBluetoothProfiles();
+        callAudioRecovery.start();
+        CarNotificationListener.setCallCallback(callAudioRecovery::onCallNotifStateChanged);
         if (EditionConfig.IS_CAR_STEREO) {
             carStereoBridge.start();
             BtAudioKeepAliveService.updateLauncherState(true, localNonBtPlayingFlag, false);
@@ -1031,6 +1113,7 @@ public final class SystemBridge {
         refreshBluetoothAsync();
         refreshWifiAsync();
         refreshLastCallAsync();
+        callAudioRecovery.onLauncherResumed(phoneLinkFgFlag);
         startLocationUpdates();
         startWeatherSync(true);
         syncVolumeToRust(false);
@@ -1070,6 +1153,7 @@ public final class SystemBridge {
         refreshBluetoothAsync();
         refreshWifiAsync();
         refreshLastCallAsync();
+        callAudioRecovery.onLauncherResumed(phoneLinkFgFlag);
         if (isDeviceScreenInteractive()) {
             weatherSyncAllowed = true;
             startLocationUpdates();
@@ -1244,6 +1328,8 @@ public final class SystemBridge {
         mainHandler.removeCallbacks(otaAutoCheckRunnable);
         mainHandler.removeCallbacks(carBtKeepaliveRunnable);
         otaUpdater.destroy();
+        CarNotificationListener.setCallCallback(null);
+        callAudioRecovery.destroy();
         if (localTelemetry != null) {
             localTelemetry.stop();
         }
@@ -2326,6 +2412,7 @@ public final class SystemBridge {
 
     public void applyEqParams(String csv) {
         if (csv == null || csv.isEmpty()) return;
+        lastAppliedEqCsv = csv;
         String[] parts = csv.split(",");
         if (parts.length < 7) return;
         try {
@@ -2343,6 +2430,7 @@ public final class SystemBridge {
             // hardware/software DSP frequency curves pass through 100% untouched with ZERO drop or clipping!
             if (!wantEnabled) {
                 eqEnabled = false;
+                eqSuspendedForCall = false;
                 releaseAudioEffects();
                 if (overVolume != null) {
                     overVolume.setEqHelper(null);
@@ -2351,6 +2439,10 @@ public final class SystemBridge {
             }
 
             eqEnabled = true;
+            // While an incoming/outgoing call is active, defer session-0 AudioEffect creation until hangup!
+            if (eqSuspendedForCall) {
+                return;
+            }
             ensureAudioEffectsCreated();
 
             float[] gainsDb = new float[13];
@@ -3133,6 +3225,9 @@ public final class SystemBridge {
     }
 
     public void mediaControl(int action) {
+        if (action == NativeBridge.ACTION_MEDIA_PLAY_PAUSE) {
+            callAudioRecovery.ensureAudioPathHealthyBeforePlay(phoneLinkFgFlag);
+        }
         boolean mcPlaying = activeMediaController != null
                 && isStatePlaying(activeMediaController.getPlaybackState());
         boolean btAvailable = carStereoBridge.isBtAudioAvailable();

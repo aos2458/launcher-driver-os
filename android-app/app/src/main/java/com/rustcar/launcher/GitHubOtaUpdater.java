@@ -119,7 +119,7 @@ public final class GitHubOtaUpdater {
         this.appCtx = context.getApplicationContext();
         this.listener = listener;
         int code = 1;
-        String verName = EditionConfig.IS_CAR_STEREO ? "1.3.H12" : "1.3.H10";
+        String verName = "1.3.H13";
         try {
             PackageInfo pi = appCtx.getPackageManager().getPackageInfo(appCtx.getPackageName(), 0);
             if (pi != null) {

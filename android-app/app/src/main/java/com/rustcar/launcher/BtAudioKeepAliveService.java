@@ -418,6 +418,18 @@ public final class BtAudioKeepAliveService extends Service {
         }
     }
 
+    /**
+     * Pure headless post-call audio channel recovery (Layer 1 service bind + Layer 2 hardware A2DP
+     * unmute/acquire ONLY — NEVER launches any Activity and NEVER spawns floating dialer overlays!).
+     */
+    public static void pokeHeadlessPostCallRecovery(Context ctx, boolean forceA2dpClaim) {
+        if (!EditionConfig.IS_CAR_STEREO || ctx == null) return;
+        BtAudioKeepAliveService inst = sInstance;
+        if (inst != null) {
+            inst.ensureBackgroundBtAudioReady(false, forceA2dpClaim);
+        }
+    }
+
     public static String getDiagSummary(Context ctx) {
         boolean en = isKeepBtAudioBgEnabled(ctx);
         BtAudioKeepAliveService inst = sInstance;
@@ -831,7 +843,7 @@ public final class BtAudioKeepAliveService extends Service {
             }
         }
 
-        // 3. Verified non-intrusive OEM A2DP acquire broadcasts (Topway TsMainUI, MTK/XYAuto/FYT/EasyConn)
+        // 3. Verified non-intrusive OEM A2DP acquire & unmute broadcasts (Topway TsMainUI, MTK/XYAuto/FYT/QF/GOCSDK)
         if (!isNwdDevice()) {
             try {
                 sendBroadcast(new Intent("net.easyconn.a2dp.acquire"));
@@ -841,6 +853,15 @@ public final class BtAudioKeepAliveService extends Service {
                     }
                     if (isPkgInstalled("com.xyauto.bt") || isPkgInstalled("com.xyauto.btmusic")) {
                         sendBroadcast(new Intent("com.xyauto.bt.a2dp.open"));
+                    }
+                    if (isPkgInstalled("com.ts.bt") || isPkgInstalled("com.ts.MainUI")) {
+                        sendBroadcast(new Intent("com.ts.bt.music.unmute"));
+                    }
+                    if (isPkgInstalled("com.qf.bt") || isPkgInstalled("com.qf.btmusic")) {
+                        sendBroadcast(new Intent("com.qf.bt.music.unmute"));
+                    }
+                    if (isPkgInstalled("com.goodocom.gocsdk") || isPkgInstalled("com.goodocom.gocsdkfinal")) {
+                        sendBroadcast(new Intent("com.goodocom.gocsdk.music.unmute"));
                     }
                 }
             } catch (Throwable ignored) {}
