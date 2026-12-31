@@ -79,8 +79,8 @@ for entry in "${ARTIFACTS[@]}"; do
         if [[ -f "$work/classes.jar" ]]; then
             cp "$work/classes.jar" "${JAR_DIR}/${artifact}-${version}.jar"
         fi
-        # Compile AAR resources if non-empty
-        if [[ -d "$work/res" ]] && find "$work/res" -type f | grep -q .; then
+        # Compile AAR resources if non-empty (avoid find | grep -q SIGPIPE under pipefail!)
+        if [[ -d "$work/res" && -n "$(find "$work/res" -type f -print -quit)" ]]; then
             echo "==> Compiling resources for ${artifact}:${version}..."
             "$AAPT2" compile --dir "$work/res" -o "${ZIP_DIR}/${artifact}.zip"
         fi
