@@ -97,6 +97,9 @@ pub mod action_kind {
     pub const SET_LIVE_WALLPAPER: i32 = 28;
     pub const PICK_LIVE_VIDEO: i32 = 29;
     pub const SET_KEEP_BT_AUDIO_BG: i32 = 30;
+    pub const LAUNCH_MAP_ZOOM: i32 = 31;
+    pub const RESET_TRIP_ODOMETER: i32 = 32;
+    pub const MAP_CONTROL: i32 = 33;
 }
 
 pub mod ota_status {
@@ -123,9 +126,9 @@ impl Default for OtaState {
         Self {
             status: ota_status::IDLE,
             progress: 0,
-            current_version: "1.3.H16".to_string(),
+            current_version: "beta".to_string(),
             latest_version: String::new(),
-            message: "GitHub OTA · Tap to check".to_string(),
+            message: "Beta Preview · Manual OTA".to_string(),
         }
     }
 }
@@ -319,6 +322,15 @@ impl Default for GpsState {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct NavBannerState {
+    pub active: bool,
+    pub instruction: String,
+    pub distance: String,
+    pub eta: String,
+    pub pkg: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DragMode {
     None,
@@ -363,6 +375,9 @@ pub mod settings_id {
     pub const CYCLE_LIVE_WP_FPS: i32 = 213;
     pub const CYCLE_LIVE_WP_RES: i32 = 214;
     pub const TOGGLE_KEEP_BT_AUDIO_BG: i32 = 215;
+    pub const RIGHT_WIDGET_BT_CALL: i32 = 220;
+    pub const RIGHT_WIDGET_GPS_TRIP: i32 = 221;
+    pub const RIGHT_WIDGET_MINI_MAP: i32 = 222;
 
     pub const EDIT_HOME_GRID: i32 = 300;
     pub const EDIT_PAGE3_GRID: i32 = 301;
@@ -406,6 +421,8 @@ pub struct LauncherEngine {
     pub wifi: WifiState,
     pub last_call: CallState,
     pub gps: GpsState,
+    pub nav: NavBannerState,
+    pub map_zoom_level: i32,
     pub ota: OtaState,
     pub local_device_telemetry: bool,
     pub dsp_detected: bool,
@@ -467,6 +484,8 @@ impl LauncherEngine {
             wifi: WifiState::default(),
             last_call: CallState::default(),
             gps: GpsState::default(),
+            nav: NavBannerState::default(),
+            map_zoom_level: 16,
             ota: OtaState::default(),
             local_device_telemetry: false,
             dsp_detected: false,
@@ -1237,24 +1256,49 @@ impl LauncherEngine {
             return;
         }
 
-        // Right Status Cards (Expanded Weather, Bluetooth, Recent Call)
+        // Right Status Cards: Top is always Weather; Lower half adapts to `right_widget_mode` (0=BT/Call, 1=GPS/Trip, 2=Mini Map)
         if self.layout.info_weather_card.contains(x, y) {
             self.show_toast("Refreshing weather...");
             self.push_action(action_kind::REFRESH_WEATHER, String::new());
             return;
         }
-        if self.layout.info_bt_card.contains(x, y) {
-            self.push_action(action_kind::OPEN_BLUETOOTH, self.config.bt_phone_package.clone());
-            return;
-        }
-        if self.layout.info_call_card.contains(x, y) || self.layout.info_call_btn.contains(x, y) {
-            let target_phone = if !self.config.bt_phone_package.is_empty() {
-                self.config.bt_phone_package.clone()
-            } else {
-                self.config.phone_package.clone()
-            };
-            self.push_action(action_kind::LAUNCH_PHONE, target_phone);
-            return;
+        match self.config.right_widget_mode {
+            1 => {
+                if self.layout.trip_reset_btn.contains(x, y) {
+                    self.reset_trip_odometer();
+                    return;
+                }
+                if self.layout.info_merged_card.contains(x, y) {
+                    self.pager.snap_to(2);
+                    return;
+                }
+            }
+            2 => {
+                if self.layout.mini_map_fullscreen_btn.contains(x, y)
+                    || self.layout.info_merged_card.contains(x, y)
+                {
+                    self.push_action(
+                        action_kind::LAUNCH_MAP_ZOOM,
+                        format!("mini|{}", self.config.map_package),
+                    );
+                    return;
+                }
+            }
+            _ => {
+                if self.layout.info_bt_card.contains(x, y) {
+                    self.push_action(action_kind::OPEN_BLUETOOTH, self.config.bt_phone_package.clone());
+                    return;
+                }
+                if self.layout.info_call_card.contains(x, y) || self.layout.info_call_btn.contains(x, y) {
+                    let target_phone = if !self.config.bt_phone_package.is_empty() {
+                        self.config.bt_phone_package.clone()
+                    } else {
+                        self.config.phone_package.clone()
+                    };
+                    self.push_action(action_kind::LAUNCH_PHONE, target_phone);
+                    return;
+                }
+            }
         }
 
         // Fixed 7-Slot Home Dock
@@ -1392,6 +1436,46 @@ impl LauncherEngine {
     }
 
     fn handle_page3_tap(&mut self, x: f32, y: f32) {
+        if self.layout.page3_map_fullscreen_btn.contains(x, y) {
+            self.push_action(
+                action_kind::LAUNCH_MAP_ZOOM,
+                format!("page3|{}", self.config.map_package),
+            );
+            return;
+        }
+        if self.layout.page3_map_recenter_btn.contains(x, y) {
+            self.map_zoom_level = 16;
+            self.push_action(action_kind::MAP_CONTROL, "recenter".to_string());
+            self.show_toast("Map recentered to GPS");
+            return;
+        }
+        if self.layout.page3_map_zoom_in_btn.contains(x, y) {
+            self.map_zoom_level = (self.map_zoom_level + 1).clamp(11, 18);
+            self.push_action(action_kind::MAP_CONTROL, format!("zoom|{}", self.map_zoom_level));
+            return;
+        }
+        if self.layout.page3_map_zoom_out_btn.contains(x, y) {
+            self.map_zoom_level = (self.map_zoom_level - 1).clamp(11, 18);
+            self.push_action(action_kind::MAP_CONTROL, format!("zoom|{}", self.map_zoom_level));
+            return;
+        }
+        if self.layout.page3_nav_btn.contains(x, y) {
+            self.push_action(
+                action_kind::LAUNCH_MAP_ZOOM,
+                format!("page3_nav|{}", self.config.map_package),
+            );
+            return;
+        }
+        if self.layout.page3_loc_btn.contains(x, y) {
+            self.map_zoom_level = 16;
+            self.push_action(action_kind::MAP_CONTROL, "recenter".to_string());
+            self.show_toast("Centered on current location");
+            return;
+        }
+        if self.layout.page3_trip_reset_btn.contains(x, y) {
+            self.reset_trip_odometer();
+            return;
+        }
         if self.layout.map_launch_btn.contains(x, y) {
             self.push_action(action_kind::LAUNCH_MAP, self.config.map_package.clone());
             return;
@@ -1678,17 +1762,19 @@ impl LauncherEngine {
                 y += ota_h_0;
             }
             1 => {
-                // === TAB 1: DISPLAY (Appearance & Wallpaper + Custom Gallery + Video Live Wallpaper + 2x4 Display & System) ===
-                let wp_h_1 = h * 0.158;
-                let sw_h_1 = h * 0.058;
-                let gap_y_1 = (h * 0.015).max(5.0);
+                // === TAB 1: DISPLAY (Wallpapers + Custom Gallery + Home Right Widget 3 Modes + Video Live Wallpaper + 2x4 Display & System) ===
+                let sec1_hdr_1 = h * 0.038;
+                let wp_h_1 = h * 0.140;
+                let sw_h_1 = h * 0.054;
+                let gap_y_1 = (h * 0.012).max(4.0);
                 let gal_h_1 = h * 0.118;
-                let sec_gap_1 = h * 0.024;
-                let sec_hdr_1 = h * 0.042;
-                let lw_h_1 = h * 0.108;
-                let row_h_1 = h * 0.105;
+                let sec_gap_1 = h * 0.018;
+                let sec_hdr_1 = h * 0.038;
+                let rw_h_1 = h * 0.102;
+                let lw_h_1 = h * 0.098;
+                let row_h_1 = h * 0.095;
 
-                y += sec1_hdr;
+                y += sec1_hdr_1;
                 let card_w = (c.w - gap_x * 5.0) / 6.0;
                 let bg_ids = [
                     settings_id::BG_BLACK,
@@ -1721,7 +1807,25 @@ impl LauncherEngine {
                 });
                 y += gal_h_1 + sec_gap_1 + sec_hdr_1;
 
-                // Section 2: Video Live Wallpaper (Master Toggle, Video Picker, Resolution Auto..4K, FPS 30/60)
+                // Section 2: Home Right Widget Style (3 selectable cards: BT & Call / GPS & Trip / Mini Map)
+                let rw_gap = (c.w * 0.012).max(7.0);
+                let rw_w = (c.w - rw_gap * 2.0) / 3.0;
+                let rw_ids = [
+                    settings_id::RIGHT_WIDGET_BT_CALL,
+                    settings_id::RIGHT_WIDGET_GPS_TRIP,
+                    settings_id::RIGHT_WIDGET_MINI_MAP,
+                ];
+                for (i, &id) in rw_ids.iter().enumerate() {
+                    let rx = c.x + i as f32 * (rw_w + rw_gap);
+                    let w_i = if i == 2 { (c.right() - rx).max(80.0) } else { rw_w };
+                    items.push(SettingsHitItem {
+                        id,
+                        rect: Rect::new(rx, y, w_i, rw_h_1),
+                    });
+                }
+                y += rw_h_1 + sec_gap_1 + sec_hdr_1;
+
+                // Section 3: Video Live Wallpaper (Master Toggle, Video Picker, Resolution Auto..4K, FPS 30/60)
                 let lw_gap = (c.w * 0.012).max(7.0);
                 let lw_avail = c.w - lw_gap * 3.0;
                 let lw_weights = [0.34_f32, 0.24, 0.22, 0.20];
@@ -1746,7 +1850,7 @@ impl LauncherEngine {
                 }
                 y += lw_h_1 + sec_gap_1 + sec_hdr_1;
 
-                // Section 3: Display & System (2 rows x 4 proportional columns)
+                // Section 4: Display & System (2 rows x 4 proportional columns)
                 let d_gap = (c.w * 0.0116).max(7.0);
                 let d_avail = c.w - d_gap * 3.0;
                 let d_weights = [0.276_f32, 0.244, 0.238, 0.242];
@@ -2346,6 +2450,21 @@ impl LauncherEngine {
                     "BT Audio Background Keep-Alive: OFF"
                 });
             }
+            settings_id::RIGHT_WIDGET_BT_CALL => {
+                self.config.right_widget_mode = 0;
+                self.save_config();
+                self.show_toast("Right Widget: BT & Recent Call");
+            }
+            settings_id::RIGHT_WIDGET_GPS_TRIP => {
+                self.config.right_widget_mode = 1;
+                self.save_config();
+                self.show_toast("Right Widget: GPS Speed & Trip");
+            }
+            settings_id::RIGHT_WIDGET_MINI_MAP => {
+                self.config.right_widget_mode = 2;
+                self.save_config();
+                self.show_toast("Right Widget: Mini Live Map");
+            }
             settings_id::PICK_MAP_APP => {
                 self.open_overlay(Overlay::AppPicker(PickerTarget::MapApp));
             }
@@ -2472,6 +2591,8 @@ impl LauncherEngine {
                 self.config.live_wp_source = 1;
                 self.config.live_wp_fps = 0;
                 self.config.live_wp_res = 0;
+                self.config.right_widget_mode = 0;
+                self.config.trip_distance_m = 0.0;
                 self.live_wp_trim_fallback = false;
                 self.config.use_24h = true;
                 self.config.use_celsius = true;
@@ -2493,6 +2614,7 @@ impl LauncherEngine {
                 self.emit_apply_eq();
                 self.push_action(action_kind::SET_AUTO_OTA, "1".to_string());
                 self.push_action(action_kind::SET_KEEP_BT_AUDIO_BG, "1".to_string());
+                self.push_action(action_kind::RESET_TRIP_ODOMETER, String::new());
                 self.emit_live_wallpaper_state();
                 if self.local_device_telemetry {
                     self.push_action(action_kind::SET_OVER_VOLUME_MAX, eff.to_string());
@@ -2889,6 +3011,41 @@ impl LauncherEngine {
                 "Update v{} available in Settings",
                 self.ota.latest_version
             ));
+        }
+    }
+
+    pub fn reset_trip_odometer(&mut self) {
+        self.config.trip_distance_m = 0.0;
+        self.save_config();
+        self.push_action(action_kind::RESET_TRIP_ODOMETER, String::new());
+        self.show_toast("Trip reset to 0.0 km");
+    }
+
+    pub fn update_trip_distance_m(&mut self, trip_meters: f64) {
+        if trip_meters.is_finite() && trip_meters >= 0.0 {
+            self.config.trip_distance_m = trip_meters.min(999_999_000.0);
+        }
+    }
+
+    pub fn update_nav_banner(
+        &mut self,
+        active: bool,
+        instruction: String,
+        distance: String,
+        eta: String,
+        pkg: String,
+    ) {
+        self.nav.active = active;
+        if active {
+            self.nav.instruction = instruction.trim().to_string();
+            self.nav.distance = distance.trim().to_string();
+            self.nav.eta = eta.trim().to_string();
+            self.nav.pkg = pkg.trim().to_string();
+        } else {
+            self.nav.instruction.clear();
+            self.nav.distance.clear();
+            self.nav.eta.clear();
+            self.nav.pkg.clear();
         }
     }
 

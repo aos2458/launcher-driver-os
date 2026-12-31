@@ -45,9 +45,12 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
     private LauncherView launcherView;
     private RecentAppsOverlay recentAppsOverlay;
     private LiveWallpaperHost liveWallpaperHost;
+    private LiveMapTileRenderer liveMapTileRenderer;
     private WallpaperProfileManager.Profile wallpaperProfile;
     private int liveWallpaperResPreset = WallpaperProfileManager.RES_AUTO;
     private SystemBridge systemBridge;
+    private android.graphics.RectF pendingMapZoomReturnRect;
+    private int pendingMapZoomReturnPage = -1;
     private AlertDialog videoProgressDialog;
     private AlertDialog videoWarningDialog;
     private ProgressBar videoProgressBar;
@@ -135,6 +138,12 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
 
         launcherView = new LauncherView(this, systemBridge, this::dispatchRustAction);
         launcherView.setBackgroundColor(Color.TRANSPARENT);
+        liveMapTileRenderer = new LiveMapTileRenderer(this, () -> {
+            if (launcherView != null) {
+                launcherView.invalidate();
+            }
+        });
+        launcherView.setLiveMapTileRenderer(liveMapTileRenderer);
 
         recentAppsOverlay = new RecentAppsOverlay(this, systemBridge, new RecentAppsOverlay.HostCallback() {
             @Override
@@ -222,6 +231,12 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         if (recentAppsOverlay != null && recentAppsOverlay.isOpen()) {
             recentAppsOverlay.hide(false);
         }
+        // If user pressed hardware Home from a Fullscreen Map opened on Page 3, clear Page 3 zoom-out
+        // (while keeping Mode 3 Mini Map zoom-out intact on Page 1!)
+        if (pendingMapZoomReturnPage != 0) {
+            pendingMapZoomReturnRect = null;
+            pendingMapZoomReturnPage = -1;
+        }
         // Pressing hardware Home button or waking from ACC returns smoothly to Page 1!
         NativeBridge.nativeOnHomePressed();
         if (launcherView != null) {
@@ -241,6 +256,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         if (liveWallpaperHost != null) {
             liveWallpaperHost.onHostResume();
         }
+        if (liveMapTileRenderer != null) {
+            liveMapTileRenderer.onHostResume();
+        }
         if (systemBridge != null) {
             systemBridge.resume();
             systemBridge.onActivityResumedOta(this);
@@ -250,6 +268,19 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         if (launcherView != null) {
             launcherView.drainRustActions();
             launcherView.syncFromRust();
+            if (pendingMapZoomReturnRect != null) {
+                android.graphics.RectF retRect = pendingMapZoomReturnRect;
+                int retPage = pendingMapZoomReturnPage;
+                pendingMapZoomReturnRect = null;
+                pendingMapZoomReturnPage = -1;
+                if (launcherView.getCurrentPage() == retPage) {
+                    launcherView.startMapZoomOut(retRect);
+                } else {
+                    launcherView.cancelMapZoomAnimation();
+                }
+            } else {
+                launcherView.cancelMapZoomAnimation();
+            }
             launcherView.invalidate();
         }
     }
@@ -260,6 +291,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         handler.removeCallbacks(clockTicker);
         if (liveWallpaperHost != null) {
             liveWallpaperHost.onHostPause();
+        }
+        if (liveMapTileRenderer != null) {
+            liveMapTileRenderer.onHostPause();
         }
         if (systemBridge != null) {
             systemBridge.pause();
@@ -282,6 +316,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
                 || level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE)) {
             liveWallpaperHost.enterLowMemoryFallback();
         }
+        if (liveMapTileRenderer != null && level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            liveMapTileRenderer.onTrimMemory();
+        }
     }
 
     @Override
@@ -295,6 +332,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         unregisterSystemReceivers();
         if (liveWallpaperHost != null) {
             liveWallpaperHost.onHostDestroy();
+        }
+        if (liveMapTileRenderer != null) {
+            liveMapTileRenderer.release();
         }
         if (systemBridge != null) {
             systemBridge.destroy();
@@ -731,7 +771,35 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
                 systemBridge.launchDspApp(arg);
                 break;
             case NativeBridge.ACTION_LAUNCH_MAP:
-                systemBridge.launchMapApp(arg);
+                if (launcherView != null && launcherView.getCurrentPage() == 2) {
+                    launchMapWithSmoothZoom("page3", arg, false);
+                } else {
+                    systemBridge.launchMapApp(arg);
+                }
+                break;
+            case NativeBridge.ACTION_LAUNCH_MAP_ZOOM: {
+                String srcTag = "page3";
+                String mapPkg = arg != null ? arg : "";
+                int sep = mapPkg.indexOf('|');
+                if (sep > 0) {
+                    srcTag = mapPkg.substring(0, sep);
+                    mapPkg = mapPkg.substring(sep + 1);
+                }
+                boolean navMode = "page3_nav".equals(srcTag);
+                if (navMode) srcTag = "page3";
+                launchMapWithSmoothZoom(srcTag, mapPkg, navMode);
+                break;
+            }
+            case NativeBridge.ACTION_RESET_TRIP_ODOMETER:
+                systemBridge.resetTripOdometer();
+                break;
+            case NativeBridge.ACTION_MAP_CONTROL:
+                if ("recenter".equals(arg)) {
+                    systemBridge.startLocationUpdates();
+                }
+                if (launcherView != null) {
+                    launcherView.invalidate();
+                }
                 break;
             case NativeBridge.ACTION_LAUNCH_VOICE:
                 systemBridge.launchVoice(arg);
@@ -826,6 +894,26 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             default:
                 break;
         }
+    }
+
+    private void launchMapWithSmoothZoom(final String sourceTag, final String mapPkg, final boolean navMode) {
+        if (systemBridge == null) return;
+        if (launcherView == null) {
+            systemBridge.launchMapApp(mapPkg);
+            return;
+        }
+        final android.graphics.RectF srcRect = launcherView.getMapZoomSourceRect(sourceTag);
+        if (srcRect == null || srcRect.width() < 24f || srcRect.height() < 24f) {
+            systemBridge.launchMapApp(mapPkg);
+            return;
+        }
+        pendingMapZoomReturnRect = new android.graphics.RectF(srcRect);
+        pendingMapZoomReturnPage = "mini".equals(sourceTag) ? 0 : 2;
+        launcherView.startMapZoomIn(srcRect, () -> {
+            if (!isFinishing() && !isDestroyed() && systemBridge != null) {
+                systemBridge.launchMapAppWithZoom(MainActivity.this, mapPkg, srcRect, navMode);
+            }
+        });
     }
 
     private void applyLiveWallpaperAction(String arg) {

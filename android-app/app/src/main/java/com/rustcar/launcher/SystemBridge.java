@@ -506,6 +506,21 @@ public final class SystemBridge {
     private volatile boolean displayBlackout = false;
     private volatile boolean powerReceiverRegistered = false;
 
+    // Persisted GPS Trip Odometer + Live Navigation Banner state (Beta)
+    private static final String PREFS_TRIP = "driveos_trip_prefs";
+    private static final String KEY_TRIP_METERS = "trip_distance_m";
+    private volatile double tripDistanceMeters = 0.0;
+    private volatile double lastSavedTripMeters = 0.0;
+    private volatile long lastTripSaveMs = 0L;
+    private volatile double prevTripLat = Double.NaN;
+    private volatile double prevTripLon = Double.NaN;
+    private volatile long prevTripFixMs = 0L;
+    private final float[] tripDistBuf = new float[1];
+
+    private volatile String selectedMapPackage = "";
+    private volatile PendingIntent activeNavContentIntent = null;
+    private volatile String lastNavFingerprint = "";
+
     private final Runnable gpsSpeedZeroWatchdogRunnable = new Runnable() {
         @Override
         public void run() {
@@ -771,6 +786,33 @@ public final class SystemBridge {
                 mainHandler.removeCallbacks(gpsSpeedZeroWatchdogRunnable);
                 if (smoothedGpsSpeedKmh > 0f) {
                     mainHandler.postDelayed(gpsSpeedZeroWatchdogRunnable, GPS_ZERO_WATCHDOG_MS);
+                }
+
+                // Real GPS Trip Odometer accumulation (strictly gated on clean moving GPS fixes)
+                if (accuracy <= 35f && smoothedGpsSpeedKmh >= 2.5f) {
+                    if (!Double.isNaN(prevTripLat)) {
+                        long dtTrip = nowMono - prevTripFixMs;
+                        if (dtTrip >= 400L && dtTrip <= 10_000L) {
+                            Location.distanceBetween(prevTripLat, prevTripLon, lat, lon, tripDistBuf);
+                            float segM = Math.max(0f, tripDistBuf[0]);
+                            float impliedKmh = (segM / (dtTrip / 1000f)) * 3.6f;
+                            if (segM >= 2.0f && segM <= 500.0f && impliedKmh <= 260f) {
+                                tripDistanceMeters += segM;
+                                NativeBridge.nativeUpdateTripDistance((float) tripDistanceMeters);
+                                if ((tripDistanceMeters - lastSavedTripMeters) >= 100.0
+                                        || (nowMono - lastTripSaveMs) >= 15_000L) {
+                                    persistTripDistance(nowMono);
+                                }
+                            }
+                        }
+                    }
+                    prevTripLat = lat;
+                    prevTripLon = lon;
+                    prevTripFixMs = nowMono;
+                } else {
+                    prevTripLat = lat;
+                    prevTripLon = lon;
+                    prevTripFixMs = nowMono;
                 }
             }
 
@@ -1220,6 +1262,7 @@ public final class SystemBridge {
             mainHandler.removeCallbacks(mediaRefreshDebouncedRunnable);
             mainHandler.postDelayed(mediaRefreshDebouncedRunnable, 120L);
             refreshBluetoothAsync();
+            refreshNavNotification();
         }));
 
         this.otaUpdater = new GitHubOtaUpdater(this.appCtx, (st, prog, curVer, latVer, msg) ->
@@ -1351,9 +1394,90 @@ public final class SystemBridge {
                 });
 
         loadRecentAppsMru();
+        loadTripDistance();
         CarAccessibilityService.setConnectionListener(() -> {
             nativeRecentsConfirmedUnavailable = false;
         });
+    }
+
+    private void loadTripDistance() {
+        try {
+            SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_TRIP, Context.MODE_PRIVATE);
+            double saved = Double.longBitsToDouble(prefs.getLong(KEY_TRIP_METERS, Double.doubleToRawLongBits(0.0)));
+            if (!Double.isNaN(saved) && !Double.isInfinite(saved) && saved >= 0.0 && saved <= 999_999_000.0) {
+                tripDistanceMeters = saved;
+                lastSavedTripMeters = saved;
+            }
+        } catch (Throwable ignored) {
+            tripDistanceMeters = 0.0;
+        }
+        NativeBridge.nativeUpdateTripDistance((float) tripDistanceMeters);
+    }
+
+    private void persistTripDistance(long nowMono) {
+        lastSavedTripMeters = tripDistanceMeters;
+        lastTripSaveMs = nowMono;
+        try {
+            appCtx.getSharedPreferences(PREFS_TRIP, Context.MODE_PRIVATE)
+                    .edit()
+                    .putLong(KEY_TRIP_METERS, Double.doubleToRawLongBits(tripDistanceMeters))
+                    .apply();
+        } catch (Throwable ignored) {}
+    }
+
+    public void resetTripOdometer() {
+        tripDistanceMeters = 0.0;
+        prevTripLat = Double.NaN;
+        prevTripLon = Double.NaN;
+        prevTripFixMs = 0L;
+        persistTripDistance(SystemClock.elapsedRealtime());
+        NativeBridge.nativeUpdateTripDistance(0f);
+        listener.onSystemStateUpdated();
+    }
+
+    public double getLastLat() {
+        return lastLat;
+    }
+
+    public double getLastLon() {
+        return lastLon;
+    }
+
+    public boolean hasRealGpsFix() {
+        return hasGpsCoords;
+    }
+
+    public float getLastGpsBearing() {
+        return lastGpsBearing;
+    }
+
+    public void setKnownMapPackage(String mapPkg) {
+        String next = (mapPkg != null) ? mapPkg.trim() : "";
+        if (!next.equals(selectedMapPackage)) {
+            selectedMapPackage = next;
+            refreshNavNotification();
+        }
+    }
+
+    public void refreshNavNotification() {
+        CarNotificationListener.NavNotificationInfo nav =
+                CarNotificationListener.findActiveNavigationNotification(appCtx, selectedMapPackage);
+        if (nav != null) {
+            activeNavContentIntent = nav.contentIntent;
+            String fp = "1|" + nav.packageName + "|" + nav.instruction + "|" + nav.distance + "|" + nav.eta;
+            if (!fp.equals(lastNavFingerprint)) {
+                lastNavFingerprint = fp;
+                NativeBridge.nativeUpdateNavBanner(true, nav.instruction, nav.distance, nav.eta, nav.packageName);
+                listener.onSystemStateUpdated();
+            }
+        } else {
+            activeNavContentIntent = null;
+            if (!"0".equals(lastNavFingerprint)) {
+                lastNavFingerprint = "0";
+                NativeBridge.nativeUpdateNavBanner(false, "", "", "", "");
+                listener.onSystemStateUpdated();
+            }
+        }
     }
 
     public void setKnownBtPackages(String btPhonePkg, String btMusicPkg, String dockBtAudioPkg) {
@@ -1451,6 +1575,7 @@ public final class SystemBridge {
         refreshBluetoothAsync();
         refreshWifiAsync();
         refreshLastCallAsync();
+        refreshNavNotification();
         callAudioRecovery.onLauncherResumed(phoneLinkFgFlag);
         startLocationUpdates();
         startWeatherSync(true);
@@ -1500,6 +1625,7 @@ public final class SystemBridge {
         refreshBluetoothAsync();
         refreshWifiAsync();
         refreshLastCallAsync();
+        refreshNavNotification();
         callAudioRecovery.onLauncherResumed(phoneLinkFgFlag);
         if (isDeviceScreenInteractive()) {
             weatherSyncAllowed = true;
@@ -1558,6 +1684,9 @@ public final class SystemBridge {
 
     public void pause() {
         isResumed = false;
+        if (Math.abs(tripDistanceMeters - lastSavedTripMeters) >= 1.0) {
+            persistTripDistance(SystemClock.elapsedRealtime());
+        }
         mainHandler.removeCallbacks(mediaProgressTicker);
         mainHandler.removeCallbacks(artRetryRunnable);
         mainHandler.removeCallbacks(liveTelemetryTicker);
@@ -1674,6 +1803,9 @@ public final class SystemBridge {
 
     public void destroy() {
         isResumed = false;
+        if (Math.abs(tripDistanceMeters - lastSavedTripMeters) >= 1.0) {
+            persistTripDistance(SystemClock.elapsedRealtime());
+        }
         accWakeGuardUntilMs = 0L;
         mainHandler.removeCallbacks(mediaProgressTicker);
         mainHandler.removeCallbacks(artRetryRunnable);
@@ -2029,14 +2161,90 @@ public final class SystemBridge {
     }
 
     public boolean launchMapApp(String mapPkg) {
+        return launchMapAppWithZoom(null, mapPkg, null, false);
+    }
+
+    public boolean launchMapAppWithZoom(
+            android.app.Activity hostActivity,
+            String mapPkg,
+            android.graphics.RectF sourceRect,
+            boolean navMode) {
         clearAccWakeGuard();
-        if (mapPkg != null && !mapPkg.isEmpty() && launchPackage(mapPkg)) {
-            return true;
+
+        // If actively navigating in Google Maps / Waze and user tapped Navigate/Resume, re-enter live nav screen
+        if (navMode && activeNavContentIntent != null) {
+            if (sendPendingIntentSafe(activeNavContentIntent, true)) {
+                if (hostActivity != null) {
+                    try { hostActivity.overridePendingTransition(android.R.anim.fade_in, 0); } catch (Throwable ignored) {}
+                }
+                return true;
+            }
         }
+
+        Bundle launchOpts = null;
+        if (hostActivity != null && sourceRect != null && sourceRect.width() > 8f && sourceRect.height() > 8f) {
+            try {
+                android.view.View anchor = hostActivity.getWindow().getDecorView();
+                int sx = Math.max(0, Math.round(sourceRect.left));
+                int sy = Math.max(0, Math.round(sourceRect.top));
+                int sw = Math.max(1, Math.round(sourceRect.width()));
+                int sh = Math.max(1, Math.round(sourceRect.height()));
+                if (Build.VERSION.SDK_INT >= 23) {
+                    launchOpts = ActivityOptions.makeClipRevealAnimation(anchor, sx, sy, sw, sh).toBundle();
+                } else {
+                    launchOpts = ActivityOptions.makeScaleUpAnimation(anchor, sx, sy, sw, sh).toBundle();
+                }
+            } catch (Throwable ignored) {
+                launchOpts = null;
+            }
+        }
+
+        if (mapPkg != null && !mapPkg.isEmpty()) {
+            try {
+                PackageManager pm = appCtx.getPackageManager();
+                Intent i = null;
+                if (navMode && "com.google.android.apps.maps".equals(mapPkg)) {
+                    i = new Intent(Intent.ACTION_VIEW,
+                            Uri.parse(String.format(Locale.US, "geo:%.5f,%.5f?z=16", lastLat, lastLon)));
+                    i.setPackage(mapPkg);
+                    if (pm.resolveActivity(i, 0) == null) i = null;
+                }
+                if (i == null) {
+                    i = pm.getLaunchIntentForPackage(mapPkg);
+                }
+                if (i == null) {
+                    i = pm.getLeanbackLaunchIntentForPackage(mapPkg);
+                }
+                if (i != null) {
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                    recordRecentApp(mapPkg);
+                    if (hostActivity != null && launchOpts != null) {
+                        hostActivity.startActivity(i, launchOpts);
+                        try { hostActivity.overridePendingTransition(android.R.anim.fade_in, 0); } catch (Throwable ignored) {}
+                    } else if (hostActivity != null) {
+                        hostActivity.startActivity(i);
+                        try { hostActivity.overridePendingTransition(android.R.anim.fade_in, 0); } catch (Throwable ignored) {}
+                    } else {
+                        appCtx.startActivity(i);
+                    }
+                    return true;
+                }
+            } catch (Throwable ignored) {}
+            if (launchPackage(mapPkg)) {
+                return true;
+            }
+        }
+
         try {
-            Intent geo = new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q="));
+            Uri geoUri = Uri.parse(String.format(Locale.US, "geo:%.5f,%.5f?z=16", lastLat, lastLon));
+            Intent geo = new Intent(Intent.ACTION_VIEW, geoUri);
             geo.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            appCtx.startActivity(geo);
+            if (hostActivity != null && launchOpts != null) {
+                hostActivity.startActivity(geo, launchOpts);
+                try { hostActivity.overridePendingTransition(android.R.anim.fade_in, 0); } catch (Throwable ignored) {}
+            } else {
+                appCtx.startActivity(geo);
+            }
             return true;
         } catch (Throwable ignored) {}
         return false;

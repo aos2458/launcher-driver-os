@@ -307,6 +307,36 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeUpdateGps(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeUpdateTripDistance(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    trip_meters: jfloat,
+) {
+    with_engine(|e| {
+        e.update_trip_distance_m(trip_meters as f64);
+    });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeUpdateNavBanner(
+    env: *mut JNIEnv,
+    _class: jclass,
+    active: jboolean,
+    instruction: jstring,
+    distance: jstring,
+    eta: jstring,
+    pkg: jstring,
+) {
+    let ins = jstring_to_string(env, instruction);
+    let dist = jstring_to_string(env, distance);
+    let eta_s = jstring_to_string(env, eta);
+    let pkg_s = jstring_to_string(env, pkg);
+    with_engine(|e| {
+        e.update_nav_banner(active != JNI_FALSE, ins, dist, eta_s, pkg_s);
+    });
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeUpdateVolume(
     _env: *mut JNIEnv,
     _class: jclass,
@@ -462,7 +492,7 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetLayoutR
 ) -> jint {
     let buf = with_engine(|e| {
         let l = &e.layout;
-        let mut v = Vec::with_capacity(464);
+        let mut v = Vec::with_capacity(512);
         push_rect(&mut v, l.sidebar);
         for i in 0..8 {
             if i < l.sidebar_items.len() {
@@ -544,6 +574,18 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetLayoutR
         push_rect(&mut v, l.wifi_status_btn);
         push_rect(&mut v, e.settings_content_rect());
         push_rect(&mut v, l.eq_power_toggle);
+        // Beta custom right widget & Page 3 embedded live map rects [464..508]
+        push_rect(&mut v, l.info_merged_card);
+        push_rect(&mut v, l.trip_reset_btn);
+        push_rect(&mut v, l.mini_map_fullscreen_btn);
+        push_rect(&mut v, l.page3_map_canvas);
+        push_rect(&mut v, l.page3_map_fullscreen_btn);
+        push_rect(&mut v, l.page3_map_recenter_btn);
+        push_rect(&mut v, l.page3_map_zoom_in_btn);
+        push_rect(&mut v, l.page3_map_zoom_out_btn);
+        push_rect(&mut v, l.page3_trip_reset_btn);
+        push_rect(&mut v, l.page3_nav_btn);
+        push_rect(&mut v, l.page3_loc_btn);
         v
     });
     write_float_array(env, out_arr, &buf)
@@ -605,6 +647,7 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetFrameSt
             e.toast_timer,
             e.volume_osd_timer,
             e.app_grid_cell_height(),
+            (e.config.trip_distance_m / 1000.0) as f32,
         ];
         let (ov_code, picker_slot) = match e.overlay {
             Overlay::None => (0, -1),
@@ -707,6 +750,10 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetFrameSt
             e.config.live_wp_res.clamp(0, 6),
             // Car Stereo Edition: Background BT Audio Keep-Alive [73]
             if e.config.keep_bt_audio_bg { 1 } else { 0 },
+            // Beta Home Right Widget Mode & Page 3 Embedded Live Map [74..77]
+            e.config.right_widget_mode.clamp(0, 2),
+            if e.nav.active { 1 } else { 0 },
+            e.map_zoom_level.clamp(11, 18),
         ];
         (f, i)
     });
@@ -832,6 +879,10 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetStrings
         push(&mut out, &e.dsp_name);
         push(&mut out, &e.dsp_detail);
         push(&mut out, &e.live_wp_ram_label);
+        push(&mut out, &e.nav.instruction);
+        push(&mut out, &e.nav.distance);
+        push(&mut out, &e.nav.eta);
+        push(&mut out, &e.nav.pkg);
         out
     });
     string_to_jstring(env, &s)
@@ -2742,7 +2793,7 @@ mod tests {
         assert!(!engine.config.live_wp_enabled);
         assert_eq!(engine.config.live_wp_source, 1);
         assert_eq!(engine.config.live_wp_res, 0);
-        assert_eq!(engine.ota.current_version, "1.3.H16");
+        assert_eq!(engine.ota.current_version, "beta");
 
         // Low-RAM profile (<= 1200MB) defaults auto FPS to 30
         engine.update_live_wallpaper_hardware(true, "Low-RAM (1.0GB) | Max HW: 1080p".to_string(), false, false);
@@ -3012,5 +3063,161 @@ mod tests {
         engine.update_weather(27, 29, 95, true, 32, 46, 88, "Mueang Samut Prakan".to_string(), true);
         assert_eq!(engine.weather.temp_c, 27);
         assert_eq!(engine.weather.location, "Mueang Samut Prakan");
+    }
+
+    #[test]
+    fn test_beta_three_right_widget_modes_and_display_selector() {
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1280.0, 720.0, 1.5);
+        engine.config.map_package = "com.google.android.apps.maps".to_string();
+        assert_eq!(engine.config.right_widget_mode, 0);
+        assert_eq!(engine.config.trip_distance_m, 0.0);
+
+        // Display Settings (Tab 1) exposes all 3 right-widget mode selectors cleanly
+        engine.open_overlay(state::Overlay::Settings);
+        engine.settings_tab = 1;
+        let (items, _) = engine.compute_settings_layout();
+        let m1 = items.iter().find(|i| i.id == state::settings_id::RIGHT_WIDGET_BT_CALL).expect("Mode 1 missing").rect;
+        let m2 = items.iter().find(|i| i.id == state::settings_id::RIGHT_WIDGET_GPS_TRIP).expect("Mode 2 missing").rect;
+        let m3 = items.iter().find(|i| i.id == state::settings_id::RIGHT_WIDGET_MINI_MAP).expect("Mode 3 missing").rect;
+        assert!(m1.right() < m2.x && m2.right() < m3.x);
+
+        // Select Mode 2 (GPS & Trip)
+        engine.on_touch(0, m2.cx(), m2.cy(), 100);
+        engine.on_touch(2, m2.cx(), m2.cy(), 130);
+        assert_eq!(engine.config.right_widget_mode, 1);
+
+        // Close Settings, set 245.7 km trip distance, tap Reset pill -> resets to 0.0 & emits RESET_TRIP_ODOMETER
+        engine.overlay = state::Overlay::None;
+        engine.update_trip_distance_m(245_700.0);
+        assert!((engine.config.trip_distance_m - 245_700.0).abs() < 0.01);
+        while engine.pop_action().is_some() {}
+        let reset = engine.layout.trip_reset_btn;
+        assert!(engine.layout.info_merged_card.contains(reset.cx(), reset.cy()));
+        engine.on_touch(0, reset.cx(), reset.cy(), 200);
+        engine.on_touch(2, reset.cx(), reset.cy(), 230);
+        assert_eq!(engine.config.trip_distance_m, 0.0);
+        let reset_act = engine.pop_action().expect("Expected RESET_TRIP_ODOMETER");
+        assert_eq!(reset_act.kind, state::action_kind::RESET_TRIP_ODOMETER);
+
+        // Select Mode 3 (Mini Live Map), tap Full screen -> emits LAUNCH_MAP_ZOOM("mini|...")
+        engine.open_overlay(state::Overlay::Settings);
+        engine.settings_tab = 1;
+        engine.on_touch(0, m3.cx(), m3.cy(), 300);
+        engine.on_touch(2, m3.cx(), m3.cy(), 330);
+        assert_eq!(engine.config.right_widget_mode, 2);
+        engine.overlay = state::Overlay::None;
+        while engine.pop_action().is_some() {}
+
+        let fs = engine.layout.mini_map_fullscreen_btn;
+        assert!(engine.layout.info_merged_card.contains(fs.cx(), fs.cy()));
+        engine.on_touch(0, fs.cx(), fs.cy(), 400);
+        engine.on_touch(2, fs.cx(), fs.cy(), 430);
+        let zoom_act = engine.pop_action().expect("Expected LAUNCH_MAP_ZOOM");
+        assert_eq!(zoom_act.kind, state::action_kind::LAUNCH_MAP_ZOOM);
+        assert_eq!(zoom_act.arg, "mini|com.google.android.apps.maps");
+
+        // Config persistence roundtrip
+        engine.update_trip_distance_m(12_345.5);
+        let restored = LauncherConfig::deserialize(&engine.config.serialize());
+        assert_eq!(restored.right_widget_mode, 2);
+        assert!((restored.trip_distance_m - 12_345.5).abs() < 0.05);
+
+        // Factory reset restores Mode 1 (0) and Trip 0.0
+        engine.open_overlay(state::Overlay::Settings);
+        engine.settings_tab = 5;
+        engine.reset_confirm_open = true;
+        let (_, confirm) = engine.reset_dialog_buttons();
+        engine.on_touch(0, confirm.cx(), confirm.cy(), 500);
+        engine.on_touch(2, confirm.cx(), confirm.cy(), 530);
+        assert_eq!(engine.config.right_widget_mode, 0);
+        assert_eq!(engine.config.trip_distance_m, 0.0);
+    }
+
+    #[test]
+    fn test_beta_page3_embedded_map_fullscreen_and_controls() {
+        for &(w, h, d) in &[
+            (1024.0_f32, 600.0_f32, 1.0_f32),
+            (1280.0, 720.0, 1.5),
+            (1575.0, 836.0, 2.0),
+            (1920.0, 1080.0, 2.0),
+            (2000.0, 1200.0, 2.0),
+            (2400.0, 1080.0, 2.5),
+        ] {
+            let l = layout::Layout::compute(w, h, d);
+            let hero = l.map_hero_card;
+            let controls = [
+                l.page3_map_fullscreen_btn,
+                l.page3_map_recenter_btn,
+                l.page3_map_zoom_in_btn,
+                l.page3_map_zoom_out_btn,
+                l.page3_nav_btn,
+                l.page3_loc_btn,
+                l.page3_trip_reset_btn,
+                l.map_launch_btn,
+            ];
+            // Top-right Full screen sits cleanly in upper-right quadrant of Page 3 hero card
+            assert!(l.page3_map_fullscreen_btn.x > l.page3_map_canvas.right());
+            assert!(l.page3_map_fullscreen_btn.right() <= hero.right());
+            assert!(l.page3_map_fullscreen_btn.y >= hero.y);
+
+            for (i, a) in controls.iter().enumerate() {
+                assert!(a.w >= 34.0 && a.h >= 34.0, "{}x{}: Page 3 control {} too small", w, h, i);
+                assert!(
+                    a.x >= hero.x && a.right() <= hero.right() + 0.5
+                        && a.y >= hero.y && a.bottom() <= hero.bottom() + 0.5,
+                    "{}x{}: Page 3 control {} escapes map_hero_card",
+                    w, h, i
+                );
+                for (j, b) in controls.iter().enumerate().skip(i + 1) {
+                    let ov = a.x < b.right() - 0.5 && a.right() > b.x + 0.5
+                        && a.y < b.bottom() - 0.5 && a.bottom() > b.y + 0.5;
+                    assert!(!ov, "{}x{}: Page 3 controls {} and {} overlap", w, h, i, j);
+                }
+            }
+        }
+
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1280.0, 720.0, 1.5);
+        engine.config.map_package = "com.google.android.apps.maps".to_string();
+        engine.pager.snap_to(2);
+        engine.pager.scroll_x = 2.0;
+        while engine.pop_action().is_some() {}
+
+        // Full screen tap -> LAUNCH_MAP_ZOOM("page3|...")
+        let fs = engine.layout.page3_map_fullscreen_btn;
+        engine.on_touch(0, fs.cx(), fs.cy(), 100);
+        engine.on_touch(2, fs.cx(), fs.cy(), 130);
+        let a_fs = engine.pop_action().expect("Expected LAUNCH_MAP_ZOOM on Page 3 Full screen");
+        assert_eq!(a_fs.kind, state::action_kind::LAUNCH_MAP_ZOOM);
+        assert_eq!(a_fs.arg, "page3|com.google.android.apps.maps");
+
+        // Zoom In / Zoom Out / Recenter controls
+        assert_eq!(engine.map_zoom_level, 16);
+        let zin = engine.layout.page3_map_zoom_in_btn;
+        engine.on_touch(0, zin.cx(), zin.cy(), 200);
+        engine.on_touch(2, zin.cx(), zin.cy(), 230);
+        assert_eq!(engine.map_zoom_level, 17);
+        assert_eq!(engine.pop_action().unwrap().kind, state::action_kind::MAP_CONTROL);
+
+        let rec = engine.layout.page3_map_recenter_btn;
+        engine.on_touch(0, rec.cx(), rec.cy(), 300);
+        engine.on_touch(2, rec.cx(), rec.cy(), 330);
+        assert_eq!(engine.map_zoom_level, 16);
+        assert_eq!(engine.pop_action().unwrap().arg, "recenter");
+
+        // Live nav banner sync & clear
+        engine.update_nav_banner(
+            true,
+            "ตรงไป".to_string(),
+            "1.2 กม.".to_string(),
+            "12 นาที · 6.8 กม. · 14:14 น.".to_string(),
+            "com.google.android.apps.maps".to_string(),
+        );
+        assert!(engine.nav.active);
+        assert_eq!(engine.nav.instruction, "ตรงไป");
+        engine.update_nav_banner(false, String::new(), String::new(), String::new(), String::new());
+        assert!(!engine.nav.active);
+        assert!(engine.nav.instruction.is_empty());
     }
 }

@@ -44,6 +44,9 @@ public final class NativeBridge {
     public static final int ACTION_SET_LIVE_WALLPAPER = 28;
     public static final int ACTION_PICK_LIVE_VIDEO = 29;
     public static final int ACTION_SET_KEEP_BT_AUDIO_BG = 30;
+    public static final int ACTION_LAUNCH_MAP_ZOOM = 31;
+    public static final int ACTION_RESET_TRIP_ODOMETER = 32;
+    public static final int ACTION_MAP_CONTROL = 33;
 
     public static final String INTERNAL_CARPLAY_PKG = "internal://carplay";
     public static final String INTERNAL_ANDROID_AUTO_PKG = "internal://android_auto";
@@ -120,6 +123,15 @@ public final class NativeBridge {
             float bearingDeg,
             boolean hasFix,
             String coords);
+
+    public static native void nativeUpdateTripDistance(float tripMeters);
+
+    public static native void nativeUpdateNavBanner(
+            boolean active,
+            String instruction,
+            String distance,
+            String eta,
+            String pkg);
 
     public static native void nativeUpdateVolume(int volumePct);
 

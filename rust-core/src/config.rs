@@ -136,6 +136,10 @@ pub struct LauncherConfig {
     pub live_wp_source: i32,
     pub live_wp_fps: i32,
     pub live_wp_res: i32,
+    /// Home Page 1 lower-right widget mode: 0 = BT & Call (default), 1 = GPS Speed & Trip, 2 = Mini Live Map.
+    pub right_widget_mode: i32,
+    /// Persisted GPS Trip Odometer distance in meters (resettable to 0.0 from Mode 2 or Page 3).
+    pub trip_distance_m: f64,
 }
 
 impl Default for LauncherConfig {
@@ -184,6 +188,8 @@ impl Default for LauncherConfig {
             live_wp_source: 1, // Video-only Live Wallpaper
             live_wp_fps: 0,    // 0 = Auto from RAM profile (30 Low-RAM / 60 Standard), 30, or 60
             live_wp_res: 0,    // 0=Auto, 1=Original, 2=360p, 3=480p, 4=720p, 5=1080p, 6=4K
+            right_widget_mode: 0,
+            trip_distance_m: 0.0,
         }
     }
 }
@@ -279,6 +285,8 @@ impl LauncherConfig {
         out.push_str(&format!("live_wp_source={}\n", self.live_wp_source.clamp(0, 1)));
         out.push_str(&format!("live_wp_fps={}\n", self.live_wp_fps));
         out.push_str(&format!("live_wp_res={}\n", self.live_wp_res.clamp(0, 6)));
+        out.push_str(&format!("right_widget_mode={}\n", self.right_widget_mode.clamp(0, 2)));
+        out.push_str(&format!("trip_distance_m={:.2}\n", self.trip_distance_m.max(0.0)));
 
         for (i, slot) in self.home_slots.iter().enumerate() {
             if let Some(s) = slot {
@@ -421,6 +429,18 @@ impl LauncherConfig {
                 "live_wp_res" => {
                     if let Ok(n) = v.parse::<i32>() {
                         cfg.live_wp_res = n.clamp(0, 6);
+                    }
+                }
+                "right_widget_mode" => {
+                    if let Ok(n) = v.parse::<i32>() {
+                        cfg.right_widget_mode = n.clamp(0, 2);
+                    }
+                }
+                "trip_distance_m" => {
+                    if let Ok(m) = v.parse::<f64>() {
+                        if m.is_finite() && m >= 0.0 {
+                            cfg.trip_distance_m = m.min(999_999_000.0);
+                        }
                     }
                 }
                 _ => {

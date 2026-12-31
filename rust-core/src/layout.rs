@@ -91,6 +91,12 @@ pub struct Layout {
     pub info_bt_call_btn: Rect,
     pub info_call_card: Rect,
     pub info_call_btn: Rect,
+    /// Merged lower-right widget bounds for Mode 2 (GPS & Trip) and Mode 3 (Mini Live Map).
+    pub info_merged_card: Rect,
+    /// Mode 2 pill Reset button positioned above Trip distance inside right half of `info_merged_card`.
+    pub trip_reset_btn: Rect,
+    /// Mode 3 top-right `[ ] Full screen` pill button inside `info_merged_card`.
+    pub mini_map_fullscreen_btn: Rect,
 
     pub home_dock_bg: Rect,
     pub home_slots: [Rect; MAX_HOME_SLOTS],
@@ -110,12 +116,20 @@ pub struct Layout {
     pub eq_save_custom1_btn: Rect,
     pub eq_save_custom2_btn: Rect,
 
-    // --- Page 3 (Map / Navigation & 7-Slot User Custom Grid) ---
+    // --- Page 3 (Embedded Live Map / Navigation Frame + Top-Right Full Screen) ---
     pub map_hero_card: Rect,
     pub map_speedo_area: Rect,
     pub map_launch_btn: Rect,
     pub map_pick_btn: Rect,
     pub map_auto_toggle: Rect,
+    pub page3_map_canvas: Rect,
+    pub page3_map_fullscreen_btn: Rect,
+    pub page3_map_recenter_btn: Rect,
+    pub page3_map_zoom_in_btn: Rect,
+    pub page3_map_zoom_out_btn: Rect,
+    pub page3_nav_btn: Rect,
+    pub page3_loc_btn: Rect,
+    pub page3_trip_reset_btn: Rect,
     pub page3_dock_bg: Rect,
     pub page3_slots: [Rect; MAX_PAGE3_SLOTS],
     pub page3_slot_delete: [Rect; MAX_PAGE3_SLOTS],
@@ -303,6 +317,34 @@ impl Layout {
             call_btn_h,
         );
 
+        // Merged lower-right card (exact union of BT & Call cards) for Mode 2 (GPS & Trip) & Mode 3 (Mini Map)
+        let info_merged_card = Rect::new(
+            info_x,
+            info_bt_card.y,
+            info_w,
+            (info_call_card.bottom() - info_bt_card.y).max(60.0),
+        );
+        let merged_rpad = (info_merged_card.w * 0.044).max(8.0);
+        let trip_reset_h = (info_merged_card.h * 0.235).clamp(30.0, 52.0);
+        let trip_reset_w = (info_merged_card.w * 0.365)
+            .clamp(trip_reset_h * 2.15, info_merged_card.w * 0.44);
+        let trip_reset_btn = Rect::new(
+            info_merged_card.right() - merged_rpad - trip_reset_w,
+            info_merged_card.y + info_merged_card.h * 0.088,
+            trip_reset_w,
+            trip_reset_h,
+        );
+        let mini_fs_pad = (info_merged_card.w * 0.036).max(8.0);
+        let mini_fs_h = (info_merged_card.h * 0.225).clamp(30.0, 48.0);
+        let mini_fs_w = (info_merged_card.w * 0.44)
+            .clamp(mini_fs_h * 2.55, info_merged_card.w * 0.54);
+        let mini_map_fullscreen_btn = Rect::new(
+            info_merged_card.right() - mini_fs_pad - mini_fs_w,
+            info_merged_card.y + info_merged_card.h * 0.075,
+            mini_fs_w,
+            mini_fs_h,
+        );
+
         // Bottom Row: Full-Width 7-Slot Divided Glass Dock
         let home_dock_bg = Rect::new(page_viewport.x, media_card.bottom() + v_gap, page_viewport.w, dock_h);
         let (home_slots, home_slot_delete) = compute_7_slots(home_dock_bg);
@@ -382,26 +424,53 @@ impl Layout {
         let eq_save_custom2_btn = Rect::default();
 
         // ============================================================
-        // PAGE 3 (FULL-HEIGHT MAP / NAVIGATION & GPS SPEEDOMETER)
+        // PAGE 3 (FULL-HEIGHT EMBEDDED LIVE MAP + SELECTED MAP PANEL)
         // ============================================================
         let map_hero_card = Rect::new(page_viewport.x, page_viewport.y, page_viewport.w, pv_h);
-        let map_pad = pv_h * 0.062;
-        let map_speedo_area = Rect::new(
-            map_hero_card.x + map_pad,
-            map_hero_card.y + map_pad,
-            map_hero_card.w * 0.42,
-            map_hero_card.h - map_pad * 2.0,
+        let page3_map_canvas = Rect::new(
+            map_hero_card.x,
+            map_hero_card.y,
+            map_hero_card.w * 0.535,
+            map_hero_card.h,
+        );
+        let map_speedo_area = page3_map_canvas;
+
+        let p3_pad = (pv_h * 0.044).max(12.0);
+        let p3_fs_h = (pv_h * 0.088).clamp(36.0, 56.0);
+        let p3_fs_w = (map_hero_card.w * 0.148).clamp(p3_fs_h * 2.65, map_hero_card.w * 0.22);
+        let page3_map_fullscreen_btn = Rect::new(
+            map_hero_card.right() - p3_pad - p3_fs_w,
+            map_hero_card.y + p3_pad * 0.80,
+            p3_fs_w,
+            p3_fs_h,
         );
 
-        let m_right_x = map_speedo_area.right() + map_pad * 1.35;
-        let m_right_w = (map_hero_card.right() - m_right_x - map_pad * 1.15).max(160.0);
-        let m_btn_h = pv_h * 0.160;
+        // 3 circular live-map controls on the right edge of the embedded map canvas
+        let mc_sz = (pv_h * 0.095).clamp(38.0, 58.0);
+        let mc_gap = (pv_h * 0.022).max(8.0);
+        let mc_x = page3_map_canvas.right() - mc_sz - (pv_h * 0.026).max(10.0);
+        let mc_y0 = page3_map_canvas.y + pv_h * 0.105;
+        let page3_map_recenter_btn = Rect::new(mc_x, mc_y0, mc_sz, mc_sz);
+        let page3_map_zoom_in_btn = Rect::new(mc_x, mc_y0 + mc_sz + mc_gap, mc_sz, mc_sz);
+        let page3_map_zoom_out_btn = Rect::new(mc_x, mc_y0 + (mc_sz + mc_gap) * 2.0, mc_sz, mc_sz);
+
+        let m_right_x = page3_map_canvas.right() + p3_pad;
+        let m_right_w = (map_hero_card.right() - m_right_x - p3_pad).max(160.0);
+        let m_btn_h = pv_h * 0.145;
         let map_launch_btn = Rect::new(
             m_right_x,
-            map_hero_card.bottom() - m_btn_h - map_pad,
+            map_hero_card.bottom() - m_btn_h - p3_pad,
             m_right_w,
             m_btn_h,
         );
+        // 3 circular quick-action buttons above Open button inside right panel (Navigate / My Location / Reset Trip)
+        let qa_sz = (pv_h * 0.112).clamp(42.0, 66.0);
+        let qa_y = map_launch_btn.y - pv_h * 0.180 - qa_sz * 0.5;
+        let qa_step = m_right_w / 3.0;
+        let page3_nav_btn = Rect::new(m_right_x + qa_step * 0.5 - qa_sz * 0.5, qa_y, qa_sz, qa_sz);
+        let page3_loc_btn = Rect::new(m_right_x + qa_step * 1.5 - qa_sz * 0.5, qa_y, qa_sz, qa_sz);
+        let page3_trip_reset_btn = Rect::new(m_right_x + qa_step * 2.5 - qa_sz * 0.5, qa_y, qa_sz, qa_sz);
+
         // Change Map App & Auto-Open Map moved exclusively to Settings
         let map_pick_btn = Rect::default();
         let map_auto_toggle = Rect::default();
@@ -467,6 +536,9 @@ impl Layout {
             info_bt_call_btn,
             info_call_card,
             info_call_btn,
+            info_merged_card,
+            trip_reset_btn,
+            mini_map_fullscreen_btn,
             home_dock_bg,
             home_slots,
             home_slot_delete,
@@ -487,6 +559,14 @@ impl Layout {
             map_launch_btn,
             map_pick_btn,
             map_auto_toggle,
+            page3_map_canvas,
+            page3_map_fullscreen_btn,
+            page3_map_recenter_btn,
+            page3_map_zoom_in_btn,
+            page3_map_zoom_out_btn,
+            page3_nav_btn,
+            page3_loc_btn,
+            page3_trip_reset_btn,
             page3_dock_bg,
             page3_slots,
             page3_slot_delete,

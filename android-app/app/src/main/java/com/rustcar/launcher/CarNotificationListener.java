@@ -106,6 +106,27 @@ public class CarNotificationListener extends NotificationListenerService {
         }
     }
 
+    public static final class NavNotificationInfo {
+        public final String packageName;
+        public final String instruction;
+        public final String distance;
+        public final String eta;
+        public final PendingIntent contentIntent;
+
+        public NavNotificationInfo(
+                String packageName,
+                String instruction,
+                String distance,
+                String eta,
+                PendingIntent contentIntent) {
+            this.packageName = packageName;
+            this.instruction = instruction;
+            this.distance = distance;
+            this.eta = eta;
+            this.contentIntent = contentIntent;
+        }
+    }
+
     private static volatile ListenerCallback sCallback;
     private static volatile CallNotifCallback sCallCallback;
     private static volatile boolean sConnected = false;
@@ -390,6 +411,122 @@ public class CarNotificationListener extends NotificationListenerService {
         } catch (Throwable ignored) {
             return null;
         }
+    }
+
+    /**
+     * Scans active turn-by-turn navigation notifications from Google Maps, Waze, Sygic, HERE,
+     * OsmAnd, or the user's selected Map App. Returns null when no real navigation is active
+     * (never fabricates fake ETA/turn directions).
+     */
+    @SuppressWarnings("deprecation")
+    public static NavNotificationInfo findActiveNavigationNotification(Context ctx, String preferredMapPkg) {
+        CarNotificationListener inst = sInstance;
+        if (inst == null || !sConnected) return null;
+        try {
+            StatusBarNotification[] list = inst.getActiveNotifications();
+            if (list == null) return null;
+            NavNotificationInfo best = null;
+            int bestScore = Integer.MIN_VALUE;
+            for (StatusBarNotification sbn : list) {
+                if (sbn == null) continue;
+                String pkg = sbn.getPackageName();
+                if (pkg == null || pkg.isEmpty()) continue;
+                Notification n = sbn.getNotification();
+                if (n == null) continue;
+
+                boolean isNavCat = Notification.CATEGORY_NAVIGATION.equals(n.category);
+                boolean isKnownNavPkg = isNavigationAppPackage(pkg, preferredMapPkg);
+                if (!isNavCat && !(isKnownNavPkg && sbn.isOngoing())) continue;
+
+                Bundle ex = n.extras;
+                String title = ex != null ? firstNonEmpty(
+                        charSeqToString(ex.getCharSequence(Notification.EXTRA_TITLE)),
+                        charSeqToString(ex.getCharSequence(Notification.EXTRA_TITLE_BIG))) : "";
+                String text = ex != null ? firstNonEmpty(
+                        charSeqToString(ex.getCharSequence(Notification.EXTRA_TEXT)),
+                        charSeqToString(ex.getCharSequence(Notification.EXTRA_BIG_TEXT))) : "";
+                String sub = ex != null ? firstNonEmpty(
+                        charSeqToString(ex.getCharSequence(Notification.EXTRA_SUB_TEXT)),
+                        charSeqToString(ex.getCharSequence(Notification.EXTRA_INFO_TEXT))) : "";
+
+                if (title.isEmpty() && text.isEmpty() && sub.isEmpty()) continue;
+
+                // Google Maps typically puts next maneuver distance/street in title/text and ETA in subText
+                String instruction = title;
+                String distance = "";
+                String eta = sub;
+
+                if (looksLikeDistanceOnly(title) && !text.isEmpty()) {
+                    distance = title;
+                    instruction = text;
+                } else if (!text.isEmpty() && looksLikeEtaLine(text) && eta.isEmpty()) {
+                    eta = text;
+                } else if (!text.isEmpty() && distance.isEmpty()) {
+                    if (looksLikeDistanceOnly(text)) {
+                        distance = text;
+                    } else if (eta.isEmpty()) {
+                        eta = text;
+                    } else {
+                        distance = text;
+                    }
+                }
+                if (instruction.isEmpty()) instruction = firstNonEmpty(text, sub);
+
+                int score = 10;
+                if (isNavCat) score += 60;
+                if (pkg.equals(preferredMapPkg)) score += 40;
+                if (sbn.isOngoing()) score += 30;
+                if (!eta.isEmpty()) score += 20;
+                if (!distance.isEmpty()) score += 10;
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = new NavNotificationInfo(pkg, instruction, distance, eta, n.contentIntent);
+                }
+            }
+            return best;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static boolean isNavigationAppPackage(String pkg, String preferredMapPkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        if (pkg.equals(preferredMapPkg)) return true;
+        String lp = pkg.toLowerCase(Locale.US);
+        return lp.equals("com.google.android.apps.maps")
+                || lp.equals("com.waze")
+                || lp.contains("sygic")
+                || lp.contains("here.app.maps")
+                || lp.contains("tomtom")
+                || lp.contains("osmand")
+                || lp.contains("autonavi")
+                || lp.contains("baidumap")
+                || lp.contains("yandex.navi")
+                || lp.contains("yandex.maps")
+                || lp.contains("navitel")
+                || lp.contains("igo");
+    }
+
+    private static boolean looksLikeDistanceOnly(String s) {
+        if (s == null) return false;
+        String t = s.trim().toLowerCase(Locale.US);
+        if (t.isEmpty() || t.length() > 22) return false;
+        boolean hasDigit = false;
+        for (int i = 0; i < t.length(); i++) {
+            if (Character.isDigit(t.charAt(i))) {
+                hasDigit = true;
+                break;
+            }
+        }
+        return hasDigit && (t.contains("km") || t.contains("กม") || t.endsWith(" m")
+                || t.endsWith("ม.") || t.contains(" mi") || t.contains(" ft") || t.contains(" yd"));
+    }
+
+    private static boolean looksLikeEtaLine(String s) {
+        if (s == null) return false;
+        String t = s.trim().toLowerCase(Locale.US);
+        return t.contains("min") || t.contains("นาที") || t.contains(" hr") || t.contains("ชม.")
+                || t.contains("eta") || t.contains("·");
     }
 
     private static int scoreMediaNotification(MediaNotificationInfo info) {
