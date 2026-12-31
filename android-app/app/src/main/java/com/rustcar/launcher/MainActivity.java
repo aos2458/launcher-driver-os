@@ -46,6 +46,8 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
     private RecentAppsOverlay recentAppsOverlay;
     private LiveWallpaperHost liveWallpaperHost;
     private LiveMapTileRenderer liveMapTileRenderer;
+    private NativeRouteManager nativeRouteManager;
+    private android.app.Dialog activeMapSearchDialog;
     private WallpaperProfileManager.Profile wallpaperProfile;
     private int liveWallpaperResPreset = WallpaperProfileManager.RES_AUTO;
     private SystemBridge systemBridge;
@@ -144,6 +146,12 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             }
         });
         launcherView.setLiveMapTileRenderer(liveMapTileRenderer);
+        nativeRouteManager = new NativeRouteManager(this, () -> {
+            if (launcherView != null) {
+                launcherView.invalidate();
+            }
+        });
+        launcherView.setNativeRouteManager(nativeRouteManager, this::openDestinationSearchDialog);
 
         recentAppsOverlay = new RecentAppsOverlay(this, systemBridge, new RecentAppsOverlay.HostCallback() {
             @Override
@@ -333,12 +341,16 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         }
         dismissVideoProgressDialog();
         dismissVideoWarningDialog();
+        dismissMapSearchDialog();
         unregisterSystemReceivers();
         if (liveWallpaperHost != null) {
             liveWallpaperHost.onHostDestroy();
         }
         if (liveMapTileRenderer != null) {
             liveMapTileRenderer.release();
+        }
+        if (nativeRouteManager != null) {
+            nativeRouteManager.destroy();
         }
         if (systemBridge != null) {
             systemBridge.destroy();
@@ -901,22 +913,72 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         }
     }
 
+    private void openDestinationSearchDialog() {
+        if (isFinishing() || isDestroyed() || nativeRouteManager == null || systemBridge == null) return;
+        dismissMapSearchDialog();
+        final double fromLat = systemBridge.getLastLat();
+        final double fromLon = systemBridge.getLastLon();
+        activeMapSearchDialog = MapSearchDialog.show(
+                this,
+                nativeRouteManager,
+                fromLat,
+                fromLon,
+                result -> {
+                    if (result == null || nativeRouteManager == null || systemBridge == null) return;
+                    double curLat = systemBridge.getLastLat();
+                    double curLon = systemBridge.getLastLon();
+                    nativeRouteManager.navigateToPlace(
+                            curLat, curLon, result.lat, result.lon, result.name, result.subtitle, true);
+                    if (liveMapTileRenderer != null) {
+                        liveMapTileRenderer.getPage3Camera().focusForNavigation(curLat, curLon, 15.5f);
+                        liveMapTileRenderer.getMiniCamera().focusForNavigation(curLat, curLon, 14.5f);
+                    }
+                    if (launcherView != null) {
+                        launcherView.kickAnimation();
+                        launcherView.invalidate();
+                    }
+                });
+    }
+
+    private void dismissMapSearchDialog() {
+        android.app.Dialog d = activeMapSearchDialog;
+        activeMapSearchDialog = null;
+        if (d != null) {
+            try { d.dismiss(); } catch (Throwable ignored) {}
+        }
+    }
+
     private void launchMapWithSmoothZoom(final String sourceTag, final String mapPkg, final boolean navMode) {
         if (systemBridge == null) return;
+        final NativeRouteManager.ActiveRoute activeRt = (nativeRouteManager != null)
+                ? nativeRouteManager.getActiveRoute() : null;
         if (launcherView == null) {
-            systemBridge.launchMapApp(mapPkg);
+            if (activeRt != null) {
+                systemBridge.launchMapAppWithDestination(this, mapPkg, null, activeRt.destLat, activeRt.destLon, activeRt.destName);
+            } else {
+                systemBridge.launchMapApp(mapPkg);
+            }
             return;
         }
         final android.graphics.RectF srcRect = launcherView.getMapZoomSourceRect(sourceTag);
         if (srcRect == null || srcRect.width() < 24f || srcRect.height() < 24f) {
-            systemBridge.launchMapApp(mapPkg);
+            if (activeRt != null) {
+                systemBridge.launchMapAppWithDestination(this, mapPkg, null, activeRt.destLat, activeRt.destLon, activeRt.destName);
+            } else {
+                systemBridge.launchMapApp(mapPkg);
+            }
             return;
         }
         pendingMapZoomReturnRect = new android.graphics.RectF(srcRect);
         pendingMapZoomReturnPage = "mini".equals(sourceTag) ? 0 : 2;
         launcherView.startMapZoomIn(srcRect, () -> {
             if (!isFinishing() && !isDestroyed() && systemBridge != null) {
-                systemBridge.launchMapAppWithZoom(MainActivity.this, mapPkg, srcRect, navMode);
+                if (activeRt != null) {
+                    systemBridge.launchMapAppWithDestination(
+                            MainActivity.this, mapPkg, srcRect, activeRt.destLat, activeRt.destLon, activeRt.destName);
+                } else {
+                    systemBridge.launchMapAppWithZoom(MainActivity.this, mapPkg, srcRect, navMode);
+                }
             }
         });
     }

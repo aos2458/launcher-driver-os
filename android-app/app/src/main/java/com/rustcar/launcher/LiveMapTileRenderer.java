@@ -228,6 +228,46 @@ public final class LiveMapTileRenderer {
             lastTickMs = SystemClock.uptimeMillis();
         }
 
+        public void focusForNavigation(double gpsLat, double gpsLon, float navZoom) {
+            followGps = true;
+            velX = 0f;
+            velY = 0f;
+            flyTargetLat = clampLat(gpsLat);
+            flyTargetLon = wrapLon(gpsLon);
+            flyAnimating = true;
+            targetZoom = clampZoom(navZoom);
+            lastTickMs = SystemClock.uptimeMillis();
+        }
+
+        /**
+         * Converts any screen touch coordinate (sx, sy) inside mapBounds into exact geographic (lat, lon),
+         * accurately accounting for fractional zoom and Heading-Up rotation (for Long-Press destination pin!).
+         */
+        public void screenToLatLon(float sx, float sy, RectF bounds, double[] outLatLon) {
+            if (bounds == null || outLatLon == null || outLatLon.length < 2) return;
+            float pivX = bounds.centerX();
+            float pivY = bounds.top + bounds.height() * anchorYFrac;
+            double ox = sx - pivX;
+            double oy = sy - pivY;
+
+            double rotDeg = headingUp ? displayBearingDeg : 0.0;
+            double rad = Math.toRadians(rotDeg);
+            double cos = Math.cos(rad);
+            double sin = Math.sin(rad);
+            double worldPx = baseTilePx * Math.pow(2.0, zoom);
+            if (worldPx <= 1.0) {
+                outLatLon[0] = lat;
+                outLatLon[1] = lon;
+                return;
+            }
+            double wx = (ox * cos - oy * sin) / worldPx;
+            double wy = (ox * sin + oy * cos) / worldPx;
+            double nx = lonToNormX(lon) + wx;
+            double ny = Math.max(0.001, Math.min(0.999, latToNormY(lat) + wy));
+            outLatLon[0] = clampLat(normYToLat(ny));
+            outLatLon[1] = wrapLon(normXToLon(nx));
+        }
+
         public void cancelTouch() {
             touchMode = TOUCH_IDLE;
         }
@@ -568,8 +608,15 @@ public final class LiveMapTileRenderer {
     private final Paint bmpPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint routeGlowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint routeCasingPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint routeCorePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint routeDonePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path clipPath = new Path();
     private final Path chevronPath = new Path();
+    private final Path routeAheadPath = new Path();
+    private final Path routeDonePath = new Path();
+    private final Path destPinPath = new Path();
     private final Rect tileSrc = new Rect();
     private final RectF tileDst = new RectF();
     private LinearGradient topScrimGrad;
@@ -616,6 +663,29 @@ public final class LiveMapTileRenderer {
             }
         } catch (Throwable ignored) {}
         strokePaint.setStyle(Paint.Style.STROKE);
+        initRoutePaints();
+    }
+
+    private void initRoutePaints() {
+        routeGlowPaint.setStyle(Paint.Style.STROKE);
+        routeGlowPaint.setStrokeCap(Paint.Cap.ROUND);
+        routeGlowPaint.setStrokeJoin(Paint.Join.ROUND);
+        routeGlowPaint.setColor(0x4238B6FF);
+
+        routeCasingPaint.setStyle(Paint.Style.STROKE);
+        routeCasingPaint.setStrokeCap(Paint.Cap.ROUND);
+        routeCasingPaint.setStrokeJoin(Paint.Join.ROUND);
+        routeCasingPaint.setColor(0xEE0B3A7A);
+
+        routeCorePaint.setStyle(Paint.Style.STROKE);
+        routeCorePaint.setStrokeCap(Paint.Cap.ROUND);
+        routeCorePaint.setStrokeJoin(Paint.Join.ROUND);
+        routeCorePaint.setColor(0xFF2B9BFF);
+
+        routeDonePaint.setStyle(Paint.Style.STROKE);
+        routeDonePaint.setStrokeCap(Paint.Cap.ROUND);
+        routeDonePaint.setStrokeJoin(Paint.Join.ROUND);
+        routeDonePaint.setColor(0x70345B84);
     }
 
     public MapCamera getMiniCamera() {
@@ -666,6 +736,20 @@ public final class LiveMapTileRenderer {
             float gpsBearingDeg,
             boolean hasGpsFix,
             boolean fetchAllowed) {
+        drawInteractiveMap(canvas, bounds, cornerRad, camera, gpsLat, gpsLon, gpsBearingDeg, hasGpsFix, fetchAllowed, null);
+    }
+
+    public void drawInteractiveMap(
+            Canvas canvas,
+            RectF bounds,
+            float cornerRad,
+            MapCamera camera,
+            double gpsLat,
+            double gpsLon,
+            float gpsBearingDeg,
+            boolean hasGpsFix,
+            boolean fetchAllowed,
+            NativeRouteManager.ActiveRoute activeRoute) {
         if (bounds == null || bounds.width() < 24f || bounds.height() < 24f || camera == null) return;
 
         camera.syncFromGps(gpsLat, gpsLon, gpsBearingDeg, hasGpsFix);
@@ -682,7 +766,8 @@ public final class LiveMapTileRenderer {
                 gpsLon,
                 gpsBearingDeg,
                 hasGpsFix,
-                fetchAllowed);
+                fetchAllowed,
+                activeRoute);
     }
 
     /**
@@ -713,7 +798,8 @@ public final class LiveMapTileRenderer {
                 lon,
                 bearingDeg,
                 hasGpsFix,
-                fetchAllowed);
+                fetchAllowed,
+                null);
     }
 
     private void drawMapInternal(
@@ -729,7 +815,8 @@ public final class LiveMapTileRenderer {
             double gpsLon,
             float gpsBearingDeg,
             boolean hasGpsFix,
-            boolean fetchAllowed) {
+            boolean fetchAllowed,
+            NativeRouteManager.ActiveRoute activeRoute) {
 
         float clampedZ = clampZoom(zoomF);
         int baseZ = Math.max(11, Math.min(18, (int) Math.floor(clampedZ)));
@@ -820,7 +907,12 @@ public final class LiveMapTileRenderer {
             }
         }
 
-        // 2. Live GPS Navigation Puck rendered at car's TRUE geographic world coordinate!
+        // 2. Glowing Google-Maps-Style Blue Route Polyline + Crimson Destination Pin (if destination set!)
+        if (activeRoute != null && activeRoute.polyLats != null && activeRoute.polyLats.length >= 2) {
+            drawActiveRouteOverlay(canvas, bounds, activeRoute, n, fx, fy, pivotX, pivotY, tilePx, mapRotateDeg);
+        }
+
+        // 3. Live GPS Navigation Puck rendered ON TOP of route at car's TRUE geographic world coordinate!
         double gpsFx = lonToNormX(wrapLon(gpsLon)) * n;
         double gpsFy = latToNormY(clampLat(gpsLat)) * n;
         float puckX = pivotX + (float) ((gpsFx - fx) * tilePx);
@@ -852,6 +944,99 @@ public final class LiveMapTileRenderer {
         fillPaint.setShader(null);
 
         canvas.restore();
+    }
+
+    private void drawActiveRouteOverlay(
+            Canvas c,
+            RectF bounds,
+            NativeRouteManager.ActiveRoute route,
+            int n,
+            double fx,
+            double fy,
+            float pivotX,
+            float pivotY,
+            float tilePx,
+            float mapRotateDeg) {
+        double[] lats = route.polyLats;
+        double[] lons = route.polyLons;
+        int len = lats.length;
+        int splitIdx = Math.max(0, Math.min(len - 1, route.closestPolyIndex));
+
+        float minSide = Math.min(bounds.width(), bounds.height());
+        float coreW = Math.max(3.6f * density, Math.min(7.2f * density, minSide * 0.017f));
+        routeGlowPaint.setStrokeWidth(coreW * 2.25f);
+        routeCasingPaint.setStrokeWidth(coreW * 1.48f);
+        routeCorePaint.setStrokeWidth(coreW);
+        routeDonePaint.setStrokeWidth(coreW * 0.90f);
+
+        // Already-driven segment behind the car (dimmed blue)
+        if (splitIdx > 0) {
+            routeDonePath.reset();
+            boolean first = true;
+            float prevPx = 0f, prevPy = 0f;
+            for (int i = 0; i <= splitIdx; i++) {
+                float px = pivotX + (float) ((lonToNormX(wrapLon(lons[i])) * n - fx) * tilePx);
+                float py = pivotY + (float) ((latToNormY(clampLat(lats[i])) * n - fy) * tilePx);
+                if (first) {
+                    routeDonePath.moveTo(px, py);
+                    prevPx = px; prevPy = py; first = false;
+                } else if (i == splitIdx || Math.abs(px - prevPx) >= 1.5f || Math.abs(py - prevPy) >= 1.5f) {
+                    routeDonePath.lineTo(px, py);
+                    prevPx = px; prevPy = py;
+                }
+            }
+            c.drawPath(routeDonePath, routeDonePaint);
+        }
+
+        // Active route ahead (glowing Google Maps electric blue with dark navy casing)
+        routeAheadPath.reset();
+        boolean first = true;
+        float prevPx = 0f, prevPy = 0f;
+        for (int i = splitIdx; i < len; i++) {
+            float px = pivotX + (float) ((lonToNormX(wrapLon(lons[i])) * n - fx) * tilePx);
+            float py = pivotY + (float) ((latToNormY(clampLat(lats[i])) * n - fy) * tilePx);
+            if (first) {
+                routeAheadPath.moveTo(px, py);
+                prevPx = px; prevPy = py; first = false;
+            } else if (i == len - 1 || Math.abs(px - prevPx) >= 1.5f || Math.abs(py - prevPy) >= 1.5f) {
+                routeAheadPath.lineTo(px, py);
+                prevPx = px; prevPy = py;
+            }
+        }
+        c.drawPath(routeAheadPath, routeGlowPaint);
+        c.drawPath(routeAheadPath, routeCasingPaint);
+        c.drawPath(routeAheadPath, routeCorePaint);
+
+        // Classic Google Maps Crimson Destination Teardrop Pin (always upright even in Heading-Up mode!)
+        float destX = pivotX + (float) ((lonToNormX(wrapLon(route.destLon)) * n - fx) * tilePx);
+        float destY = pivotY + (float) ((latToNormY(clampLat(route.destLat)) * n - fy) * tilePx);
+        float pinR = Math.max(8f * density, Math.min(13f * density, minSide * 0.042f));
+        c.save();
+        c.translate(destX, destY);
+        if (Math.abs(mapRotateDeg) > 0.25f) {
+            c.rotate(mapRotateDeg); // Counter-rotate so destination pin stands upright!
+        }
+        // Subtle ground shadow ring
+        fillPaint.setShader(null);
+        fillPaint.setColor(0x55000000);
+        c.drawOval(-pinR * 0.65f, -pinR * 0.24f, pinR * 0.65f, pinR * 0.24f, fillPaint);
+
+        float headCy = -pinR * 1.58f;
+        destPinPath.reset();
+        destPinPath.moveTo(0f, 0f);
+        destPinPath.lineTo(-pinR * 0.88f, headCy + pinR * 0.36f);
+        destPinPath.lineTo(pinR * 0.88f, headCy + pinR * 0.36f);
+        destPinPath.close();
+        fillPaint.setColor(0xFFEA4335);
+        c.drawPath(destPinPath, fillPaint);
+        c.drawCircle(0f, headCy, pinR, fillPaint);
+        strokePaint.setShader(null);
+        strokePaint.setColor(0xFFFFFFFF);
+        strokePaint.setStrokeWidth(Math.max(1.5f, pinR * 0.14f));
+        c.drawCircle(0f, headCy, pinR, strokePaint);
+        fillPaint.setColor(0xFFFFFFFF);
+        c.drawCircle(0f, headCy, pinR * 0.38f, fillPaint);
+        c.restore();
     }
 
     private boolean drawParentFallbackTile(Canvas canvas, int z, int tx, int ty, RectF dst) {

@@ -21,6 +21,7 @@ import android.os.Build;
 import android.os.SystemClock;
 import android.text.TextPaint;
 import android.text.TextUtils;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 
@@ -87,6 +88,8 @@ public final class LauncherView extends View {
     private boolean liveWallpaperOpaque = false;
     private LiveMapTileRenderer liveMapTileRenderer;
     private EmbeddedWebMapHost embeddedWebMapHost;
+    private NativeRouteManager nativeRouteManager;
+    private Runnable mapSearchTrigger;
     private boolean recentAppsOpen = false;
 
     // 60 FPS Native Interactive Map touch state (0 allocations per touch)
@@ -99,11 +102,42 @@ public final class LauncherView extends View {
     private static final int P3_HUD_ZOOM_OUT = 3;
     private static final int P3_HUD_PICK_APP = 4;
     private static final int P3_HUD_MINI_RECENTER = 5;
+    private static final int P3_HUD_SEARCH = 6;
+    private static final int P3_HUD_CANCEL_ROUTE = 7;
     private int activeMapTouchTarget = MAP_TOUCH_NONE;
     private int activeMapHudBtn = P3_HUD_NONE;
     private final RectF activeMapBounds = new RectF();
     private final RectF miniRecenterRect = new RectF();
     private final RectF page3MapAppPillRect = new RectF();
+    private final RectF page3SearchBtnRect = new RectF();
+    private final RectF page3CancelRouteRect = new RectF();
+    private final double[] pinLatLonBuf = new double[2];
+    private float p3LongPressX = 0f;
+    private float p3LongPressY = 0f;
+    private boolean p3LongPressArmed = false;
+    private final Runnable p3LongPressRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!p3LongPressArmed || activeMapTouchTarget != MAP_TOUCH_PAGE3
+                    || liveMapTileRenderer == null || nativeRouteManager == null) {
+                return;
+            }
+            p3LongPressArmed = false;
+            activeMapTouchTarget = MAP_TOUCH_NONE;
+            LiveMapTileRenderer.MapCamera cam = liveMapTileRenderer.getPage3Camera();
+            cam.cancelTouch();
+            cam.screenToLatLon(p3LongPressX, p3LongPressY, activeMapBounds, pinLatLonBuf);
+            try {
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            } catch (Throwable ignored) {}
+            nativeRouteManager.navigateToPinnedLocation(
+                    bridge.getLastLat(), bridge.getLastLon(), pinLatLonBuf[0], pinLatLonBuf[1]);
+            cam.focusForNavigation(bridge.getLastLat(), bridge.getLastLon(), Math.max(14.5f, cam.getZoom()));
+            liveMapTileRenderer.getMiniCamera().focusForNavigation(bridge.getLastLat(), bridge.getLastLon(), 14.5f);
+            kickAnimation();
+            invalidate();
+        }
+    };
 
     // Smooth Zoom-In / Zoom-Out transition overlay for Full-Screen Map launch & return
     private static final int MAP_ZOOM_NONE = 0;
@@ -583,6 +617,7 @@ public final class LauncherView extends View {
     protected void onDetachedFromWindow() {
         removeCallbacks(frameRunnable);
         removeCallbacks(mapZoomFrameRunnable);
+        disarmPage3LongPress();
         animScheduled = false;
         mapZoomMode = MAP_ZOOM_NONE;
         mapZoomFinishAction = null;
@@ -591,6 +626,11 @@ public final class LauncherView extends View {
 
     public void setLiveMapTileRenderer(LiveMapTileRenderer renderer) {
         this.liveMapTileRenderer = renderer;
+    }
+
+    public void setNativeRouteManager(NativeRouteManager routeManager, Runnable searchTrigger) {
+        this.nativeRouteManager = routeManager;
+        this.mapSearchTrigger = searchTrigger;
     }
 
     public void handleMapControlAction(String arg) {
@@ -787,6 +827,9 @@ public final class LauncherView extends View {
             double gLon = bridge.getLastLon();
             float gBear = fState[4];
             boolean gFix = (iState[14] == 1);
+            if (nativeRouteManager != null) {
+                nativeRouteManager.updateLiveGps(gLat, gLon, gFix);
+            }
             boolean miniGlide = liveMapTileRenderer.getMiniCamera().onGpsUpdate(gLat, gLon, gBear, gFix);
             boolean p3Glide = liveMapTileRenderer.getPage3Camera().onGpsUpdate(gLat, gLon, gBear, gFix);
             if (iState[1] == 0) {
@@ -920,7 +963,16 @@ public final class LauncherView extends View {
             case P3_HUD_ZOOM_OUT: return hitRectIdx(492, x, y);
             case P3_HUD_PICK_APP: return !page3MapAppPillRect.isEmpty() && page3MapAppPillRect.contains(x, y);
             case P3_HUD_MINI_RECENTER: return !miniRecenterRect.isEmpty() && miniRecenterRect.contains(x, y);
+            case P3_HUD_SEARCH: return !page3SearchBtnRect.isEmpty() && page3SearchBtnRect.contains(x, y);
+            case P3_HUD_CANCEL_ROUTE: return !page3CancelRouteRect.isEmpty() && page3CancelRouteRect.contains(x, y);
             default: return false;
+        }
+    }
+
+    private void disarmPage3LongPress() {
+        if (p3LongPressArmed) {
+            p3LongPressArmed = false;
+            removeCallbacks(p3LongPressRunnable);
         }
     }
 
@@ -930,10 +982,11 @@ public final class LauncherView extends View {
         final float x = event.getX();
         final float y = event.getY();
 
-        // Native 60 FPS Interactive Map touch routing (1-finger pan + fling + 2-finger pinch + double-tap zoom)
+        // Native 60 FPS Interactive Map touch routing (1-finger pan + fling + 2-finger pinch + double-tap + long-press pin)
         if (liveMapTileRenderer != null && iState[32] == 0 && iState[1] == 0
                 && !recentAppsOpen && mapZoomMode == MAP_ZOOM_NONE) {
             if (masked == MotionEvent.ACTION_DOWN) {
+                disarmPage3LongPress();
                 activeMapTouchTarget = MAP_TOUCH_NONE;
                 activeMapHudBtn = P3_HUD_NONE;
 
@@ -958,6 +1011,16 @@ public final class LauncherView extends View {
                 if (onPage3Settled && hitRectIdx(264, x, y)
                         && !hitRectIdx(480, x, y)
                         && !hitRectIdx(272, x, y)) {
+                    if (isPointInActiveMapHud(P3_HUD_CANCEL_ROUTE, x, y)) {
+                        activeMapHudBtn = P3_HUD_CANCEL_ROUTE;
+                        invalidate();
+                        return true;
+                    }
+                    if (isPointInActiveMapHud(P3_HUD_SEARCH, x, y)) {
+                        activeMapHudBtn = P3_HUD_SEARCH;
+                        invalidate();
+                        return true;
+                    }
                     if (isPointInActiveMapHud(P3_HUD_COMPASS, x, y)) {
                         activeMapHudBtn = P3_HUD_COMPASS;
                         invalidate();
@@ -981,6 +1044,12 @@ public final class LauncherView extends View {
                     activeMapTouchTarget = MAP_TOUCH_PAGE3;
                     setRect(activeMapBounds, 264);
                     liveMapTileRenderer.getPage3Camera().onTouchEvent(event, activeMapBounds);
+                    if (nativeRouteManager != null) {
+                        p3LongPressX = x;
+                        p3LongPressY = y;
+                        p3LongPressArmed = true;
+                        postDelayed(p3LongPressRunnable, 560L);
+                    }
                     kickAnimation();
                     invalidate();
                     return true;
@@ -990,7 +1059,11 @@ public final class LauncherView extends View {
                     int btn = activeMapHudBtn;
                     activeMapHudBtn = P3_HUD_NONE;
                     if (isPointInActiveMapHud(btn, x, y)) {
-                        if (btn == P3_HUD_COMPASS) {
+                        if (btn == P3_HUD_SEARCH) {
+                            if (mapSearchTrigger != null) mapSearchTrigger.run();
+                        } else if (btn == P3_HUD_CANCEL_ROUTE) {
+                            if (nativeRouteManager != null) nativeRouteManager.clearRoute();
+                        } else if (btn == P3_HUD_COMPASS) {
                             liveMapTileRenderer.getPage3Camera().onCompassOrRecenterTapped(
                                     bridge.getLastLat(), bridge.getLastLon(), fState[4]);
                             bridge.startLocationUpdates();
@@ -1017,6 +1090,16 @@ public final class LauncherView extends View {
                 }
                 return true;
             } else if (activeMapTouchTarget != MAP_TOUCH_NONE) {
+                if (p3LongPressArmed) {
+                    float mdx = x - p3LongPressX;
+                    float mdy = y - p3LongPressY;
+                    if (masked == MotionEvent.ACTION_POINTER_DOWN
+                            || masked == MotionEvent.ACTION_UP
+                            || masked == MotionEvent.ACTION_CANCEL
+                            || (mdx * mdx + mdy * mdy) > (12f * density) * (12f * density)) {
+                        disarmPage3LongPress();
+                    }
+                }
                 LiveMapTileRenderer.MapCamera cam = (activeMapTouchTarget == MAP_TOUCH_MINI)
                         ? liveMapTileRenderer.getMiniCamera()
                         : liveMapTileRenderer.getPage3Camera();
@@ -1029,6 +1112,7 @@ public final class LauncherView extends View {
                 return true;
             }
         } else {
+            disarmPage3LongPress();
             activeMapTouchTarget = MAP_TOUCH_NONE;
             activeMapHudBtn = P3_HUD_NONE;
         }
@@ -1177,6 +1261,8 @@ public final class LauncherView extends View {
             LiveMapTileRenderer.MapCamera cam = (iState[0] == 2)
                     ? liveMapTileRenderer.getPage3Camera()
                     : liveMapTileRenderer.getMiniCamera();
+            NativeRouteManager.ActiveRoute activeRt = (nativeRouteManager != null)
+                    ? nativeRouteManager.getActiveRoute() : null;
             liveMapTileRenderer.drawInteractiveMap(
                     canvas,
                     mapZoomCur,
@@ -1186,7 +1272,8 @@ public final class LauncherView extends View {
                     bridge.getLastLon(),
                     fState[4],
                     iState[14] == 1,
-                    false);
+                    false,
+                    activeRt);
         } else {
             fillPaint.setColor(0xFF0A111B);
             canvas.drawRoundRect(mapZoomCur, rad, rad, fillPaint);
@@ -1955,7 +2042,10 @@ public final class LauncherView extends View {
         if (w < 40f || h < 40f) return;
 
         boolean hasFix = iState[14] == 1;
-        boolean navActive = iState[75] == 1;
+        boolean extNavActive = iState[75] == 1;
+        NativeRouteManager.ActiveRoute builtInRt = (nativeRouteManager != null)
+                ? nativeRouteManager.getActiveRoute() : null;
+        boolean navActive = (builtInRt != null) || extNavActive;
         boolean allowFetch = (iState[1] == 0 && iState[32] == 0 && Math.abs(fState[0]) < 0.85f);
 
         if (liveMapTileRenderer != null) {
@@ -1968,7 +2058,8 @@ public final class LauncherView extends View {
                     bridge.getLastLon(),
                     fState[4],
                     hasFix,
-                    allowFetch);
+                    allowFetch,
+                    builtInRt);
         } else {
             drawSmokedGlass(canvas, rTmp, rad, tileGlassGrad, 0x36FFFFFF);
         }
@@ -1979,12 +2070,13 @@ public final class LauncherView extends View {
         strokePaint.setStrokeWidth(Math.max(1.2f, 1.35f * sc));
         canvas.drawRoundRect(rTmp, rad, rad, strokePaint);
 
-        // Top-Left compact Recenter GPS circle when user panned Mini Map away from live car GPS
+        // Top-Left compact Recenter GPS circle when user panned Mini Map away, OR compact Green Turn Pill when navigating
+        float topPadL = Math.max(8f, w * 0.032f);
+        float topPadT = Math.max(7f, h * 0.065f);
+        float leftCursorX = rTmp.left + topPadL;
         if (liveMapTileRenderer != null && !liveMapTileRenderer.getMiniCamera().isFollowingGps()) {
             float recSz = Math.max(28f, Math.min(h * 0.225f, 40f * sc));
-            float recPad = Math.max(8f, w * 0.032f);
-            miniRecenterRect.set(rTmp.left + recPad, rTmp.top + Math.max(7f, h * 0.065f),
-                    rTmp.left + recPad + recSz, rTmp.top + Math.max(7f, h * 0.065f) + recSz);
+            miniRecenterRect.set(leftCursorX, rTmp.top + topPadT, leftCursorX + recSz, rTmp.top + topPadT + recSz);
             boolean recPressed = (activeMapHudBtn == P3_HUD_MINI_RECENTER);
             fillPaint.setShader(null);
             fillPaint.setColor(recPressed ? 0xEE122A48 : 0xDC0C1726);
@@ -1994,15 +2086,42 @@ public final class LauncherView extends View {
             strokePaint.setStrokeWidth(Math.max(1.2f, 1.35f * sc));
             canvas.drawCircle(miniRecenterRect.centerX(), miniRecenterRect.centerY(), recSz * 0.5f, strokePaint);
             drawGpsTargetGlyph(canvas, miniRecenterRect.centerX(), miniRecenterRect.centerY(), recSz * 0.28f, 0xFF7CE2FF);
+            leftCursorX = miniRecenterRect.right + Math.max(5f, w * 0.018f);
         } else {
             miniRecenterRect.setEmpty();
+        }
+
+        // Top-Left compact Green Turn Pill on Mini Map when built-in route is active (never overlaps Full screen!)
+        if (builtInRt != null) {
+            float maxTurnW = (rects[472] - Math.max(6f, w * 0.022f)) - leftCursorX;
+            if (maxTurnW >= 54f) {
+                float th = Math.max(24f, Math.min(rects[475], h * 0.21f));
+                String distTxt = builtInRt.getDisplayTurnDistance();
+                textPaint.setTypeface(tfBold);
+                textPaint.setTextSize(Math.max(10f, Math.min(th * 0.46f, 13.5f * sc)));
+                float tw = Math.min(maxTurnW, textPaint.measureText(distTxt) + th * 1.45f);
+                rTmp4.set(leftCursorX, rTmp.top + topPadT, leftCursorX + tw, rTmp.top + topPadT + th);
+                fillPaint.setShader(null);
+                fillPaint.setColor(0xEE137333);
+                canvas.drawRoundRect(rTmp4, th * 0.5f, th * 0.5f, fillPaint);
+                strokePaint.setShader(null);
+                strokePaint.setColor(0x884ADE80);
+                strokePaint.setStrokeWidth(Math.max(1.0f, 1.1f * sc));
+                canvas.drawRoundRect(rTmp4, th * 0.5f, th * 0.5f, strokePaint);
+                drawTurnManeuverGlyph(canvas, rTmp4.left + th * 0.52f, rTmp4.centerY(), th * 0.27f, builtInRt.getDisplayArrowKind());
+                textPaint.setTextAlign(Paint.Align.LEFT);
+                textPaint.setColor(0xFFFFFFFF);
+                CharSequence ellD = TextUtils.ellipsize(distTxt, textPaint, Math.max(20f, tw - th * 1.15f), TextUtils.TruncateAt.END);
+                canvasDrawCenteredText(canvas, ellD.toString(), rTmp4.left + th * 0.94f, rTmp4.centerY());
+                textPaint.setTypeface(tfRegular);
+            }
         }
 
         // Top-Right "[ ] Full screen" glass pill (exact Rust hit rect rects[472..476])
         setRect(rTmp2, 472);
         drawFullScreenMapPill(canvas, rTmp2);
 
-        // Bottom-Right Live Status Pill (real nav ETA when navigating; real GPS speed/standby when idle)
+        // Bottom-Right Live Status Pill (real built-in route ETA / external nav ETA / live GPS speed)
         float bPad = Math.max(8f, w * 0.032f);
         float pillH = Math.max(22f, h * 0.165f);
         float pillBot = rTmp.bottom - Math.max(6f, h * 0.042f);
@@ -2010,10 +2129,13 @@ public final class LauncherView extends View {
 
         String pillText;
         int dotColor;
-        if (navActive && strSnap[40] != null && !strSnap[40].isEmpty()) {
+        if (builtInRt != null) {
+            pillText = builtInRt.getMiniEtaSummary();
+            dotColor = 0xFF34D399;
+        } else if (extNavActive && strSnap[40] != null && !strSnap[40].isEmpty()) {
             pillText = strSnap[40];
             dotColor = 0xFF34D399;
-        } else if (navActive && strSnap[38] != null && !strSnap[38].isEmpty()) {
+        } else if (extNavActive && strSnap[38] != null && !strSnap[38].isEmpty()) {
             pillText = strSnap[38];
             dotColor = 0xFF34D399;
         } else if (hasFix) {
@@ -3604,7 +3726,11 @@ public final class LauncherView extends View {
         float cardH = rTmp.height();
         float cardRad = cardH * 0.036f;
         boolean hasFix = iState[14] == 1;
-        boolean navActive = iState[75] == 1;
+        boolean extNavActive = iState[75] == 1;
+        NativeRouteManager.ActiveRoute builtInRt = (nativeRouteManager != null)
+                ? nativeRouteManager.getActiveRoute() : null;
+        boolean routingBusy = (nativeRouteManager != null && nativeRouteManager.isRoutingInProgress());
+        boolean navActive = (builtInRt != null) || extNavActive;
         int speed = Math.max(0, Math.round(fState[3]));
         int compassIdx = Math.round(((fState[4] % 360f) + 360f) % 360f / 45f) % 8;
         boolean allowFetch = (iState[1] == 0 && iState[32] == 0 && fState[0] > 1.15f);
@@ -3626,19 +3752,128 @@ public final class LauncherView extends View {
                     bridge.getLastLon(),
                     fState[4],
                     hasFix,
-                    allowFetch);
+                    allowFetch,
+                    builtInRt);
         } else {
             fillPaint.setShader(null);
             fillPaint.setColor(0xFF0A111B);
             canvas.drawRect(rTmp, fillPaint);
         }
 
-        // Top-Left HUD Banner (shown while WebView loads or offline; authentic green banner if nav active)
+        // Top-Left HUD: Green Turn-by-Turn Banner (built-in or external nav) OR Google-Maps-Style Search Bar Pill!
         float mapPad = Math.max(12f, cardH * 0.032f);
-        float bannerMaxW = Math.max(140f, (rects[480] - rTmp.left) - mapPad * 2.0f);
-        if (navActive && strSnap[38] != null && !strSnap[38].isEmpty()) {
+        float topRightLimit = rects[480] - mapPad;
+        float bannerMaxW = Math.max(140f, topRightLimit - (rTmp.left + mapPad));
+        page3CancelRouteRect.setEmpty();
+        page3SearchBtnRect.setEmpty();
+
+        if (builtInRt != null) {
+            float bh = Math.max(52f, cardH * 0.140f);
+            float actBtnSz = Math.max(38f, Math.min(bh * 0.80f, 48f * sc));
+            float actGap = Math.max(7f, mapPad * 0.55f);
+            float maxCardW = Math.max(160f, bannerMaxW - (actBtnSz * 2f + actGap * 2f));
+            float bw = Math.min(maxCardW, rTmp.width() * 0.44f);
+            rTmp3.set(rTmp.left + mapPad, rTmp.top + mapPad, rTmp.left + mapPad + bw, rTmp.top + mapPad + bh);
+            fillPaint.setShader(null);
+            fillPaint.setColor(0xEE137333);
+            canvas.drawRoundRect(rTmp3, bh * 0.18f, bh * 0.18f, fillPaint);
+            strokePaint.setShader(null);
+            strokePaint.setColor(0x704ADE80);
+            strokePaint.setStrokeWidth(Math.max(1.1f, 1.2f * sc));
+            canvas.drawRoundRect(rTmp3, bh * 0.18f, bh * 0.18f, strokePaint);
+
+            drawTurnManeuverGlyph(canvas, rTmp3.left + bh * 0.46f, rTmp3.centerY(), bh * 0.25f, builtInRt.getDisplayArrowKind());
+
+            float tx = rTmp3.left + bh * 0.90f;
+            float tAvail = Math.max(50f, rTmp3.right - tx - mapPad * 0.7f);
+            textPaint.setTypeface(tfBold);
+            textPaint.setTextAlign(Paint.Align.LEFT);
+            textPaint.setColor(0xFFFFFFFF);
+            textPaint.setTextSize(Math.max(13.5f, bh * 0.29f));
+            CharSequence ellIns = TextUtils.ellipsize(builtInRt.getDisplayInstruction(), textPaint, tAvail, TextUtils.TruncateAt.END);
+            canvasDrawCenteredText(canvas, ellIns.toString(), tx, rTmp3.top + bh * 0.36f);
+
+            textPaint.setTypeface(tfRegular);
+            textPaint.setColor(0xF0DCFCE7);
+            textPaint.setTextSize(Math.max(12f, bh * 0.23f));
+            String subLine = builtInRt.getDisplayTurnDistance() + " · " + builtInRt.destName;
+            CharSequence ellSub = TextUtils.ellipsize(subLine, textPaint, tAvail, TextUtils.TruncateAt.END);
+            canvasDrawCenteredText(canvas, ellSub.toString(), tx, rTmp3.top + bh * 0.71f);
+            textPaint.setTypeface(tfRegular);
+
+            // Compact Search circle right next to green turn banner
+            float btnTop = rTmp3.centerY() - actBtnSz * 0.5f;
+            page3SearchBtnRect.set(rTmp3.right + actGap, btnTop, rTmp3.right + actGap + actBtnSz, btnTop + actBtnSz);
+            boolean sPr = (activeMapHudBtn == P3_HUD_SEARCH);
+            fillPaint.setShader(null);
+            fillPaint.setColor(sPr ? 0xEA122A48 : 0xDC0C1726);
+            canvas.drawCircle(page3SearchBtnRect.centerX(), page3SearchBtnRect.centerY(), actBtnSz * 0.5f, fillPaint);
+            strokePaint.setShader(null);
+            strokePaint.setColor(sPr ? 0xFF82D8FF : 0x6652C4FF);
+            strokePaint.setStrokeWidth(Math.max(1.1f, 1.25f * sc));
+            canvas.drawCircle(page3SearchBtnRect.centerX(), page3SearchBtnRect.centerY(), actBtnSz * 0.5f, strokePaint);
+            drawSearchMagnifierGlyph(canvas, page3SearchBtnRect.centerX(), page3SearchBtnRect.centerY(), actBtnSz * 0.24f, 0xFFF0F7FF);
+
+            // Compact Cancel Route (X) circle right beside Search circle
+            page3CancelRouteRect.set(page3SearchBtnRect.right + actGap, btnTop,
+                    page3SearchBtnRect.right + actGap + actBtnSz, btnTop + actBtnSz);
+            boolean cPr = (activeMapHudBtn == P3_HUD_CANCEL_ROUTE);
+            fillPaint.setShader(null);
+            fillPaint.setColor(cPr ? 0xEE5C1620 : 0xDC2A1016);
+            canvas.drawCircle(page3CancelRouteRect.centerX(), page3CancelRouteRect.centerY(), actBtnSz * 0.5f, fillPaint);
+            strokePaint.setShader(null);
+            strokePaint.setColor(cPr ? 0xFFFF8A9B : 0x99F87171);
+            strokePaint.setStrokeWidth(Math.max(1.1f, 1.25f * sc));
+            canvas.drawCircle(page3CancelRouteRect.centerX(), page3CancelRouteRect.centerY(), actBtnSz * 0.5f, strokePaint);
+            float xr = actBtnSz * 0.17f;
+            strokePaint.setColor(0xFFFFE4E6);
+            strokePaint.setStrokeWidth(Math.max(2.0f, actBtnSz * 0.06f));
+            strokePaint.setStrokeCap(Paint.Cap.ROUND);
+            canvas.drawLine(page3CancelRouteRect.centerX() - xr, page3CancelRouteRect.centerY() - xr,
+                    page3CancelRouteRect.centerX() + xr, page3CancelRouteRect.centerY() + xr, strokePaint);
+            canvas.drawLine(page3CancelRouteRect.centerX() + xr, page3CancelRouteRect.centerY() - xr,
+                    page3CancelRouteRect.centerX() - xr, page3CancelRouteRect.centerY() + xr, strokePaint);
+        } else if (routingBusy) {
+            float bh = Math.max(40f, cardH * 0.094f);
+            String busyTxt = (nativeRouteManager != null && !nativeRouteManager.getRoutingStatusLabel().isEmpty())
+                    ? nativeRouteManager.getRoutingStatusLabel() : "กำลังคำนวณเส้นทาง...";
+            float cancelSz = bh * 0.92f;
+            float gap = Math.max(7f, mapPad * 0.5f);
+            textPaint.setTypeface(tfBold);
+            textPaint.setTextSize(Math.max(12.5f, bh * 0.37f));
+            float bw = Math.min(bannerMaxW - cancelSz - gap, textPaint.measureText(busyTxt) + bh * 1.1f);
+            rTmp3.set(rTmp.left + mapPad, rTmp.top + mapPad, rTmp.left + mapPad + bw, rTmp.top + mapPad + bh);
+            fillPaint.setShader(null);
+            fillPaint.setColor(0xE00C1A2E);
+            canvas.drawRoundRect(rTmp3, bh * 0.5f, bh * 0.5f, fillPaint);
+            strokePaint.setShader(null);
+            strokePaint.setColor(0x9952C4FF);
+            strokePaint.setStrokeWidth(Math.max(1.1f, 1.25f * sc));
+            canvas.drawRoundRect(rTmp3, bh * 0.5f, bh * 0.5f, strokePaint);
+            textPaint.setTextAlign(Paint.Align.LEFT);
+            textPaint.setColor(0xFFEAF6FF);
+            CharSequence ellB = TextUtils.ellipsize(busyTxt, textPaint, Math.max(40f, bw - bh * 0.9f), TextUtils.TruncateAt.END);
+            canvasDrawCenteredText(canvas, ellB.toString(), rTmp3.left + bh * 0.45f, rTmp3.centerY());
+            textPaint.setTypeface(tfRegular);
+
+            page3CancelRouteRect.set(rTmp3.right + gap, rTmp3.centerY() - cancelSz * 0.5f,
+                    rTmp3.right + gap + cancelSz, rTmp3.centerY() + cancelSz * 0.5f);
+            fillPaint.setColor(0xDC2A1016);
+            canvas.drawCircle(page3CancelRouteRect.centerX(), page3CancelRouteRect.centerY(), cancelSz * 0.5f, fillPaint);
+            strokePaint.setColor(0x99F87171);
+            canvas.drawCircle(page3CancelRouteRect.centerX(), page3CancelRouteRect.centerY(), cancelSz * 0.5f, strokePaint);
+            float xr = cancelSz * 0.17f;
+            strokePaint.setColor(0xFFFFE4E6);
+            strokePaint.setStrokeWidth(Math.max(2.0f, cancelSz * 0.06f));
+            canvas.drawLine(page3CancelRouteRect.centerX() - xr, page3CancelRouteRect.centerY() - xr,
+                    page3CancelRouteRect.centerX() + xr, page3CancelRouteRect.centerY() + xr, strokePaint);
+            canvas.drawLine(page3CancelRouteRect.centerX() + xr, page3CancelRouteRect.centerY() - xr,
+                    page3CancelRouteRect.centerX() - xr, page3CancelRouteRect.centerY() + xr, strokePaint);
+        } else if (extNavActive && strSnap[38] != null && !strSnap[38].isEmpty()) {
             float bh = Math.max(52f, cardH * 0.145f);
-            float bw = Math.min(bannerMaxW, rTmp.width() * 0.44f);
+            float actBtnSz = Math.max(38f, Math.min(bh * 0.80f, 48f * sc));
+            float actGap = Math.max(7f, mapPad * 0.55f);
+            float bw = Math.min(Math.max(150f, bannerMaxW - actBtnSz - actGap), rTmp.width() * 0.44f);
             rTmp3.set(rTmp.left + mapPad, rTmp.top + mapPad, rTmp.left + mapPad + bw, rTmp.top + mapPad + bh);
             fillPaint.setShader(null);
             fillPaint.setColor(0xEE137333);
@@ -3648,19 +3883,7 @@ public final class LauncherView extends View {
             strokePaint.setStrokeWidth(Math.max(1.1f, 1.2f * sc));
             canvas.drawRoundRect(rTmp3, bh * 0.18f, bh * 0.18f, strokePaint);
 
-            float ax = rTmp3.left + bh * 0.44f;
-            float ay = rTmp3.centerY();
-            float ar = bh * 0.24f;
-            strokePaint.setColor(0xFFFFFFFF);
-            strokePaint.setStrokeWidth(Math.max(2.6f, bh * 0.068f));
-            strokePaint.setStrokeCap(Paint.Cap.ROUND);
-            strokePaint.setStrokeJoin(Paint.Join.ROUND);
-            canvas.drawLine(ax, ay + ar, ax, ay - ar, strokePaint);
-            pathTmp.reset();
-            pathTmp.moveTo(ax - ar * 0.68f, ay - ar * 0.25f);
-            pathTmp.lineTo(ax, ay - ar);
-            pathTmp.lineTo(ax + ar * 0.68f, ay - ar * 0.25f);
-            canvas.drawPath(pathTmp, strokePaint);
+            drawTurnManeuverGlyph(canvas, rTmp3.left + bh * 0.44f, rTmp3.centerY(), bh * 0.24f, NativeRouteManager.ARROW_STRAIGHT);
 
             float tx = rTmp3.left + bh * 0.88f;
             float tAvail = Math.max(40f, rTmp3.right - tx - mapPad * 0.7f);
@@ -3679,35 +3902,71 @@ public final class LauncherView extends View {
                 canvasDrawCenteredText(canvas, ellDist.toString(), tx, rTmp3.top + bh * 0.71f);
             }
             textPaint.setTypeface(tfRegular);
-        } else {
-            float bh = Math.max(38f, cardH * 0.088f);
-            otaSb.setLength(0);
-            if (hasFix) {
-                otaSb.append(speed).append(" km/h ").append(COMPASS_DIRS[compassIdx]);
-            } else {
-                otaSb.append("GPS Standby");
-            }
-            if (p3Cam != null) {
-                otaSb.append(" · ").append(p3Cam.isHeadingUp() ? "Heading-Up" : "North-Up");
-            }
-            textPaint.setTypeface(tfBold);
-            textPaint.setTextSize(Math.max(12f, bh * 0.40f));
-            float bw = Math.min(bannerMaxW, textPaint.measureText(otaSb, 0, otaSb.length()) + bh * 1.15f);
-            rTmp3.set(rTmp.left + mapPad, rTmp.top + mapPad, rTmp.left + mapPad + bw, rTmp.top + mapPad + bh);
+
+            float btnTop = rTmp3.centerY() - actBtnSz * 0.5f;
+            page3SearchBtnRect.set(rTmp3.right + actGap, btnTop, rTmp3.right + actGap + actBtnSz, btnTop + actBtnSz);
             fillPaint.setShader(null);
-            fillPaint.setColor(0xD60A111D);
-            canvas.drawRoundRect(rTmp3, bh * 0.5f, bh * 0.5f, fillPaint);
+            fillPaint.setColor(0xDC0C1726);
+            canvas.drawCircle(page3SearchBtnRect.centerX(), page3SearchBtnRect.centerY(), actBtnSz * 0.5f, fillPaint);
+            strokePaint.setColor(0x6652C4FF);
+            canvas.drawCircle(page3SearchBtnRect.centerX(), page3SearchBtnRect.centerY(), actBtnSz * 0.5f, strokePaint);
+            drawSearchMagnifierGlyph(canvas, page3SearchBtnRect.centerX(), page3SearchBtnRect.centerY(), actBtnSz * 0.24f, 0xFFF0F7FF);
+        } else {
+            // Google-Maps-Style Search Destination Bar Pill + Compact Live Speed Pill right beside it!
+            float bh = Math.max(40f, cardH * 0.094f);
+            float searchW = Math.min(bannerMaxW * 0.58f, Math.max(bh * 4.5f, rTmp.width() * 0.32f));
+            page3SearchBtnRect.set(rTmp.left + mapPad, rTmp.top + mapPad,
+                    rTmp.left + mapPad + searchW, rTmp.top + mapPad + bh);
+            boolean sPr = (activeMapHudBtn == P3_HUD_SEARCH);
+            fillPaint.setShader(null);
+            fillPaint.setColor(sPr ? 0xEA122A48 : 0xDE0C1524);
+            canvas.drawRoundRect(page3SearchBtnRect, bh * 0.5f, bh * 0.5f, fillPaint);
             strokePaint.setShader(null);
-            strokePaint.setColor(hasFix ? 0x6A38B6FF : 0x3AFFFFFF);
-            strokePaint.setStrokeWidth(Math.max(1.0f, 1.2f * sc));
-            canvas.drawRoundRect(rTmp3, bh * 0.5f, bh * 0.5f, strokePaint);
-            fillPaint.setColor(hasFix ? 0xFF38B6FF : 0xFF94A3B8);
-            canvas.drawCircle(rTmp3.left + bh * 0.42f, rTmp3.centerY(), bh * 0.13f, fillPaint);
+            strokePaint.setColor(sPr ? 0xFF82D8FF : 0x8052C4FF);
+            strokePaint.setStrokeWidth(Math.max(1.1f, 1.3f * sc));
+            canvas.drawRoundRect(page3SearchBtnRect, bh * 0.5f, bh * 0.5f, strokePaint);
+
+            drawSearchMagnifierGlyph(canvas, page3SearchBtnRect.left + bh * 0.48f, page3SearchBtnRect.centerY(), bh * 0.21f, 0xFF76D6FF);
+            textPaint.setTypeface(tfBold);
             textPaint.setTextAlign(Paint.Align.LEFT);
-            textPaint.setColor(0xFFF2F7FC);
-            textPaint.getFontMetrics(fmTmp);
-            float baseY = rTmp3.centerY() - (fmTmp.ascent + fmTmp.descent) * 0.5f;
-            canvas.drawText(otaSb, 0, otaSb.length(), rTmp3.left + bh * 0.72f, baseY, textPaint);
+            textPaint.setColor(0xFFEAF3FC);
+            textPaint.setTextSize(Math.max(12f, bh * 0.36f));
+            CharSequence ellS = TextUtils.ellipsize("ค้นหาปลายทาง...", textPaint,
+                    Math.max(40f, searchW - bh * 1.15f), TextUtils.TruncateAt.END);
+            canvasDrawCenteredText(canvas, ellS.toString(), page3SearchBtnRect.left + bh * 0.86f, page3SearchBtnRect.centerY());
+
+            // Compact live speed + orientation status chip right beside Search bar (if space fits)
+            float chipGap = Math.max(8f, mapPad * 0.65f);
+            float chipLeft = page3SearchBtnRect.right + chipGap;
+            float chipAvail = topRightLimit - chipLeft;
+            if (chipAvail > 110f) {
+                otaSb.setLength(0);
+                if (hasFix) {
+                    otaSb.append(speed).append(" km/h ").append(COMPASS_DIRS[compassIdx]);
+                } else {
+                    otaSb.append("GPS Standby");
+                }
+                if (p3Cam != null) {
+                    otaSb.append(" · ").append(p3Cam.isHeadingUp() ? "Heading-Up" : "North-Up");
+                }
+                textPaint.setTypeface(tfBold);
+                textPaint.setTextSize(Math.max(11.5f, bh * 0.34f));
+                float cw = Math.min(chipAvail, textPaint.measureText(otaSb, 0, otaSb.length()) + bh * 1.05f);
+                rTmp3.set(chipLeft, rTmp.top + mapPad, chipLeft + cw, rTmp.top + mapPad + bh);
+                fillPaint.setShader(null);
+                fillPaint.setColor(0xCE0A111D);
+                canvas.drawRoundRect(rTmp3, bh * 0.5f, bh * 0.5f, fillPaint);
+                strokePaint.setShader(null);
+                strokePaint.setColor(hasFix ? 0x5538B6FF : 0x34FFFFFF);
+                strokePaint.setStrokeWidth(Math.max(1.0f, 1.15f * sc));
+                canvas.drawRoundRect(rTmp3, bh * 0.5f, bh * 0.5f, strokePaint);
+                fillPaint.setColor(hasFix ? 0xFF38B6FF : 0xFF94A3B8);
+                canvas.drawCircle(rTmp3.left + bh * 0.40f, rTmp3.centerY(), bh * 0.12f, fillPaint);
+                textPaint.setColor(0xFFEAF2FA);
+                textPaint.getFontMetrics(fmTmp);
+                float baseY = rTmp3.centerY() - (fmTmp.ascent + fmTmp.descent) * 0.5f;
+                canvas.drawText(otaSb, 0, otaSb.length(), rTmp3.left + bh * 0.68f, baseY, textPaint);
+            }
             textPaint.setTypeface(tfRegular);
         }
 
@@ -3761,20 +4020,25 @@ public final class LauncherView extends View {
         canvasDrawCenteredText(canvas, ellPick.toString(), pTxtLeft, page3MapAppPillRect.centerY());
         textPaint.setTypeface(tfRegular);
 
-        // Bottom-Right Launch Pill ("Open in <Map App>" or live nav ETA when navigating, rects[272..276])
+        // Bottom-Right Launch / Handoff Pill (shows live ETA + selected GPS App when routing!)
         setRect(rTmp2, 272);
         float btnRad = rTmp2.height() * 0.5f;
         fillPaint.setShader(null);
         fillPaint.setColor(0xE2121B29);
         canvas.drawRoundRect(rTmp2, btnRad, btnRad, fillPaint);
         strokePaint.setShader(null);
-        strokePaint.setColor(navActive ? 0x8034D399 : 0x5A52C4FF);
+        strokePaint.setColor(navActive ? 0x9034D399 : 0x5A52C4FF);
         strokePaint.setStrokeWidth(Math.max(1.2f, 1.35f * sc));
         canvas.drawRoundRect(rTmp2, btnRad, btnRad, strokePaint);
 
-        String openText = (navActive && strSnap[40] != null && !strSnap[40].isEmpty())
-                ? (strSnap[40] + " · " + mapName)
-                : ("Open in " + mapName);
+        String openText;
+        if (builtInRt != null) {
+            openText = builtInRt.getCompactEtaSummary() + " · " + mapName;
+        } else if (extNavActive && strSnap[40] != null && !strSnap[40].isEmpty()) {
+            openText = strSnap[40] + " · " + mapName;
+        } else {
+            openText = "Open in " + mapName;
+        }
         float openLblSz = Math.max(12.5f, Math.min(rTmp2.height() * 0.36f, 20f * sc));
         textPaint.setTypeface(tfBold);
         textPaint.setTextSize(openLblSz);
@@ -3876,6 +4140,101 @@ public final class LauncherView extends View {
         fillPaint.setShader(null);
         fillPaint.setColor(color);
         c.drawCircle(cx, cy, Math.max(2.2f, r * 0.24f), fillPaint);
+    }
+
+    private void drawSearchMagnifierGlyph(Canvas c, float cx, float cy, float r, int color) {
+        strokePaint.setShader(null);
+        strokePaint.setColor(color);
+        strokePaint.setStrokeWidth(Math.max(1.8f, r * 0.22f));
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        float lr = r * 0.68f;
+        float lcx = cx - r * 0.16f;
+        float lcy = cy - r * 0.16f;
+        c.drawCircle(lcx, lcy, lr, strokePaint);
+        c.drawLine(lcx + lr * 0.72f, lcy + lr * 0.72f, cx + r * 0.96f, cy + r * 0.96f, strokePaint);
+    }
+
+    private void drawTurnManeuverGlyph(Canvas c, float cx, float cy, float r, int arrowKind) {
+        strokePaint.setShader(null);
+        strokePaint.setColor(0xFFFFFFFF);
+        strokePaint.setStrokeWidth(Math.max(2.2f, r * 0.22f));
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        strokePaint.setStrokeJoin(Paint.Join.ROUND);
+
+        switch (arrowKind) {
+            case NativeRouteManager.ARROW_LEFT:
+            case NativeRouteManager.ARROW_SLIGHT_LEFT: {
+                c.drawLine(cx + r * 0.25f, cy + r * 0.90f, cx + r * 0.25f, cy - r * 0.08f, strokePaint);
+                c.drawLine(cx + r * 0.25f, cy - r * 0.08f, cx - r * 0.75f,
+                        arrowKind == NativeRouteManager.ARROW_SLIGHT_LEFT ? (cy - r * 0.68f) : (cy - r * 0.08f),
+                        strokePaint);
+                float tipX = cx - r * 0.75f;
+                float tipY = arrowKind == NativeRouteManager.ARROW_SLIGHT_LEFT ? (cy - r * 0.68f) : (cy - r * 0.08f);
+                pathTmp.reset();
+                pathTmp.moveTo(tipX + r * 0.42f, tipY - r * 0.36f);
+                pathTmp.lineTo(tipX, tipY);
+                pathTmp.lineTo(tipX + r * 0.42f, tipY + r * 0.36f);
+                c.drawPath(pathTmp, strokePaint);
+                break;
+            }
+            case NativeRouteManager.ARROW_RIGHT:
+            case NativeRouteManager.ARROW_SLIGHT_RIGHT: {
+                c.drawLine(cx - r * 0.25f, cy + r * 0.90f, cx - r * 0.25f, cy - r * 0.08f, strokePaint);
+                c.drawLine(cx - r * 0.25f, cy - r * 0.08f, cx + r * 0.75f,
+                        arrowKind == NativeRouteManager.ARROW_SLIGHT_RIGHT ? (cy - r * 0.68f) : (cy - r * 0.08f),
+                        strokePaint);
+                float tipX = cx + r * 0.75f;
+                float tipY = arrowKind == NativeRouteManager.ARROW_SLIGHT_RIGHT ? (cy - r * 0.68f) : (cy - r * 0.08f);
+                pathTmp.reset();
+                pathTmp.moveTo(tipX - r * 0.42f, tipY - r * 0.36f);
+                pathTmp.lineTo(tipX, tipY);
+                pathTmp.lineTo(tipX - r * 0.42f, tipY + r * 0.36f);
+                c.drawPath(pathTmp, strokePaint);
+                break;
+            }
+            case NativeRouteManager.ARROW_UTURN: {
+                c.drawLine(cx + r * 0.45f, cy + r * 0.85f, cx + r * 0.45f, cy - r * 0.25f, strokePaint);
+                rTmp4.set(cx - r * 0.45f, cy - r * 0.70f, cx + r * 0.45f, cy + r * 0.20f);
+                c.drawArc(rTmp4, 0f, -180f, false, strokePaint);
+                c.drawLine(cx - r * 0.45f, cy - r * 0.25f, cx - r * 0.45f, cy + r * 0.62f, strokePaint);
+                pathTmp.reset();
+                pathTmp.moveTo(cx - r * 0.80f, cy + r * 0.26f);
+                pathTmp.lineTo(cx - r * 0.45f, cy + r * 0.66f);
+                pathTmp.lineTo(cx - r * 0.10f, cy + r * 0.26f);
+                c.drawPath(pathTmp, strokePaint);
+                break;
+            }
+            case NativeRouteManager.ARROW_ROUNDABOUT: {
+                c.drawCircle(cx, cy - r * 0.08f, r * 0.45f, strokePaint);
+                c.drawLine(cx, cy + r * 0.90f, cx, cy + r * 0.38f, strokePaint);
+                c.drawLine(cx + r * 0.34f, cy - r * 0.38f, cx + r * 0.78f, cy - r * 0.82f, strokePaint);
+                break;
+            }
+            case NativeRouteManager.ARROW_ARRIVE: {
+                fillPaint.setShader(null);
+                fillPaint.setColor(0xFFFFFFFF);
+                c.drawCircle(cx, cy - r * 0.25f, r * 0.46f, fillPaint);
+                pathTmp.reset();
+                pathTmp.moveTo(cx - r * 0.38f, cy - r * 0.04f);
+                pathTmp.lineTo(cx, cy + r * 0.88f);
+                pathTmp.lineTo(cx + r * 0.38f, cy - r * 0.04f);
+                pathTmp.close();
+                c.drawPath(pathTmp, fillPaint);
+                fillPaint.setColor(0xFF137333);
+                c.drawCircle(cx, cy - r * 0.25f, r * 0.18f, fillPaint);
+                break;
+            }
+            default: {
+                // Straight ahead arrow
+                c.drawLine(cx, cy + r * 0.90f, cx, cy - r * 0.85f, strokePaint);
+                pathTmp.reset();
+                pathTmp.moveTo(cx - r * 0.56f, cy - r * 0.24f);
+                pathTmp.lineTo(cx, cy - r * 0.85f);
+                pathTmp.lineTo(cx + r * 0.56f, cy - r * 0.24f);
+                c.drawPath(pathTmp, strokePaint);
+                break;
+            }
+        }
     }
 
     // -------------------------------------------------------------------------

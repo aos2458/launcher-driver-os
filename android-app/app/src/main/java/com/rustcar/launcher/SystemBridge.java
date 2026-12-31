@@ -2194,6 +2194,87 @@ public final class SystemBridge {
         return launchMapAppWithZoom(null, mapPkg, null, false);
     }
 
+    /**
+     * Hands off an active built-in destination directly into Google Maps, Waze, iGO, Sygic,
+     * OsmAnd, HERE, Longdo, NOSTRA, or ANY selected GPS app with smooth Zoom-In!
+     * Falls back cleanly to launchMapAppWithZoom if the selected GPS app doesn't handle geo: intents.
+     */
+    public boolean launchMapAppWithDestination(
+            android.app.Activity hostActivity,
+            String mapPkg,
+            android.graphics.RectF sourceRect,
+            double destLat,
+            double destLon,
+            String destName) {
+        clearAccWakeGuard();
+        String targetPkg = (mapPkg != null) ? mapPkg.trim() : "";
+        Bundle launchOpts = buildZoomLaunchOptions(hostActivity, sourceRect);
+        PackageManager pm = appCtx.getPackageManager();
+
+        if (!targetPkg.isEmpty()) {
+            try {
+                Intent navIntent = null;
+                if ("com.google.android.apps.maps".equals(targetPkg)) {
+                    // Direct turn-by-turn voice navigation in Google Maps!
+                    navIntent = new Intent(Intent.ACTION_VIEW,
+                            Uri.parse(String.format(Locale.US, "google.navigation:q=%.6f,%.6f", destLat, destLon)));
+                    navIntent.setPackage(targetPkg);
+                    if (pm.resolveActivity(navIntent, 0) == null) navIntent = null;
+                } else if ("com.waze".equals(targetPkg)) {
+                    navIntent = new Intent(Intent.ACTION_VIEW,
+                            Uri.parse(String.format(Locale.US, "https://waze.com/ul?ll=%.6f,%.6f&navigate=yes", destLat, destLon)));
+                    navIntent.setPackage(targetPkg);
+                    if (pm.resolveActivity(navIntent, 0) == null) navIntent = null;
+                }
+                if (navIntent == null) {
+                    // Standard geo: handoff works with iGO Primo/NextGen/World, Sygic, HERE, OsmAnd, Longdo, NOSTRA, etc.
+                    String encLabel = (destName != null && !destName.isEmpty()) ? Uri.encode(destName) : "";
+                    String geoStr = encLabel.isEmpty()
+                            ? String.format(Locale.US, "geo:%.6f,%.6f?q=%.6f,%.6f", destLat, destLon, destLat, destLon)
+                            : String.format(Locale.US, "geo:%.6f,%.6f?q=%.6f,%.6f(%s)", destLat, destLon, destLat, destLon, encLabel);
+                    navIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(geoStr));
+                    navIntent.setPackage(targetPkg);
+                    if (pm.resolveActivity(navIntent, 0) == null) navIntent = null;
+                }
+                if (navIntent != null) {
+                    navIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                    recordRecentApp(targetPkg);
+                    if (hostActivity != null && launchOpts != null) {
+                        hostActivity.startActivity(navIntent, launchOpts);
+                        try { hostActivity.overridePendingTransition(android.R.anim.fade_in, 0); } catch (Throwable ignored) {}
+                    } else if (hostActivity != null) {
+                        hostActivity.startActivity(navIntent);
+                        try { hostActivity.overridePendingTransition(android.R.anim.fade_in, 0); } catch (Throwable ignored) {}
+                    } else {
+                        appCtx.startActivity(navIntent);
+                    }
+                    return true;
+                }
+            } catch (Throwable ignored) {}
+        }
+        // Fallback: open the selected GPS app normally (never hijacks iGO into Google Maps!)
+        return launchMapAppWithZoom(hostActivity, targetPkg, sourceRect, true);
+    }
+
+    private Bundle buildZoomLaunchOptions(android.app.Activity hostActivity, android.graphics.RectF sourceRect) {
+        if (hostActivity == null || sourceRect == null || sourceRect.width() <= 8f || sourceRect.height() <= 8f) {
+            return null;
+        }
+        try {
+            android.view.View anchor = hostActivity.getWindow().getDecorView();
+            int sx = Math.max(0, Math.round(sourceRect.left));
+            int sy = Math.max(0, Math.round(sourceRect.top));
+            int sw = Math.max(1, Math.round(sourceRect.width()));
+            int sh = Math.max(1, Math.round(sourceRect.height()));
+            if (Build.VERSION.SDK_INT >= 23) {
+                return ActivityOptions.makeClipRevealAnimation(anchor, sx, sy, sw, sh).toBundle();
+            }
+            return ActivityOptions.makeScaleUpAnimation(anchor, sx, sy, sw, sh).toBundle();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     public boolean launchMapAppWithZoom(
             android.app.Activity hostActivity,
             String mapPkg,
