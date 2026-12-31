@@ -525,7 +525,7 @@ public class CarNotificationListener extends NotificationListenerService {
                 || Notification.CATEGORY_NAVIGATION.equals(n.category)
                 || Notification.CATEGORY_ALARM.equals(n.category)
                 || Notification.CATEGORY_SYSTEM.equals(n.category)
-                || Notification.CATEGORY_ERR.equals(n.category)
+                || Notification.CATEGORY_ERROR.equals(n.category)
                 || Notification.CATEGORY_STOPWATCH.equals(n.category)
                 || Notification.CATEGORY_LOCATION_SHARING.equals(n.category);
     }
