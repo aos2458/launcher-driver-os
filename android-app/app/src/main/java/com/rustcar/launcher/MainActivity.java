@@ -47,6 +47,7 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
     private LiveWallpaperHost liveWallpaperHost;
     private LiveMapTileRenderer liveMapTileRenderer;
     private ActivityViewMapHost activityViewMapHost;
+    private FreeformMapHost freeformMapHost;
     private NativeRouteManager nativeRouteManager;
     private android.app.Dialog activeMapSearchDialog;
     private WallpaperProfileManager.Profile wallpaperProfile;
@@ -198,6 +199,8 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             }
         });
         launcherView.setActivityViewMapHost(activityViewMapHost);
+        freeformMapHost = new FreeformMapHost();
+        launcherView.setFreeformTrigger(this::handleFreeformInFrameRequest);
 
         recentAppsOverlay = new RecentAppsOverlay(this, systemBridge, new RecentAppsOverlay.HostCallback() {
             @Override
@@ -322,6 +325,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         if (activityViewMapHost != null) {
             activityViewMapHost.onHostResume();
         }
+        if (freeformMapHost != null) {
+            freeformMapHost.onHostResumed();
+        }
         if (systemBridge != null) {
             systemBridge.resume();
             systemBridge.onActivityResumedOta(this);
@@ -413,6 +419,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         }
         if (activityViewMapHost != null) {
             activityViewMapHost.onHostDestroy();
+        }
+        if (freeformMapHost != null) {
+            freeformMapHost.dismissDialog();
         }
         if (nativeRouteManager != null) {
             nativeRouteManager.destroy();
@@ -883,15 +892,23 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
                     launcherView.invalidate();
                 }
                 break;
-            case NativeBridge.ACTION_SET_MAP_ENGINE_MODE:
+            case NativeBridge.ACTION_SET_MAP_ENGINE_MODE: {
+                int mode = 0;
+                try { mode = Integer.parseInt(arg); } catch (Throwable ignored) {}
                 if (activityViewMapHost != null) {
-                    activityViewMapHost.setEngineEnabled("1".equals(arg));
+                    activityViewMapHost.setEngineEnabled(mode == 1);
+                }
+                if (mode == 2 && freeformMapHost != null
+                        && !FreeformMapHost.isFreeformLikelyEnabled(this)
+                        && !FreeformMapHost.isSetupPromptAcknowledged(this)) {
+                    freeformMapHost.showSetupHelperDialog(this, null);
                 }
                 if (launcherView != null) {
                     launcherView.syncFromRust();
                     launcherView.invalidate();
                 }
                 break;
+            }
             case NativeBridge.ACTION_LAUNCH_VOICE:
                 systemBridge.launchVoice(arg);
                 break;
@@ -1020,6 +1037,39 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         if (d != null) {
             try { d.dismiss(); } catch (Throwable ignored) {}
         }
+    }
+
+    private void handleFreeformInFrameRequest(
+            final boolean isPage3, final android.graphics.RectF localBounds, final boolean isAutoTrigger) {
+        if (isFinishing() || isDestroyed() || freeformMapHost == null || launcherView == null) return;
+        if (isAutoTrigger && !freeformMapHost.canAutoLaunchOnPage3Arrival(this)) {
+            return;
+        }
+        final android.graphics.RectF boundsCopy = new android.graphics.RectF(localBounds);
+        if (!isAutoTrigger
+                && !FreeformMapHost.isFreeformLikelyEnabled(this)
+                && !FreeformMapHost.isSetupPromptAcknowledged(this)) {
+            freeformMapHost.showSetupHelperDialog(this, () -> launchFreeformInFrameNow(boundsCopy, false));
+            return;
+        }
+        launchFreeformInFrameNow(boundsCopy, isAutoTrigger);
+    }
+
+    private void launchFreeformInFrameNow(android.graphics.RectF localBounds, boolean isAutoTrigger) {
+        if (isFinishing() || isDestroyed() || freeformMapHost == null || launcherView == null) return;
+        if (systemBridge != null) {
+            systemBridge.clearAccWakeGuard();
+        }
+        NativeRouteManager.ActiveRoute activeRt = (nativeRouteManager != null)
+                ? nativeRouteManager.getActiveRoute() : null;
+        freeformMapHost.launchInFrame(
+                this,
+                launcherView,
+                localBounds,
+                launcherView.getSelectedMapPackage(),
+                launcherView.getSelectedMapLabel(),
+                activeRt,
+                isAutoTrigger);
     }
 
     private void launchMapWithSmoothZoom(final String sourceTag, final String mapPkg, final boolean navMode) {

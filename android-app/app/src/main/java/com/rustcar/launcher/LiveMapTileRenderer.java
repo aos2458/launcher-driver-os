@@ -57,7 +57,7 @@ public final class LiveMapTileRenderer {
     private static final int CONNECT_TIMEOUT_MS = 5_000;
     private static final int READ_TIMEOUT_MS = 6_000;
     private static final long FAIL_RETRY_COOLDOWN_MS = 15_000L;
-    private static final String USER_AGENT = "DriveOS-Launcher/beta-3 (Android Automotive)";
+    private static final String USER_AGENT = "DriveOS-Launcher/beta-4 (Android Automotive)";
 
     // -------------------------------------------------------------------------
     // Independent 60 FPS Interactive Camera (one for Mini Map, one for Page 3)

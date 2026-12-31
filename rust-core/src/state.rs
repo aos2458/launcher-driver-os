@@ -127,9 +127,9 @@ impl Default for OtaState {
         Self {
             status: ota_status::IDLE,
             progress: 0,
-            current_version: "beta 3".to_string(),
+            current_version: "beta 4".to_string(),
             latest_version: String::new(),
-            message: "Beta 3 · Hybrid Map (Native + ActivityView)".to_string(),
+            message: "Beta 4 · Zero-Root Hybrid Map (Native + ActivityView + Freeform)".to_string(),
         }
     }
 }
@@ -532,7 +532,7 @@ impl LauncherEngine {
         );
         engine.push_action(
             action_kind::SET_MAP_ENGINE_MODE,
-            engine.config.map_engine_mode.clamp(0, 1).to_string(),
+            engine.config.map_engine_mode.clamp(0, 2).to_string(),
         );
         engine.emit_live_wallpaper_state();
         engine
@@ -2493,16 +2493,16 @@ impl LauncherEngine {
                 self.show_toast("Right Widget: Mini Live Map");
             }
             settings_id::TOGGLE_MAP_ENGINE => {
-                self.config.map_engine_mode = if self.config.map_engine_mode == 0 { 1 } else { 0 };
+                self.config.map_engine_mode = (self.config.map_engine_mode.clamp(0, 2) + 1) % 3;
                 self.save_config();
                 self.push_action(
                     action_kind::SET_MAP_ENGINE_MODE,
                     self.config.map_engine_mode.to_string(),
                 );
-                self.show_toast(if self.config.map_engine_mode == 1 {
-                    "Map Engine: ActivityView (Real App · Auto-Fallback)"
-                } else {
-                    "Map Engine: Native 60 FPS Dark Map"
+                self.show_toast(match self.config.map_engine_mode {
+                    1 => "Map Engine: ActivityView (OEM Android 9-11 · Auto-Fallback)",
+                    2 => "Map Engine: Freeform Window (No-Root Android 10+ · In Frame)",
+                    _ => "Map Engine: Native 60 FPS Dark Map",
                 });
             }
             settings_id::PICK_MAP_APP => {

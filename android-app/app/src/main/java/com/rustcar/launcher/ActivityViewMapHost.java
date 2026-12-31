@@ -120,7 +120,7 @@ public final class ActivityViewMapHost extends FrameLayout {
             }
             readyPollCount++;
             if (readyPollCount >= READY_POLL_MAX_TRIES) {
-                triggerFallback("ROM ไม่เปิดสิทธิ์สร้าง VirtualDisplay ของ ActivityView — กลับใช้แผนที่ Native 60 FPS");
+                triggerFallback("ROM ไม่เปิดสิทธิ์ ActivityView — กลับใช้ Native 60 FPS (ลองเปลี่ยนเป็น Map: Freeform แบบไม่ Root ได้)");
                 return;
             }
             mainHandler.postDelayed(this, READY_POLL_INTERVAL_MS);
@@ -371,10 +371,10 @@ public final class ActivityViewMapHost extends FrameLayout {
             return null;
         } catch (ClassNotFoundException e) {
             return "Android " + Build.VERSION.RELEASE
-                    + " ไม่มีคลาส ActivityView ใน ROM — ใช้แผนที่ Native 60 FPS";
+                    + " ไม่มี ActivityView — กลับใช้ Native 60 FPS (ลองเปลี่ยนเป็น Map: Freeform แบบไม่ Root ได้)";
         } catch (Throwable t) {
             return "ROM ล็อกสิทธิ์ ActivityView (" + t.getClass().getSimpleName()
-                    + ") — กลับใช้แผนที่ Native 60 FPS";
+                    + ") — กลับใช้ Native 60 FPS (ลอง Map: Freeform ได้)";
         }
     }
 

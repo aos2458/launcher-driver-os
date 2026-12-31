@@ -3,14 +3,14 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${OTA_REPO_SLUG:-aos2458/launcher-driver-os}"
-RELEASE_TAG="${OTA_RELEASE_TAG:-beta-3}"
-LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-beta3-android7.1+.apk}"
-STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-beta3-android7.1+.apk}"
+RELEASE_TAG="${OTA_RELEASE_TAG:-beta-4}"
+LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-beta4-android7.1+.apk}"
+STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-beta4-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta 3 (Car Stereo Edition): Hybrid Map Engine — Native 60 FPS Dark Map + Built-in Search & OSRM Routing (default) + optional ActivityView Beta real-app embed (Google Maps / iGO / Waze / Sygic inside Mini Map & Page 3 on unlocked OEM Android 9-11 ROMs) with automatic zero-crash fallback}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta 3 (Standard Edition): Hybrid Map Engine — Native 60 FPS Dark Map + Built-in Search & OSRM Routing (default) + optional ActivityView Beta real-app embed with automatic zero-crash fallback}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta 4 (Car Stereo Edition): Zero-Root 3-Engine Hybrid Map — Native 60 FPS Dark Map + OSRM Routing (default), OEM ActivityView (Android 9-11), and Built-in Non-Root Freeform Window (Android 10-15 In Frame with exact bounds + Full screen reset)}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta 4 (Standard Edition): Zero-Root 3-Engine Hybrid Map — Native 60 FPS Dark Map + OSRM Routing (default), OEM ActivityView, and Built-in Non-Root Freeform Window (Android 10-15 In Frame with exact bounds + Full screen reset)}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-v1.3.H16: อ่านแบตตรงจาก BatteryManager.BATTERY_PROPERTY_CAPACITY 1:1 กับแถบสถานะมือถือ + ส่งข้อมูลไวขึ้น (150ms debounce / 12s keepalive) เพื่อแสดงแบต Realtime บนจอติดรถ}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"

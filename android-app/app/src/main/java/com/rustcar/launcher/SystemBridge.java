@@ -2266,10 +2266,11 @@ public final class SystemBridge {
             int sy = Math.max(0, Math.round(sourceRect.top));
             int sw = Math.max(1, Math.round(sourceRect.width()));
             int sh = Math.max(1, Math.round(sourceRect.height()));
-            if (Build.VERSION.SDK_INT >= 23) {
-                return ActivityOptions.makeClipRevealAnimation(anchor, sx, sy, sw, sh).toBundle();
-            }
-            return ActivityOptions.makeScaleUpAnimation(anchor, sx, sy, sw, sh).toBundle();
+            ActivityOptions ao = (Build.VERSION.SDK_INT >= 23)
+                    ? ActivityOptions.makeClipRevealAnimation(anchor, sx, sy, sw, sh)
+                    : ActivityOptions.makeScaleUpAnimation(anchor, sx, sy, sw, sh);
+            FreeformMapHost.applyFullscreenWindowing(ao);
+            return ao.toBundle();
         } catch (Throwable ignored) {
             return null;
         }
@@ -2303,11 +2304,11 @@ public final class SystemBridge {
                 int sy = Math.max(0, Math.round(sourceRect.top));
                 int sw = Math.max(1, Math.round(sourceRect.width()));
                 int sh = Math.max(1, Math.round(sourceRect.height()));
-                if (Build.VERSION.SDK_INT >= 23) {
-                    launchOpts = ActivityOptions.makeClipRevealAnimation(anchor, sx, sy, sw, sh).toBundle();
-                } else {
-                    launchOpts = ActivityOptions.makeScaleUpAnimation(anchor, sx, sy, sw, sh).toBundle();
-                }
+                ActivityOptions ao = (Build.VERSION.SDK_INT >= 23)
+                        ? ActivityOptions.makeClipRevealAnimation(anchor, sx, sy, sw, sh)
+                        : ActivityOptions.makeScaleUpAnimation(anchor, sx, sy, sw, sh);
+                FreeformMapHost.applyFullscreenWindowing(ao);
+                launchOpts = ao.toBundle();
             } catch (Throwable ignored) {
                 launchOpts = null;
             }

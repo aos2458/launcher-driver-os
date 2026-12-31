@@ -206,7 +206,7 @@ public final class NativeRouteManager {
     private static final long REROUTE_COOLDOWN_MS = 14_000L;
     private static final double OFF_ROUTE_THRESHOLD_M = 85.0;
     private static final String USER_AGENT =
-            "DriveOS-Launcher/beta-3 (Android Automotive; https://github.com/aos2458/launcher-driver-os)";
+            "DriveOS-Launcher/beta-4 (Android Automotive; https://github.com/aos2458/launcher-driver-os)";
 
     private final Context appCtx;
     private final RouteListener listener;
