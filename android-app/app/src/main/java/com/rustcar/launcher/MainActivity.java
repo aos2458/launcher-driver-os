@@ -321,7 +321,7 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             liveWallpaperHost.enterLowMemoryFallback();
         }
         if (liveMapTileRenderer != null && level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
-            liveMapTileRenderer.onTrimMemory();
+            liveMapTileRenderer.onTrimMemory(level);
         }
     }
 
@@ -909,9 +909,46 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             case NativeBridge.ACTION_SET_KEEP_BT_AUDIO_BG:
                 systemBridge.setKeepBtAudioBgEnabled("1".equals(arg));
                 break;
+            case NativeBridge.ACTION_SET_NAV_CONFIG:
+                applyNavigationConfigAction(arg);
+                break;
             default:
                 break;
         }
+    }
+
+    private void applyNavigationConfigAction(String arg) {
+        if (arg == null || arg.isEmpty()) return;
+        try {
+            String[] p = arg.split("\\|");
+            if (p.length < 13) return;
+            boolean avoidTolls = "1".equals(p[0]);
+            boolean avoidHighways = "1".equals(p[1]);
+            boolean avoidFerries = "1".equals(p[2]);
+            boolean useMiles = "1".equals(p[3]);
+            int voiceMode = Integer.parseInt(p[4]);
+            boolean autoReroute = "1".equals(p[5]);
+            int arrowSize = Integer.parseInt(p[6]);
+            int mapLayer = Integer.parseInt(p[7]);
+            boolean mode3d = "1".equals(p[8]);
+            boolean northUp = "1".equals(p[9]);
+            boolean showSpeedo = "1".equals(p[10]);
+            boolean trafficAlerts = "1".equals(p[12]);
+
+            if (liveMapTileRenderer != null) {
+                liveMapTileRenderer.applyNavigationPreferences(arrowSize, mapLayer, mode3d, northUp);
+            }
+            if (nativeRouteManager != null && systemBridge != null) {
+                nativeRouteManager.applyRouteOptions(
+                        avoidTolls, avoidHighways, avoidFerries, useMiles, voiceMode, autoReroute,
+                        systemBridge.getLastLat(), systemBridge.getLastLon(), systemBridge.hasRealGpsFix());
+            }
+            if (launcherView != null) {
+                launcherView.applyNavDisplayFlags(useMiles, showSpeedo, trafficAlerts);
+                launcherView.kickAnimation();
+                launcherView.invalidate();
+            }
+        } catch (Throwable ignored) {}
     }
 
     private void openDestinationSearchDialog() {
@@ -983,12 +1020,18 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
                     public void onToggleLiveTraffic() {
                         if (liveMapTileRenderer != null) {
                             String next = liveMapTileRenderer.toggleTrafficOverlay();
+                            int vm = (nativeRouteManager != null) ? nativeRouteManager.getVoiceMode() : 0;
+                            NativeBridge.nativeSyncNavQuickState(
+                                    liveMapTileRenderer.getMapLayer(),
+                                    liveMapTileRenderer.is3dEnabled(),
+                                    vm);
                             try {
                                 Toast.makeText(MainActivity.this,
                                         "Google Maps: " + next, Toast.LENGTH_SHORT).show();
                             } catch (Throwable ignored) {}
                         }
                         if (launcherView != null) {
+                            launcherView.syncFromRust();
                             launcherView.invalidate();
                         }
                     }

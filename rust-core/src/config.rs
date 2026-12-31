@@ -142,6 +142,24 @@ pub struct LauncherConfig {
     pub map_engine_mode: i32,
     /// Persisted GPS Trip Odometer distance in meters (resettable to 0.0 from Mode 2 or Page 3).
     pub trip_distance_m: f64,
+    /// Dedicated Navigation Setting preferences (Google Maps route options, arrow size, 3D, voice & traffic).
+    pub nav_avoid_tolls: bool,
+    pub nav_avoid_highways: bool,
+    pub nav_avoid_ferries: bool,
+    /// 0 = Kilometers (km / km/h), 1 = Miles (mi / mph)
+    pub nav_distance_unit: i32,
+    /// 0 = All Voice Guidance, 1 = Traffic/Hazard Alerts Only, 2 = Muted
+    pub nav_voice_mode: i32,
+    pub nav_auto_reroute: bool,
+    /// Navigation arrow puck size: 0 = Small (75%), 1 = Normal (100%), 2 = Large (130%), 3 = XL (160%)
+    pub nav_arrow_size: i32,
+    /// Default Google Maps tile layer: 0=Night·Traffic, 1=Night Road, 2=Sat·Traffic, 3=Satellite, 4=Day·Traffic
+    pub nav_map_layer: i32,
+    pub nav_3d_view: bool,
+    pub nav_north_up: bool,
+    pub nav_show_speedometer: bool,
+    pub nav_live_traffic: bool,
+    pub nav_traffic_alerts: bool,
 }
 
 impl Default for LauncherConfig {
@@ -193,6 +211,19 @@ impl Default for LauncherConfig {
             right_widget_mode: 0,
             map_engine_mode: 0,
             trip_distance_m: 0.0,
+            nav_avoid_tolls: false,
+            nav_avoid_highways: false,
+            nav_avoid_ferries: false,
+            nav_distance_unit: 0,
+            nav_voice_mode: 0,
+            nav_auto_reroute: true,
+            nav_arrow_size: 1,
+            nav_map_layer: 0,
+            nav_3d_view: true,
+            nav_north_up: false,
+            nav_show_speedometer: true,
+            nav_live_traffic: true,
+            nav_traffic_alerts: true,
         }
     }
 }
@@ -291,6 +322,19 @@ impl LauncherConfig {
         out.push_str(&format!("right_widget_mode={}\n", self.right_widget_mode.clamp(0, 2)));
         out.push_str("map_engine_mode=0\n");
         out.push_str(&format!("trip_distance_m={:.2}\n", self.trip_distance_m.max(0.0)));
+        out.push_str(&format!("nav_avoid_tolls={}\n", if self.nav_avoid_tolls { 1 } else { 0 }));
+        out.push_str(&format!("nav_avoid_highways={}\n", if self.nav_avoid_highways { 1 } else { 0 }));
+        out.push_str(&format!("nav_avoid_ferries={}\n", if self.nav_avoid_ferries { 1 } else { 0 }));
+        out.push_str(&format!("nav_distance_unit={}\n", self.nav_distance_unit.clamp(0, 1)));
+        out.push_str(&format!("nav_voice_mode={}\n", self.nav_voice_mode.clamp(0, 2)));
+        out.push_str(&format!("nav_auto_reroute={}\n", if self.nav_auto_reroute { 1 } else { 0 }));
+        out.push_str(&format!("nav_arrow_size={}\n", self.nav_arrow_size.clamp(0, 3)));
+        out.push_str(&format!("nav_map_layer={}\n", self.nav_map_layer.clamp(0, 4)));
+        out.push_str(&format!("nav_3d_view={}\n", if self.nav_3d_view { 1 } else { 0 }));
+        out.push_str(&format!("nav_north_up={}\n", if self.nav_north_up { 1 } else { 0 }));
+        out.push_str(&format!("nav_show_speedometer={}\n", if self.nav_show_speedometer { 1 } else { 0 }));
+        out.push_str(&format!("nav_live_traffic={}\n", if self.nav_live_traffic { 1 } else { 0 }));
+        out.push_str(&format!("nav_traffic_alerts={}\n", if self.nav_traffic_alerts { 1 } else { 0 }));
 
         for (i, slot) in self.home_slots.iter().enumerate() {
             if let Some(s) = slot {
@@ -451,6 +495,35 @@ impl LauncherConfig {
                         }
                     }
                 }
+                "nav_avoid_tolls" => cfg.nav_avoid_tolls = v == "1",
+                "nav_avoid_highways" => cfg.nav_avoid_highways = v == "1",
+                "nav_avoid_ferries" => cfg.nav_avoid_ferries = v == "1",
+                "nav_distance_unit" => {
+                    if let Ok(n) = v.parse::<i32>() {
+                        cfg.nav_distance_unit = n.clamp(0, 1);
+                    }
+                }
+                "nav_voice_mode" => {
+                    if let Ok(n) = v.parse::<i32>() {
+                        cfg.nav_voice_mode = n.clamp(0, 2);
+                    }
+                }
+                "nav_auto_reroute" => cfg.nav_auto_reroute = v == "1",
+                "nav_arrow_size" => {
+                    if let Ok(n) = v.parse::<i32>() {
+                        cfg.nav_arrow_size = n.clamp(0, 3);
+                    }
+                }
+                "nav_map_layer" => {
+                    if let Ok(n) = v.parse::<i32>() {
+                        cfg.nav_map_layer = n.clamp(0, 4);
+                    }
+                }
+                "nav_3d_view" => cfg.nav_3d_view = v == "1",
+                "nav_north_up" => cfg.nav_north_up = v == "1",
+                "nav_show_speedometer" => cfg.nav_show_speedometer = v == "1",
+                "nav_live_traffic" => cfg.nav_live_traffic = v == "1",
+                "nav_traffic_alerts" => cfg.nav_traffic_alerts = v == "1",
                 _ => {
                     if let Some(idx_str) = k.strip_prefix("home_") {
                         if let Ok(idx) = idx_str.parse::<usize>() {

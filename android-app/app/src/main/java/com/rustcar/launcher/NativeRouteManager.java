@@ -171,8 +171,8 @@ public final class NativeRouteManager {
         }
 
         public String getDisplayTurnDistance() {
-            if (arrived) return "0 ม.";
-            return formatDistanceTh(nextTurnMeters);
+            if (arrived) return globalUseMiles ? "0 ft" : "0 ม.";
+            return formatDistanceUnit(nextTurnMeters, globalUseMiles);
         }
 
         public String getEtaDurationLabel() {
@@ -190,7 +190,7 @@ public final class NativeRouteManager {
             if (arrived) return destName;
             long arriveEpoch = System.currentTimeMillis() + Math.round(remainingSec * 1000.0);
             String etaClock = new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(arriveEpoch));
-            return formatDistanceTh(remainingMeters) + " · " + etaClock + " น.";
+            return formatDistanceUnit(remainingMeters, globalUseMiles) + " · " + etaClock + " น.";
         }
 
         public String getCompactEtaSummary() {
@@ -202,9 +202,11 @@ public final class NativeRouteManager {
             if (arrived) return "ถึงแล้ว";
             int mins = Math.max(1, (int) Math.round(remainingSec / 60.0));
             String durTxt = (mins >= 60) ? ((mins / 60) + " ชม. " + (mins % 60) + " น.") : (mins + " นาที");
-            return durTxt + " · " + formatDistanceTh(remainingMeters);
+            return durTxt + " · " + formatDistanceUnit(remainingMeters, globalUseMiles);
         }
     }
+
+    private static volatile boolean globalUseMiles = false;
 
     private static final String PREFS_RECENT = "driveos_recent_dests";
     private static final String KEY_RECENTS_JSON = "recents_v1";
@@ -214,7 +216,7 @@ public final class NativeRouteManager {
     private static final long REROUTE_COOLDOWN_MS = 14_000L;
     private static final double OFF_ROUTE_THRESHOLD_M = 85.0;
     private static final String USER_AGENT =
-            "DriveOS-Launcher/beta-gmap-8 (Android Automotive; https://github.com/aos2458/launcher-driver-os)";
+            "DriveOS-Launcher/beta-gmap-9 (Android Automotive; https://github.com/aos2458/launcher-driver-os)";
 
     private final Context appCtx;
     private final RouteListener listener;
@@ -222,6 +224,12 @@ public final class NativeRouteManager {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService netExec = Executors.newFixedThreadPool(2);
     private final float[] distTmp = new float[1];
+
+    // Real Google Maps Route Preferences (synced live from Navigation Setting)
+    private volatile boolean avoidTolls = false;
+    private volatile boolean avoidHighways = false;
+    private volatile boolean avoidFerries = false;
+    private volatile boolean autoRerouteEnabled = true;
 
     private volatile ActiveRoute activeRoute = null;
     private volatile boolean routingInProgress = false;
@@ -235,6 +243,44 @@ public final class NativeRouteManager {
         this.appCtx = context.getApplicationContext();
         this.listener = listener;
         this.voiceGuide = new NavVoiceGuide(this.appCtx);
+    }
+
+    public void applyRouteOptions(
+            boolean avoidTolls,
+            boolean avoidHighways,
+            boolean avoidFerries,
+            boolean useMiles,
+            int voiceMode,
+            boolean autoReroute,
+            double curLat,
+            double curLon,
+            boolean hasFix) {
+        boolean exclChanged = (this.avoidTolls != avoidTolls)
+                || (this.avoidHighways != avoidHighways)
+                || (this.avoidFerries != avoidFerries);
+        this.avoidTolls = avoidTolls;
+        this.avoidHighways = avoidHighways;
+        this.avoidFerries = avoidFerries;
+        this.autoRerouteEnabled = autoReroute;
+        globalUseMiles = useMiles;
+        voiceGuide.setUseMiles(useMiles);
+        voiceGuide.setVoiceMode(voiceMode);
+
+        // If user toggled Avoid Tolls / Highways / Ferries while a route is active, immediately recalculate!
+        ActiveRoute cur = activeRoute;
+        if (exclChanged && cur != null && !cur.arrived && hasFix) {
+            requestOsrmRoute(curLat, curLon, cur.destLat, cur.destLon, cur.destName, cur.navigatingStarted);
+        } else {
+            notifyListener();
+        }
+    }
+
+    public int getVoiceMode() {
+        return voiceGuide.getVoiceMode();
+    }
+
+    public boolean isUsingMiles() {
+        return globalUseMiles;
     }
 
     public boolean isVoiceMuted() {
@@ -456,12 +502,22 @@ public final class NativeRouteManager {
             if (destroyed || gen != routeRequestGen) return;
             ActiveRoute built = null;
             try {
-                String url = String.format(Locale.US,
+                String baseUrl = String.format(Locale.US,
                         "https://router.project-osrm.org/route/v1/driving/%.6f,%.6f;%.6f,%.6f?overview=full&geometries=geojson&steps=true",
                         fromLon, fromLat, toLon, toLat);
-                String body = httpGetText(url);
-                if (body != null && !body.isEmpty()) {
-                    built = parseOsrmResponse(body, destName, toLat, toLon);
+                String excludeParam = buildOsrmExcludeParam();
+                if (!excludeParam.isEmpty()) {
+                    String bodyExcl = httpGetText(baseUrl + "&exclude=" + excludeParam);
+                    if (bodyExcl != null && !bodyExcl.isEmpty()) {
+                        built = parseOsrmResponse(bodyExcl, destName, toLat, toLon);
+                    }
+                }
+                if (built == null) {
+                    // Fallback gracefully if OSRM server does not support the specific exclude combination
+                    String body = httpGetText(baseUrl);
+                    if (body != null && !body.isEmpty()) {
+                        built = parseOsrmResponse(body, destName, toLat, toLon);
+                    }
                 }
             } catch (Throwable ignored) {}
 
@@ -572,9 +628,9 @@ public final class NativeRouteManager {
             }
         }
 
-        // 4. Smart Auto-Reroute if car deviates > 85m off-route for >= 4 seconds
+        // 4. Smart Auto-Reroute if enabled and car deviates > 85m off-route for >= 4 seconds
         long now = SystemClock.elapsedRealtime();
-        if (bestDist > OFF_ROUTE_THRESHOLD_M) {
+        if (autoRerouteEnabled && bestDist > OFF_ROUTE_THRESHOLD_M) {
             if (offRouteSinceMs == 0L) {
                 offRouteSinceMs = now;
             } else if (!routingInProgress
@@ -768,7 +824,37 @@ public final class NativeRouteManager {
         return "ตรงไป" + rSuffix;
     }
 
+    private String buildOsrmExcludeParam() {
+        StringBuilder sb = new StringBuilder();
+        if (avoidTolls) sb.append("toll");
+        if (avoidHighways) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append("motorway");
+        }
+        if (avoidFerries) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append("ferry");
+        }
+        return sb.toString();
+    }
+
     public static String formatDistanceTh(double meters) {
+        return formatDistanceUnit(meters, globalUseMiles);
+    }
+
+    public static String formatDistanceUnit(double meters, boolean milesMode) {
+        if (milesMode) {
+            double miles = meters / 1609.344;
+            if (miles < 0.2) {
+                int ft = Math.max(50, ((int) Math.round((meters * 3.28084) / 50.0)) * 50);
+                if (meters < 20.0) ft = Math.max(0, (int) Math.round(meters * 3.28084));
+                return ft + " ft";
+            }
+            if (miles < 100.0) {
+                return String.format(Locale.US, "%.1f mi", miles);
+            }
+            return String.format(Locale.US, "%.0f mi", miles);
+        }
         if (meters < 1000.0) {
             int m = Math.max(10, ((int) Math.round(meters / 10.0)) * 10);
             if (meters < 50.0) m = Math.max(0, (int) Math.round(meters));

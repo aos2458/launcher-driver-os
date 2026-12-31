@@ -13,15 +13,21 @@ import android.speech.tts.UtteranceProgressListener;
 import java.util.Locale;
 
 /**
- * Lightweight Built-in Thai Turn-by-Turn Voice Guidance Engine (beta gmap 7).
+ * Lightweight Built-in Thai Turn-by-Turn Voice Guidance Engine (beta gmap 9).
+ * - Supports Google Maps 3-mode voice settings: All Voice (0), Alerts Only (1), Muted (2).
  * - Uses Android's built-in TextToSpeech (zero extra APK weight, zero RAM until navigation starts).
  * - Automatically ducks background music/radio while speaking and restores volume immediately after.
  * - Smart non-spam per-step triggers (start, 500m approach, 120m imminent turn, reroute, arrival).
  */
 public final class NavVoiceGuide {
 
+    public static final int VOICE_ALL = 0;
+    public static final int VOICE_ALERTS_ONLY = 1;
+    public static final int VOICE_MUTED = 2;
+
     private static final String PREFS_NAME = "driveos_gmap_prefs";
     private static final String KEY_VOICE_MUTED = "gmap_voice_muted_v7";
+    private static final String KEY_VOICE_MODE = "gmap_voice_mode_v9";
 
     private final Context appCtx;
     private final AudioManager audioManager;
@@ -29,7 +35,8 @@ public final class NavVoiceGuide {
     private TextToSpeech tts;
     private boolean ttsReady = false;
     private boolean ttsInitializing = false;
-    private volatile boolean muted = false;
+    private volatile int voiceMode = VOICE_ALL;
+    private volatile boolean useMiles = false;
     private volatile boolean destroyed = false;
     private String pendingUtterance = null;
     private AudioFocusRequest focusRequestObj = null;
@@ -46,26 +53,44 @@ public final class NavVoiceGuide {
         this.audioManager = (AudioManager) appCtx.getSystemService(Context.AUDIO_SERVICE);
         try {
             SharedPreferences sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            this.muted = sp.getBoolean(KEY_VOICE_MUTED, false);
+            if (sp.contains(KEY_VOICE_MODE)) {
+                this.voiceMode = Math.max(VOICE_ALL, Math.min(VOICE_MUTED, sp.getInt(KEY_VOICE_MODE, VOICE_ALL)));
+            } else {
+                this.voiceMode = sp.getBoolean(KEY_VOICE_MUTED, false) ? VOICE_MUTED : VOICE_ALL;
+            }
         } catch (Throwable ignored) {}
     }
 
-    public boolean isMuted() {
-        return muted;
+    public int getVoiceMode() {
+        return voiceMode;
     }
 
-    public boolean toggleMute() {
-        muted = !muted;
+    public void setVoiceMode(int mode) {
+        int clean = Math.max(VOICE_ALL, Math.min(VOICE_MUTED, mode));
+        this.voiceMode = clean;
         try {
             appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     .edit()
-                    .putBoolean(KEY_VOICE_MUTED, muted)
+                    .putInt(KEY_VOICE_MODE, clean)
+                    .putBoolean(KEY_VOICE_MUTED, clean == VOICE_MUTED)
                     .apply();
         } catch (Throwable ignored) {}
-        if (muted) {
+        if (clean == VOICE_MUTED) {
             stopSpeaking();
         }
-        return muted;
+    }
+
+    public void setUseMiles(boolean miles) {
+        this.useMiles = miles;
+    }
+
+    public boolean isMuted() {
+        return voiceMode == VOICE_MUTED;
+    }
+
+    public boolean toggleMute() {
+        setVoiceMode(voiceMode == VOICE_MUTED ? VOICE_ALL : VOICE_MUTED);
+        return voiceMode == VOICE_MUTED;
     }
 
     public void resetRouteTracking() {
@@ -76,7 +101,7 @@ public final class NavVoiceGuide {
 
     public void announceNavigationStart(String destName, String firstInstruction) {
         resetRouteTracking();
-        if (muted || destroyed) return;
+        if (voiceMode != VOICE_ALL || destroyed) return;
         StringBuilder sb = new StringBuilder();
         sb.append("เริ่มนำทาง");
         if (destName != null && !destName.trim().isEmpty()) {
@@ -90,23 +115,30 @@ public final class NavVoiceGuide {
 
     public void announceRerouting() {
         resetRouteTracking();
-        if (muted || destroyed) return;
+        if (voiceMode == VOICE_MUTED || destroyed) return;
         speakNow("กำลังคำนวณเส้นทางใหม่");
     }
 
     public void announceTrafficHazard(String phrase, float distanceMeters) {
-        if (muted || destroyed || phrase == null || phrase.trim().isEmpty()) return;
-        int rounded = Math.max(50, ((Math.round(distanceMeters) + 25) / 50) * 50);
-        speakNow("ระวัง " + phrase.trim() + " ในระยะ " + rounded + " เมตร");
+        if (voiceMode == VOICE_MUTED || destroyed || phrase == null || phrase.trim().isEmpty()) return;
+        String distPhrase;
+        if (useMiles) {
+            int ft = Math.max(100, ((int) Math.round((distanceMeters * 3.28084) / 50.0)) * 50);
+            distPhrase = ft + " ฟุต";
+        } else {
+            int rounded = Math.max(50, ((Math.round(distanceMeters) + 25) / 50) * 50);
+            distPhrase = rounded + " เมตร";
+        }
+        speakNow("ระวัง " + phrase.trim() + " ในระยะ " + distPhrase);
     }
 
     public void announceReportConfirmed(String titleTh) {
-        if (muted || destroyed || titleTh == null || titleTh.trim().isEmpty()) return;
+        if (voiceMode == VOICE_MUTED || destroyed || titleTh == null || titleTh.trim().isEmpty()) return;
         speakNow("รายงาน " + titleTh.trim() + " บนแผนที่แล้ว");
     }
 
     public void onLiveProgress(int stepIndex, double nextTurnMeters, String instruction, boolean arrived) {
-        if (muted || destroyed) return;
+        if (voiceMode != VOICE_ALL || destroyed) return;
         if (arrived) {
             if (!announcedArrival) {
                 announcedArrival = true;
@@ -125,11 +157,11 @@ public final class NavVoiceGuide {
             if (nextTurnMeters <= 45.0) {
                 speakNow(instruction.trim());
             } else {
-                speakNow("อีก 100 เมตร " + instruction.trim());
+                speakNow((useMiles ? "อีก 300 ฟุต " : "อีก 100 เมตร ") + instruction.trim());
             }
         } else if (nextTurnMeters <= 520.0 && nextTurnMeters > 220.0 && lastAnnouncedStage < 1) {
             lastAnnouncedStage = 1;
-            speakNow("อีก 500 เมตร " + instruction.trim());
+            speakNow((useMiles ? "อีก 0.3 ไมล์ " : "อีก 500 เมตร ") + instruction.trim());
         }
     }
 
@@ -153,7 +185,7 @@ public final class NavVoiceGuide {
     }
 
     private void speakNow(final String text) {
-        if (destroyed || muted || text == null || text.trim().isEmpty()) return;
+        if (destroyed || voiceMode == VOICE_MUTED || text == null || text.trim().isEmpty()) return;
         if (!ttsReady) {
             pendingUtterance = text;
             ensureTtsInit();
@@ -207,7 +239,7 @@ public final class NavVoiceGuide {
                         ttsReady = true;
                         String pending = pendingUtterance;
                         pendingUtterance = null;
-                        if (pending != null && !muted) {
+                        if (pending != null && voiceMode != VOICE_MUTED) {
                             speakNow(pending);
                         }
                     } catch (Throwable ignored) {

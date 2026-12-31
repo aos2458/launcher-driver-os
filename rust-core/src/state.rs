@@ -100,6 +100,7 @@ pub mod action_kind {
     pub const LAUNCH_MAP_ZOOM: i32 = 31;
     pub const RESET_TRIP_ODOMETER: i32 = 32;
     pub const MAP_CONTROL: i32 = 33;
+    pub const SET_NAV_CONFIG: i32 = 34;
 }
 
 pub mod ota_status {
@@ -126,9 +127,9 @@ impl Default for OtaState {
         Self {
             status: ota_status::IDLE,
             progress: 0,
-            current_version: "beta gmap 8".to_string(),
+            current_version: "beta gmap 9".to_string(),
             latest_version: String::new(),
-            message: "Beta GMap 8 · 3D Perspective, Zero-Flicker, Full Traffic & Pioneer Glass UI".to_string(),
+            message: "Beta GMap 9 · Navigation Setting, Arrow Size, Route Options & Zero-Flicker Zoom".to_string(),
         }
     }
 }
@@ -378,6 +379,20 @@ pub mod settings_id {
     pub const RIGHT_WIDGET_BT_CALL: i32 = 220;
     pub const RIGHT_WIDGET_GPS_TRIP: i32 = 221;
     pub const RIGHT_WIDGET_MINI_MAP: i32 = 222;
+    // Dedicated Navigation Setting controls (Google Maps Route Options, Arrow Size, Map Display & Voice)
+    pub const NAV_AVOID_TOLLS: i32 = 230;
+    pub const NAV_AVOID_HIGHWAYS: i32 = 231;
+    pub const NAV_AVOID_FERRIES: i32 = 232;
+    pub const NAV_DISTANCE_UNIT: i32 = 233;
+    pub const NAV_VOICE_MODE: i32 = 234;
+    pub const NAV_AUTO_REROUTE: i32 = 235;
+    pub const NAV_ARROW_SIZE: i32 = 236;
+    pub const NAV_MAP_LAYER: i32 = 237;
+    pub const NAV_3D_VIEW: i32 = 238;
+    pub const NAV_NORTH_UP: i32 = 239;
+    pub const NAV_SHOW_SPEEDOMETER: i32 = 240;
+    pub const NAV_LIVE_TRAFFIC: i32 = 241;
+    pub const NAV_TRAFFIC_ALERTS: i32 = 242;
 
     pub const EDIT_HOME_GRID: i32 = 300;
     pub const EDIT_PAGE3_GRID: i32 = 301;
@@ -396,8 +411,8 @@ pub mod settings_id {
     pub const RESET_CONFIRM_YES: i32 = 314;
     pub const RESET_CONFIRM_CANCEL: i32 = 315;
 
-    pub const TAB_BASE: i32 = 400; // 400..406: General, Display, Audio, Bluetooth, Car, System, About
-    pub const TAB_COUNT: usize = 7;
+    pub const TAB_BASE: i32 = 400; // 400..407: General, Display, Audio, Navigation, Bluetooth, Car, System, About
+    pub const TAB_COUNT: usize = 8;
 }
 
 pub struct LauncherEngine {
@@ -529,6 +544,7 @@ impl LauncherEngine {
             if engine.config.keep_bt_audio_bg { "1".to_string() } else { "0".to_string() },
         );
         engine.emit_live_wallpaper_state();
+        engine.emit_nav_config_state();
         engine
     }
 
@@ -1581,11 +1597,11 @@ impl LauncherEngine {
 
         let mut items = Vec::with_capacity(40);
 
-        // 1. Fixed Left Category Rail (7 items: General, Display, Audio, Bluetooth, Car, System, About)
+        // 1. Fixed Left Category Rail (8 items: General, Display, Audio, Navigation, Bluetooth, Car, System, About)
         let rail_pad_l = (rail_w * 0.065).max(8.0);
         let rail_pad_r = (rail_w * 0.057).max(7.0);
-        let rail_pad_t = (shell.h * 0.043).max(14.0);
-        let tab_h = shell.h * 0.104;
+        let rail_pad_t = (shell.h * 0.030).max(10.0);
+        let tab_h = shell.h * 0.098;
         let tab_gap = shell.h * 0.011;
         let tab_w = (rail_w - rail_pad_l - rail_pad_r).max(60.0);
         for t in 0..settings_id::TAB_COUNT {
@@ -1679,38 +1695,32 @@ impl LauncherEngine {
                 }
                 y += sw_h_0 + sec_gap_0 + sec_hdr_0;
 
-                // Section 2: Automation & Apps
-                // Row 1: 3 equal-width switch cards (Auto-Open DSP, Auto-Open Map, Auto Check Update)
+                // Section 2: Automation & Apps (Map & GPS settings moved cleanly to dedicated Navigation Setting tab)
+                // Row 1: 2 equal-width switch cards (Auto-Open DSP, Auto Check Update)
                 let auto_gap = (c.w * 0.014).max(8.0);
-                let third_w = (c.w - auto_gap * 2.0) / 3.0;
+                let half_w = (c.w - auto_gap) * 0.5;
                 items.push(SettingsHitItem {
                     id: settings_id::TOGGLE_AUTO_DSP,
-                    rect: Rect::new(c.x, y, third_w, row_h_0),
-                });
-                items.push(SettingsHitItem {
-                    id: settings_id::TOGGLE_AUTO_MAP,
-                    rect: Rect::new(c.x + third_w + auto_gap, y, third_w, row_h_0),
+                    rect: Rect::new(c.x, y, half_w, row_h_0),
                 });
                 items.push(SettingsHitItem {
                     id: settings_id::TOGGLE_AUTO_OTA,
                     rect: Rect::new(
-                        c.x + (third_w + auto_gap) * 2.0,
+                        c.x + half_w + auto_gap,
                         y,
-                        (c.right() - (c.x + (third_w + auto_gap) * 2.0)).max(80.0),
+                        (c.right() - (c.x + half_w + auto_gap)).max(80.0),
                         row_h_0,
                     ),
                 });
                 y += row_h_0 + gap_y_0;
 
-                // Row 2: 5 asymmetric cards matching exact preview ratios
-                // [DSP / EQ] [Wavelet] [Map App] [Phone App] [Over Vol / 13-Band EQ (wider amber highlight)]
+                // Row 2: 4 proportional cards [DSP / EQ] [Wavelet] [Phone App] [Over Vol / 13-Band EQ]
                 let r2_gap = (c.w * 0.0124).max(7.0);
-                let r2_avail = c.w - r2_gap * 4.0;
-                let r2_weights = [0.163_f32, 0.157, 0.168, 0.185, 0.327];
+                let r2_avail = c.w - r2_gap * 3.0;
+                let r2_weights = [0.215_f32, 0.205, 0.230, 0.350];
                 let r2_ids = [
                     settings_id::PICK_DSP_APP,
                     settings_id::LAUNCH_WAVELET_EQ,
-                    settings_id::PICK_MAP_APP,
                     settings_id::PICK_BT_PHONE_APP,
                     if self.local_device_telemetry {
                         settings_id::CYCLE_OVER_VOLUME
@@ -1719,8 +1729,8 @@ impl LauncherEngine {
                     },
                 ];
                 let mut rx = c.x;
-                for i in 0..5 {
-                    let w_i = if i == 4 {
+                for i in 0..4 {
+                    let w_i = if i == 3 {
                         (c.right() - rx).max(80.0)
                     } else {
                         r2_avail * r2_weights[i]
@@ -1741,18 +1751,17 @@ impl LauncherEngine {
                 y += ota_h_0;
             }
             1 => {
-                // === TAB 1: DISPLAY (Wallpapers + Custom Gallery + Home Right Widget 3 Modes + GPS App Pill + Video Live Wallpaper + 2x4 Display & System) ===
+                // === TAB 1: DISPLAY (Wallpapers + Custom Gallery + Home Right Widget 3 Modes + Video Live Wallpaper + 2x4 Display & System) ===
                 let sec1_hdr_1 = h * 0.036;
-                let wp_h_1 = h * 0.132;
-                let sw_h_1 = h * 0.052;
+                let wp_h_1 = h * 0.136;
+                let sw_h_1 = h * 0.054;
                 let gap_y_1 = (h * 0.011).max(4.0);
-                let gal_h_1 = h * 0.118;
-                let sec_gap_1 = h * 0.014;
-                let sec_hdr_1 = h * 0.036;
-                let sec_hdr_rw = (h * 0.068).max(28.0).min(h * 0.082);
-                let rw_h_1 = h * 0.100;
-                let lw_h_1 = h * 0.096;
-                let row_h_1 = h * 0.093;
+                let gal_h_1 = h * 0.120;
+                let sec_gap_1 = h * 0.015;
+                let sec_hdr_1 = h * 0.038;
+                let rw_h_1 = h * 0.104;
+                let lw_h_1 = h * 0.098;
+                let row_h_1 = h * 0.095;
 
                 y += sec1_hdr_1;
                 let card_w = (c.w - gap_x * 5.0) / 6.0;
@@ -1785,18 +1794,7 @@ impl LauncherEngine {
                     id: settings_id::BG_GALLERY,
                     rect: Rect::new(c.x, y, c.w, gal_h_1),
                 });
-                y += gal_h_1 + sec_gap_1;
-
-                // Right-aligned GPS / Navigation App Auto-Link Picker Pill beside "// Home Right Widget" (Google Maps, iGO, Waze, Sygic...)
-                let map_pill_gap = (h * 0.008).max(3.0);
-                let map_pill_h = (sec_hdr_rw - map_pill_gap).max(24.0).min(sec_hdr_rw - 2.0);
-                let map_pill_w = (c.w * 0.34).clamp(map_pill_h * 4.2, c.w * 0.44);
-                let map_pill_y = y + ((sec_hdr_rw - map_pill_h - map_pill_gap * 0.5).max(0.0) * 0.5);
-                items.push(SettingsHitItem {
-                    id: settings_id::PICK_MAP_APP,
-                    rect: Rect::new(c.right() - map_pill_w, map_pill_y, map_pill_w, map_pill_h),
-                });
-                y += sec_hdr_rw;
+                y += gal_h_1 + sec_gap_1 + sec_hdr_1;
 
                 // Section 2: Home Right Widget Style (3 selectable cards: BT & Call / GPS & Trip / Mini Map)
                 let rw_gap = (c.w * 0.012).max(7.0);
@@ -1937,7 +1935,109 @@ impl LauncherEngine {
                 }
             }
             3 => {
-                // === TAB 3: BLUETOOTH & CONNECTIVITY ===
+                // === TAB 3: NAVIGATION SETTING (All Map, Route Options, Arrow Size, Voice & GPS Settings Unified) ===
+                let nav_sec1 = h * 0.044;
+                let nav_sec = h * 0.040;
+                let nav_sec_gap = h * 0.022;
+                let nav_gap_y = (h * 0.014).max(5.0);
+                let nav_row_h = h * 0.114;
+                let nav_gap_x = (c.w * 0.013).max(7.0);
+                let half_w = (c.w - nav_gap_x) * 0.5;
+                let third_w = (c.w - nav_gap_x * 2.0) / 3.0;
+
+                // Section 1: Route Options (Avoid Tolls, Avoid Highways, Avoid Ferries, Distance Units, Voice Guidance, Auto-Reroute)
+                y += nav_sec1;
+                items.push(SettingsHitItem {
+                    id: settings_id::NAV_AVOID_TOLLS,
+                    rect: Rect::new(c.x, y, third_w, nav_row_h),
+                });
+                items.push(SettingsHitItem {
+                    id: settings_id::NAV_AVOID_HIGHWAYS,
+                    rect: Rect::new(c.x + third_w + nav_gap_x, y, third_w, nav_row_h),
+                });
+                items.push(SettingsHitItem {
+                    id: settings_id::NAV_AVOID_FERRIES,
+                    rect: Rect::new(
+                        c.x + (third_w + nav_gap_x) * 2.0,
+                        y,
+                        (c.right() - (c.x + (third_w + nav_gap_x) * 2.0)).max(80.0),
+                        nav_row_h,
+                    ),
+                });
+                y += nav_row_h + nav_gap_y;
+
+                items.push(SettingsHitItem {
+                    id: settings_id::NAV_DISTANCE_UNIT,
+                    rect: Rect::new(c.x, y, third_w, nav_row_h),
+                });
+                items.push(SettingsHitItem {
+                    id: settings_id::NAV_VOICE_MODE,
+                    rect: Rect::new(c.x + third_w + nav_gap_x, y, third_w, nav_row_h),
+                });
+                items.push(SettingsHitItem {
+                    id: settings_id::NAV_AUTO_REROUTE,
+                    rect: Rect::new(
+                        c.x + (third_w + nav_gap_x) * 2.0,
+                        y,
+                        (c.right() - (c.x + (third_w + nav_gap_x) * 2.0)).max(80.0),
+                        nav_row_h,
+                    ),
+                });
+                y += nav_row_h + nav_sec_gap + nav_sec;
+
+                // Section 2: Map Display & Navigation Arrow (Arrow Size, Map Style, 3D View, Keep North-Up, Speedometer, Live Traffic, Hazard Alerts)
+                items.push(SettingsHitItem {
+                    id: settings_id::NAV_ARROW_SIZE,
+                    rect: Rect::new(c.x, y, half_w, nav_row_h),
+                });
+                items.push(SettingsHitItem {
+                    id: settings_id::NAV_MAP_LAYER,
+                    rect: Rect::new(c.x + half_w + nav_gap_x, y, (c.right() - (c.x + half_w + nav_gap_x)).max(80.0), nav_row_h),
+                });
+                y += nav_row_h + nav_gap_y;
+
+                items.push(SettingsHitItem {
+                    id: settings_id::NAV_3D_VIEW,
+                    rect: Rect::new(c.x, y, third_w, nav_row_h),
+                });
+                items.push(SettingsHitItem {
+                    id: settings_id::NAV_NORTH_UP,
+                    rect: Rect::new(c.x + third_w + nav_gap_x, y, third_w, nav_row_h),
+                });
+                items.push(SettingsHitItem {
+                    id: settings_id::NAV_SHOW_SPEEDOMETER,
+                    rect: Rect::new(
+                        c.x + (third_w + nav_gap_x) * 2.0,
+                        y,
+                        (c.right() - (c.x + (third_w + nav_gap_x) * 2.0)).max(80.0),
+                        nav_row_h,
+                    ),
+                });
+                y += nav_row_h + nav_gap_y;
+
+                items.push(SettingsHitItem {
+                    id: settings_id::NAV_LIVE_TRAFFIC,
+                    rect: Rect::new(c.x, y, half_w, nav_row_h),
+                });
+                items.push(SettingsHitItem {
+                    id: settings_id::NAV_TRAFFIC_ALERTS,
+                    rect: Rect::new(c.x + half_w + nav_gap_x, y, (c.right() - (c.x + half_w + nav_gap_x)).max(80.0), nav_row_h),
+                });
+                y += nav_row_h + nav_sec_gap + nav_sec;
+
+                // Section 3: GPS & External Map App (Auto-Open Map + GPS App Picker moved cleanly here!)
+                items.push(SettingsHitItem {
+                    id: settings_id::TOGGLE_AUTO_MAP,
+                    rect: Rect::new(c.x, y, half_w, nav_row_h),
+                });
+                items.push(SettingsHitItem {
+                    id: settings_id::PICK_MAP_APP,
+                    rect: Rect::new(c.x + half_w + nav_gap_x, y, (c.right() - (c.x + half_w + nav_gap_x)).max(80.0), nav_row_h),
+                });
+                y += nav_row_h;
+            }
+            4 => {
+                // === TAB 4: BLUETOOTH & CONNECTIVITY ===
                 y += sec1_hdr;
                 let half_w = (c.w - gap_x * 1.4) * 0.5;
                 let r_big = row_h * 1.18;
@@ -1964,24 +2064,14 @@ impl LauncherEngine {
                 });
                 y += r_big;
             }
-            4 => {
-                // === TAB 4: CAR & DRIVING AUTOMATION ===
+            5 => {
+                // === TAB 5: CAR & DRIVING AUTOMATION (Map/GPS moved to Navigation Setting) ===
                 y += sec1_hdr;
                 let half_w = (c.w - gap_x * 1.4) * 0.5;
                 let r_big = row_h * 1.16;
 
                 items.push(SettingsHitItem {
                     id: settings_id::TOGGLE_AUTO_DSP,
-                    rect: Rect::new(c.x, y, half_w, r_big),
-                });
-                items.push(SettingsHitItem {
-                    id: settings_id::TOGGLE_AUTO_MAP,
-                    rect: Rect::new(c.x + half_w + gap_x * 1.4, y, half_w, r_big),
-                });
-                y += r_big + gap_y * 1.4;
-
-                items.push(SettingsHitItem {
-                    id: settings_id::PICK_MAP_APP,
                     rect: Rect::new(c.x, y, half_w, r_big),
                 });
                 items.push(SettingsHitItem {
@@ -2012,8 +2102,8 @@ impl LauncherEngine {
                 }
                 y += r_big;
             }
-            5 => {
-                // === TAB 5: SYSTEM & UPDATES ===
+            6 => {
+                // === TAB 6: SYSTEM & UPDATES ===
                 y += sec1_hdr;
                 let half_w = (c.w - gap_x * 1.4) * 0.5;
                 let r_big = row_h * 1.16;
@@ -2052,7 +2142,7 @@ impl LauncherEngine {
                 y += r_big;
             }
             _ => {
-                // === TAB 6: ABOUT DRIVER-OS ===
+                // === TAB 7: ABOUT DRIVER-OS ===
                 // Hero info card drawn by LauncherView in upper 70%, live OTA check card anchored at bottom
                 let ota_y = c.bottom() - ota_h * 1.12;
                 items.push(SettingsHitItem {
@@ -2456,6 +2546,150 @@ impl LauncherEngine {
                 self.save_config();
                 self.show_toast("Right Widget: Mini Live Map");
             }
+            settings_id::NAV_AVOID_TOLLS => {
+                self.config.nav_avoid_tolls = !self.config.nav_avoid_tolls;
+                self.save_config();
+                self.emit_nav_config_state();
+                self.show_toast(if self.config.nav_avoid_tolls {
+                    "Route: Avoid Tolls ON"
+                } else {
+                    "Route: Avoid Tolls OFF"
+                });
+            }
+            settings_id::NAV_AVOID_HIGHWAYS => {
+                self.config.nav_avoid_highways = !self.config.nav_avoid_highways;
+                self.save_config();
+                self.emit_nav_config_state();
+                self.show_toast(if self.config.nav_avoid_highways {
+                    "Route: Avoid Highways ON"
+                } else {
+                    "Route: Avoid Highways OFF"
+                });
+            }
+            settings_id::NAV_AVOID_FERRIES => {
+                self.config.nav_avoid_ferries = !self.config.nav_avoid_ferries;
+                self.save_config();
+                self.emit_nav_config_state();
+                self.show_toast(if self.config.nav_avoid_ferries {
+                    "Route: Avoid Ferries ON"
+                } else {
+                    "Route: Avoid Ferries OFF"
+                });
+            }
+            settings_id::NAV_DISTANCE_UNIT => {
+                self.config.nav_distance_unit = if self.config.nav_distance_unit == 0 { 1 } else { 0 };
+                self.save_config();
+                self.emit_nav_config_state();
+                self.show_toast(if self.config.nav_distance_unit == 0 {
+                    "Distance Units: Kilometers (km)"
+                } else {
+                    "Distance Units: Miles (mi)"
+                });
+            }
+            settings_id::NAV_VOICE_MODE => {
+                self.config.nav_voice_mode = (self.config.nav_voice_mode + 1) % 3;
+                self.save_config();
+                self.emit_nav_config_state();
+                let lbl = match self.config.nav_voice_mode {
+                    0 => "Voice Guidance: All Voice",
+                    1 => "Voice Guidance: Alerts Only",
+                    _ => "Voice Guidance: Muted",
+                };
+                self.show_toast(lbl);
+            }
+            settings_id::NAV_AUTO_REROUTE => {
+                self.config.nav_auto_reroute = !self.config.nav_auto_reroute;
+                self.save_config();
+                self.emit_nav_config_state();
+                self.show_toast(if self.config.nav_auto_reroute {
+                    "Auto-Reroute: ON"
+                } else {
+                    "Auto-Reroute: OFF"
+                });
+            }
+            settings_id::NAV_ARROW_SIZE => {
+                self.config.nav_arrow_size = (self.config.nav_arrow_size + 1) % 4;
+                self.save_config();
+                self.emit_nav_config_state();
+                let lbl = match self.config.nav_arrow_size {
+                    0 => "Navigation Arrow: Small (75%)",
+                    1 => "Navigation Arrow: Normal (100%)",
+                    2 => "Navigation Arrow: Large (130%)",
+                    _ => "Navigation Arrow: XL (160%)",
+                };
+                self.show_toast(lbl);
+            }
+            settings_id::NAV_MAP_LAYER => {
+                self.config.nav_map_layer = (self.config.nav_map_layer + 1) % 5;
+                self.config.nav_live_traffic = matches!(self.config.nav_map_layer, 0 | 2 | 4);
+                self.save_config();
+                self.emit_nav_config_state();
+                let lbl = match self.config.nav_map_layer {
+                    0 => "Map Style: Night · Traffic",
+                    1 => "Map Style: Night Road",
+                    2 => "Map Style: Satellite · Traffic",
+                    3 => "Map Style: Satellite",
+                    _ => "Map Style: Day · Traffic",
+                };
+                self.show_toast(lbl);
+            }
+            settings_id::NAV_3D_VIEW => {
+                self.config.nav_3d_view = !self.config.nav_3d_view;
+                self.save_config();
+                self.emit_nav_config_state();
+                self.show_toast(if self.config.nav_3d_view {
+                    "Map Perspective: 3D View"
+                } else {
+                    "Map Perspective: 2D Top-Down"
+                });
+            }
+            settings_id::NAV_NORTH_UP => {
+                self.config.nav_north_up = !self.config.nav_north_up;
+                self.save_config();
+                self.emit_nav_config_state();
+                self.show_toast(if self.config.nav_north_up {
+                    "Keep Map North-Up: ON"
+                } else {
+                    "Keep Map North-Up: OFF (Heading-Up)"
+                });
+            }
+            settings_id::NAV_SHOW_SPEEDOMETER => {
+                self.config.nav_show_speedometer = !self.config.nav_show_speedometer;
+                self.save_config();
+                self.emit_nav_config_state();
+                self.show_toast(if self.config.nav_show_speedometer {
+                    "Map Speedometer: ON"
+                } else {
+                    "Map Speedometer: OFF"
+                });
+            }
+            settings_id::NAV_LIVE_TRAFFIC => {
+                self.config.nav_live_traffic = !self.config.nav_live_traffic;
+                self.config.nav_map_layer = match (self.config.nav_map_layer, self.config.nav_live_traffic) {
+                    (2 | 3, true) => 2,  // Satellite · Traffic
+                    (2 | 3, false) => 3, // Satellite
+                    (4, true) => 4,      // Day · Traffic
+                    (_, true) => 0,      // Night · Traffic
+                    (_, false) => 1,     // Night Road
+                };
+                self.save_config();
+                self.emit_nav_config_state();
+                self.show_toast(if self.config.nav_live_traffic {
+                    "Google Live Traffic: ON"
+                } else {
+                    "Google Live Traffic: OFF"
+                });
+            }
+            settings_id::NAV_TRAFFIC_ALERTS => {
+                self.config.nav_traffic_alerts = !self.config.nav_traffic_alerts;
+                self.save_config();
+                self.emit_nav_config_state();
+                self.show_toast(if self.config.nav_traffic_alerts {
+                    "Traffic Hazard Alerts: ON"
+                } else {
+                    "Traffic Hazard Alerts: OFF"
+                });
+            }
             settings_id::PICK_MAP_APP => {
                 self.open_overlay(Overlay::AppPicker(PickerTarget::MapApp));
             }
@@ -2585,6 +2819,19 @@ impl LauncherEngine {
                 self.config.right_widget_mode = 0;
                 self.config.map_engine_mode = 0;
                 self.config.trip_distance_m = 0.0;
+                self.config.nav_avoid_tolls = false;
+                self.config.nav_avoid_highways = false;
+                self.config.nav_avoid_ferries = false;
+                self.config.nav_distance_unit = 0;
+                self.config.nav_voice_mode = 0;
+                self.config.nav_auto_reroute = true;
+                self.config.nav_arrow_size = 1;
+                self.config.nav_map_layer = 0;
+                self.config.nav_3d_view = true;
+                self.config.nav_north_up = false;
+                self.config.nav_show_speedometer = true;
+                self.config.nav_live_traffic = true;
+                self.config.nav_traffic_alerts = true;
                 self.live_wp_trim_fallback = false;
                 self.config.use_24h = true;
                 self.config.use_celsius = true;
@@ -2608,6 +2855,7 @@ impl LauncherEngine {
                 self.push_action(action_kind::SET_KEEP_BT_AUDIO_BG, "1".to_string());
                 self.push_action(action_kind::RESET_TRIP_ODOMETER, String::new());
                 self.emit_live_wallpaper_state();
+                self.emit_nav_config_state();
                 if self.local_device_telemetry {
                     self.push_action(action_kind::SET_OVER_VOLUME_MAX, eff.to_string());
                 }
@@ -3038,6 +3286,44 @@ impl LauncherEngine {
             self.nav.distance.clear();
             self.nav.eta.clear();
             self.nav.pkg.clear();
+        }
+    }
+
+    pub fn emit_nav_config_state(&mut self) {
+        let payload = format!(
+            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            if self.config.nav_avoid_tolls { 1 } else { 0 },
+            if self.config.nav_avoid_highways { 1 } else { 0 },
+            if self.config.nav_avoid_ferries { 1 } else { 0 },
+            self.config.nav_distance_unit.clamp(0, 1),
+            self.config.nav_voice_mode.clamp(0, 2),
+            if self.config.nav_auto_reroute { 1 } else { 0 },
+            self.config.nav_arrow_size.clamp(0, 3),
+            self.config.nav_map_layer.clamp(0, 4),
+            if self.config.nav_3d_view { 1 } else { 0 },
+            if self.config.nav_north_up { 1 } else { 0 },
+            if self.config.nav_show_speedometer { 1 } else { 0 },
+            if self.config.nav_live_traffic { 1 } else { 0 },
+            if self.config.nav_traffic_alerts { 1 } else { 0 },
+        );
+        self.push_action(action_kind::SET_NAV_CONFIG, payload);
+    }
+
+    /// 2-way sync from quick on-map controls (3D/2D button, Layers button, Voice mute, Live Traffic toggle).
+    pub fn sync_nav_quick_state(&mut self, map_layer: i32, mode_3d: bool, voice_mode: i32) {
+        let clamped_layer = map_layer.clamp(0, 4);
+        let clamped_voice = voice_mode.clamp(0, 2);
+        let live_traffic = matches!(clamped_layer, 0 | 2 | 4);
+        let changed = self.config.nav_map_layer != clamped_layer
+            || self.config.nav_3d_view != mode_3d
+            || self.config.nav_voice_mode != clamped_voice
+            || self.config.nav_live_traffic != live_traffic;
+        if changed {
+            self.config.nav_map_layer = clamped_layer;
+            self.config.nav_3d_view = mode_3d;
+            self.config.nav_voice_mode = clamped_voice;
+            self.config.nav_live_traffic = live_traffic;
+            self.save_config();
         }
     }
 

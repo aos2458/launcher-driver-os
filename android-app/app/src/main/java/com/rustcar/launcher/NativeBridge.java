@@ -47,6 +47,7 @@ public final class NativeBridge {
     public static final int ACTION_LAUNCH_MAP_ZOOM = 31;
     public static final int ACTION_RESET_TRIP_ODOMETER = 32;
     public static final int ACTION_MAP_CONTROL = 33;
+    public static final int ACTION_SET_NAV_CONFIG = 34;
 
     public static final String INTERNAL_CARPLAY_PKG = "internal://carplay";
     public static final String INTERNAL_ANDROID_AUTO_PKG = "internal://android_auto";
@@ -157,6 +158,11 @@ public final class NativeBridge {
             String ramLabel,
             boolean hasVideo,
             boolean trimFallback);
+
+    public static native void nativeSyncNavQuickState(
+            int mapLayer,
+            boolean mode3d,
+            int voiceMode);
 
     public static native void nativeOnLiveVideoReady(boolean activateNow);
 

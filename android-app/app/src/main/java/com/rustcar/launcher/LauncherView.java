@@ -59,12 +59,13 @@ public final class LauncherView extends View {
             "OLED Black", "Midnight", "Gunmetal", "Burgundy", "Forest", "Indigo"
     };
     private static final String[] SETTINGS_TAB_LABELS = {
-            "General", "Display", "Audio", "Bluetooth", "Car", "System", "About"
+            "General", "Display", "Audio", "Navigation", "Bluetooth", "Car", "System", "About"
     };
     private static final String[] SETTINGS_TAB_SUBTITLES = {
             "Customize your driving experience",
-            "Wallpapers, theme tints & format",
+            "Wallpapers, theme tints & widgets",
             "DSP routing, equalizer & boost",
+            "Google Maps, route options, arrow size & GPS",
             "Phone bridge, Bluetooth & Wi-Fi",
             "Driving automation & home dock",
             "Updates, permissions & defaults",
@@ -79,7 +80,7 @@ public final class LauncherView extends View {
     // Pre-allocated JNI transfer buffers (0 allocations per frame)
     private final float[] rects = new float[512];
     private final float[] fState = new float[16];
-    private final int[] iState = new int[80];
+    private final int[] iState = new int[96];
     private final float[] settingsItems = new float[240];
     private int settingsItemCount = 0;
 
@@ -91,6 +92,9 @@ public final class LauncherView extends View {
     private TrafficIncidentManager trafficIncidentManager;
     private Runnable mapSearchTrigger;
     private Runnable trafficReportTrigger;
+    private boolean navUseMiles = false;
+    private boolean navShowSpeedometer = true;
+    private boolean navTrafficAlertsEnabled = true;
     private boolean recentAppsOpen = false;
 
     // 60 FPS Built-in Google Maps touch state (0 allocations per touch)
@@ -665,6 +669,12 @@ public final class LauncherView extends View {
         this.trafficReportTrigger = reportTrigger;
     }
 
+    public void applyNavDisplayFlags(boolean useMiles, boolean showSpeedo, boolean trafficAlerts) {
+        this.navUseMiles = useMiles;
+        this.navShowSpeedometer = showSpeedo;
+        this.navTrafficAlertsEnabled = trafficAlerts;
+    }
+
     public void handleMapControlAction(String arg) {
         if (liveMapTileRenderer == null || arg == null) return;
         LiveMapTileRenderer.MapCamera p3 = liveMapTileRenderer.getPage3Camera();
@@ -815,7 +825,7 @@ public final class LauncherView extends View {
         int curOverlay = iState[1];
         if (curOverlay == 1) {
             settingsItemCount = NativeBridge.nativeGetSettingsItems(settingsItems) / 5;
-            if (EditionConfig.IS_CAR_STEREO && iState[62] == 3) {
+            if (EditionConfig.IS_CAR_STEREO && iState[62] == 4) {
                 bridge.refreshCarBtDiagAsync();
             }
         } else if (curOverlay != lastSyncedOverlay && curOverlay >= 2 && curOverlay <= 7) {
@@ -823,6 +833,9 @@ public final class LauncherView extends View {
             bridge.loadInstalledAppsAsync();
         }
         lastSyncedOverlay = curOverlay;
+        navUseMiles = (iState[81] == 1);
+        navShowSpeedometer = (iState[88] != 0);
+        navTrafficAlertsEnabled = (iState[90] != 0);
         boolean gpsGlide = false;
         if (liveMapTileRenderer != null && iState[32] == 0) {
             double gLat = bridge.getLastLat();
@@ -835,7 +848,7 @@ public final class LauncherView extends View {
             if (trafficIncidentManager != null) {
                 TrafficIncidentManager.NearbyAlert voiceAlert =
                         trafficIncidentManager.updateProximity(gLat, gLon, gFix);
-                if (voiceAlert != null && nativeRouteManager != null) {
+                if (navTrafficAlertsEnabled && voiceAlert != null && nativeRouteManager != null) {
                     nativeRouteManager.speakTrafficHazard(
                             voiceAlert.incident.getVoiceWarningTh(), voiceAlert.distanceMeters);
                 }
@@ -1130,6 +1143,11 @@ public final class LauncherView extends View {
                         } else if (btn == P3_HUD_VOICE) {
                             if (nativeRouteManager != null) {
                                 boolean mutedNow = nativeRouteManager.toggleVoiceMute();
+                                NativeBridge.nativeSyncNavQuickState(
+                                        liveMapTileRenderer.getMapLayer(),
+                                        liveMapTileRenderer.is3dEnabled(),
+                                        nativeRouteManager.getVoiceMode());
+                                syncFromRust();
                                 try {
                                     android.widget.Toast.makeText(getContext(),
                                             mutedNow ? "ปิดเสียงนำทาง" : "เปิดเสียงนำทางภาษาไทย",
@@ -1147,6 +1165,11 @@ public final class LauncherView extends View {
                             bridge.startLocationUpdates();
                         } else if (btn == P3_HUD_3D) {
                             boolean is3dNow = liveMapTileRenderer.toggle3dMode();
+                            NativeBridge.nativeSyncNavQuickState(
+                                    liveMapTileRenderer.getMapLayer(),
+                                    is3dNow,
+                                    nativeRouteManager != null ? nativeRouteManager.getVoiceMode() : 0);
+                            syncFromRust();
                             try {
                                 android.widget.Toast.makeText(getContext(),
                                         is3dNow ? "มุมมองแผนที่ 3 มิติ (3D)" : "มุมมองแผนที่ 2 มิติ (2D)",
@@ -1158,6 +1181,11 @@ public final class LauncherView extends View {
                             if (wsCam != null) wsCam.stepZoom(-1.0f);
                         } else if (btn == P3_HUD_LAYERS) {
                             String nextLbl = liveMapTileRenderer.cycleMapLayer();
+                            NativeBridge.nativeSyncNavQuickState(
+                                    liveMapTileRenderer.getMapLayer(),
+                                    liveMapTileRenderer.is3dEnabled(),
+                                    nativeRouteManager != null ? nativeRouteManager.getVoiceMode() : 0);
+                            syncFromRust();
                             try {
                                 android.widget.Toast.makeText(getContext(),
                                         "Google Maps: " + nextLbl, android.widget.Toast.LENGTH_SHORT).show();
@@ -2061,12 +2089,14 @@ public final class LauncherView extends View {
         strokePaint.setStrokeWidth(Math.max(1.0f, 1.1f * sc));
         canvas.drawLine(divX, rTmp.top + h * 0.16f, divX, rTmp.bottom - h * 0.14f, strokePaint);
 
-        // Left Column: Crisp Large GPS Speed + km/h
+        // Left Column: Crisp Large GPS Speed + km/h or mph
         float leftCx = rTmp.left + (divX - rTmp.left) * 0.50f;
         float leftMaxW = Math.max(40f, (divX - rTmp.left) - w * 0.08f);
-        int speedKmh = Math.max(0, Math.round(fState[3]));
+        int speedVal = navUseMiles
+                ? Math.max(0, Math.round(fState[3] * 0.621371f))
+                : Math.max(0, Math.round(fState[3]));
         timeSb.setLength(0);
-        timeSb.append(speedKmh);
+        timeSb.append(speedVal);
 
         textPaint.setTypeface(tfRegular);
         textPaint.setTextAlign(Paint.Align.CENTER);
@@ -2083,7 +2113,7 @@ public final class LauncherView extends View {
 
         textPaint.setColor(0xC8D4DEE8);
         textPaint.setTextSize(Math.max(12f, h * 0.115f));
-        canvasDrawCenteredText(canvas, "km/h", leftCx, rTmp.top + h * 0.765f);
+        canvasDrawCenteredText(canvas, navUseMiles ? "mph" : "km/h", leftCx, rTmp.top + h * 0.765f);
 
         // Right Column Top: Sleek Pill Reset Button above Trip distance (rects[468..472])
         setRect(rTmp2, 468);
@@ -2120,8 +2150,8 @@ public final class LauncherView extends View {
         textPaint.setTextSize(Math.max(11f, h * 0.110f));
         canvasDrawCenteredText(canvas, "Trip", divX + rightPad, rTmp2.bottom + h * 0.088f);
 
-        float tripKm = Math.max(0f, fState[8]);
-        formatTripKm(tripKm);
+        float tripDisp = Math.max(0f, fState[8]) * (navUseMiles ? 0.621371f : 1.0f);
+        formatTripKm(tripDisp);
         textPaint.setTypeface(tfRegular);
         textPaint.setTextAlign(Paint.Align.CENTER);
         textPaint.setColor(0xFFFFFFFF);
@@ -2137,7 +2167,7 @@ public final class LauncherView extends View {
 
         textPaint.setColor(0xC8D4DEE8);
         textPaint.setTextSize(Math.max(12f, h * 0.115f));
-        canvasDrawCenteredText(canvas, "km", rightCx, rTmp.top + h * 0.815f);
+        canvasDrawCenteredText(canvas, navUseMiles ? "mi" : "km", rightCx, rTmp.top + h * 0.815f);
     }
 
     /**
@@ -2242,7 +2272,10 @@ public final class LauncherView extends View {
             dotColor = 0xFF34D399;
         } else if (hasFix) {
             timeSb.setLength(0);
-            timeSb.append(Math.max(0, Math.round(fState[3]))).append(" km/h · GPS");
+            int dispSpd = navUseMiles
+                    ? Math.max(0, Math.round(fState[3] * 0.621371f))
+                    : Math.max(0, Math.round(fState[3]));
+            timeSb.append(dispSpd).append(navUseMiles ? " mph · GPS" : " km/h · GPS");
             pillText = timeSb.toString();
             dotColor = 0xFF38B6FF;
         } else {
@@ -4093,8 +4126,8 @@ public final class LauncherView extends View {
             textPaint.setTypeface(tfRegular);
         }
 
-        // 6. Live Traffic Hazard Proximity Banner (appears smoothly when within 480m of reported incident!)
-        if (nearbyAlert != null && nearbyAlert.incident != null) {
+        // 6. Live Traffic Hazard Proximity Banner (respects Navigation Setting -> Traffic Hazard Alerts)
+        if (navTrafficAlertsEnabled && nearbyAlert != null && nearbyAlert.incident != null) {
             float alH = Math.max(34f, Math.min(cardH * 0.080f, 44f * sc));
             float alTop = topHudBottomY + Math.max(7f, mapPad * 0.5f);
             String alertTxt = nearbyAlert.incident.getTitleTh() + " · อีก "
@@ -4120,23 +4153,28 @@ public final class LauncherView extends View {
             textPaint.setTypeface(tfRegular);
         }
 
-        // 7. Bottom-Left Driver-OS Smoked-Glass Speedometer Medallion
+        // 7. Bottom-Left Driver-OS Smoked-Glass Speedometer Medallion (toggled via Navigation Setting -> Speedometer)
         float spdSz = Math.max(48f, Math.min(cardH * 0.125f, 66f * sc));
         rTmp2.set(bounds.left + mapPad, bounds.bottom - mapPad - spdSz,
                 bounds.left + mapPad + spdSz, bounds.bottom - mapPad);
-        drawMapGlassCircle(canvas, rTmp2.centerX(), rTmp2.centerY(), spdSz * 0.5f,
-                0xE6070F1C, settingsResetBtnGrad, hasFix ? 0xCC52C4FF : 0x52FFFFFF, Math.max(1.5f, 1.8f * sc));
-        textPaint.setTypeface(tfBold);
-        textPaint.setTextAlign(Paint.Align.CENTER);
-        textPaint.setColor(0xFFFFFFFF);
-        textPaint.setTextSize(spdSz * 0.38f);
-        canvasDrawCenteredText(canvas, String.valueOf(speed), rTmp2.centerX(), rTmp2.centerY() - spdSz * 0.08f);
-        textPaint.setTypeface(tfRegular);
-        textPaint.setColor(0xC89ED4F8);
-        textPaint.setTextSize(spdSz * 0.17f);
-        canvasDrawCenteredText(canvas, "km/h", rTmp2.centerX(), rTmp2.centerY() + spdSz * 0.24f);
-
-        float botLeftAfterSpd = rTmp2.right + Math.max(10f, mapPad * 0.72f);
+        float botLeftAfterSpd;
+        if (navShowSpeedometer) {
+            int dispSpeed = navUseMiles ? Math.max(0, Math.round(fState[3] * 0.621371f)) : speed;
+            drawMapGlassCircle(canvas, rTmp2.centerX(), rTmp2.centerY(), spdSz * 0.5f,
+                    0xE6070F1C, settingsResetBtnGrad, hasFix ? 0xCC52C4FF : 0x52FFFFFF, Math.max(1.5f, 1.8f * sc));
+            textPaint.setTypeface(tfBold);
+            textPaint.setTextAlign(Paint.Align.CENTER);
+            textPaint.setColor(0xFFFFFFFF);
+            textPaint.setTextSize(spdSz * 0.38f);
+            canvasDrawCenteredText(canvas, String.valueOf(dispSpeed), rTmp2.centerX(), rTmp2.centerY() - spdSz * 0.08f);
+            textPaint.setTypeface(tfRegular);
+            textPaint.setColor(0xC89ED4F8);
+            textPaint.setTextSize(spdSz * 0.17f);
+            canvasDrawCenteredText(canvas, navUseMiles ? "mph" : "km/h", rTmp2.centerX(), rTmp2.centerY() + spdSz * 0.24f);
+            botLeftAfterSpd = rTmp2.right + Math.max(10f, mapPad * 0.72f);
+        } else {
+            botLeftAfterSpd = bounds.left + mapPad;
+        }
         float botRightBeforeTraffic = page3TrafficBtnRect.left - Math.max(10f, mapPad * 0.72f);
 
         // 8. Bottom Driver-OS Smoked-Glass Navigation / Route Preview Bar (clears Traffic Report button cleanly!)
@@ -4815,7 +4853,8 @@ public final class LauncherView extends View {
         drawSlantedSlashes(canvas, contentLeft, hdrCy, slashH, slashW, slashGap);
 
         float titleX = contentLeft + slashW * 2f + slashGap + slashH * 0.30f + Math.max(8f, hdrH * 0.18f);
-        String hdrTitle = (activeTab == 0) ? "Settings" : SETTINGS_TAB_LABELS[activeTab];
+        String hdrTitle = (activeTab == 0) ? "Settings"
+                : (activeTab == 3 ? "Navigation Setting" : SETTINGS_TAB_LABELS[activeTab]);
         String hdrSub = SETTINGS_TAB_SUBTITLES[activeTab];
 
         textPaint.setTypeface(tfBoldItalic);
@@ -4846,7 +4885,7 @@ public final class LauncherView extends View {
         canvas.drawRect(rTmp4, fillPaint);
         fillPaint.setShader(null);
 
-        // 6. Fixed Chrome Items: 7 Left Category Tabs (400..406) & Top-Right Close Pill (313)
+        // 6. Fixed Chrome Items: 8 Left Category Tabs (400..407) & Top-Right Close Pill (313)
         for (int i = 0; i < settingsItemCount; i++) {
             int id = Math.round(settingsItems[i * 5]);
             rTmp2.set(
@@ -4854,7 +4893,7 @@ public final class LauncherView extends View {
                     settingsItems[i * 5 + 2],
                     settingsItems[i * 5 + 1] + settingsItems[i * 5 + 3],
                     settingsItems[i * 5 + 2] + settingsItems[i * 5 + 4]);
-            if (id >= 400 && id < 407) {
+            if (id >= 400 && id < 408) {
                 drawSettingsTabItem(canvas, rTmp2, id - 400, (id - 400) == activeTab);
             } else if (id == 313) {
                 drawCloseSettingsPill(canvas, rTmp2);
@@ -4905,7 +4944,7 @@ public final class LauncherView extends View {
         drawSettingsTabIcon(c, tabIdx, iconCx, cy, iconSz, active ? 0xFFFFFFFF : 0xE6E0E8F4);
 
         float chevSpace = active ? Math.max(18f, r.width() * 0.14f) : Math.max(8f, r.width() * 0.05f);
-        boolean showTabUpdateDot = (tabIdx == 5) && (iState[58] == 3 || iState[58] == 4 || iState[58] == 5);
+        boolean showTabUpdateDot = (tabIdx == 6) && (iState[58] == 3 || iState[58] == 4 || iState[58] == 5);
         if (active) {
             drawChevronRight(c, r.right - Math.max(14f, r.width() * 0.095f), cy,
                     Math.max(5.5f, r.height() * 0.115f), 0xFF6CD0FF, Math.max(1.8f, 2.2f * sc));
@@ -4980,7 +5019,17 @@ public final class LauncherView extends View {
                 c.drawArc(rTmp4, -52f, 104f, false, strokePaint);
                 break;
             }
-            case 3: { // Bluetooth: Circle outline with bold "BT" inside
+            case 3: { // Navigation: Crisp automotive GPS directional chevron arrow
+                pathTmp.reset();
+                pathTmp.moveTo(cx, cy - r * 0.94f);
+                pathTmp.lineTo(cx + r * 0.78f, cy + r * 0.84f);
+                pathTmp.lineTo(cx, cy + r * 0.36f);
+                pathTmp.lineTo(cx - r * 0.78f, cy + r * 0.84f);
+                pathTmp.close();
+                c.drawPath(pathTmp, strokePaint);
+                break;
+            }
+            case 4: { // Bluetooth: Circle outline with bold "BT" inside
                 c.drawCircle(cx, cy, r * 0.96f, strokePaint);
                 textPaint.setTypeface(tfBold);
                 textPaint.setTextAlign(Paint.Align.CENTER);
@@ -4990,7 +5039,7 @@ public final class LauncherView extends View {
                 textPaint.setTypeface(tfRegular);
                 break;
             }
-            case 4: { // Car: Front car silhouette with roof, body, headlights, wheels
+            case 5: { // Car: Front car silhouette with roof, body, headlights, wheels
                 pathTmp.reset();
                 pathTmp.moveTo(cx - r * 0.72f, cy - r * 0.06f);
                 pathTmp.lineTo(cx - r * 0.48f, cy - r * 0.66f);
@@ -5009,7 +5058,7 @@ public final class LauncherView extends View {
                 c.drawRoundRect(rTmp4, r * 0.08f, r * 0.08f, fillPaint);
                 break;
             }
-            case 5: { // System: CPU chip with inner square + 12 pins
+            case 6: { // System: CPU chip with inner square + 12 pins
                 rTmp4.set(cx - r * 0.56f, cy - r * 0.56f, cx + r * 0.56f, cy + r * 0.56f);
                 c.drawRoundRect(rTmp4, r * 0.14f, r * 0.14f, strokePaint);
                 rTmp4.set(cx - r * 0.24f, cy - r * 0.24f, cx + r * 0.24f, cy + r * 0.24f);
@@ -5215,15 +5264,15 @@ public final class LauncherView extends View {
         float secFontSz = Math.max(12f, Math.min(ch * 0.0285f, 20f * sc));
         float secBaseOff = Math.max(6f, ch * 0.015f);
 
-        if (activeTab == 6) {
+        if (activeTab == 7) {
             drawAboutHeroCard(canvas, content);
-        } else if (EditionConfig.IS_CAR_STEREO && activeTab == 3) {
+        } else if (EditionConfig.IS_CAR_STEREO && activeTab == 4) {
             drawBtDiagnosticsCard(canvas, content);
         }
 
         for (int i = 0; i < settingsItemCount; i++) {
             int id = Math.round(settingsItems[i * 5]);
-            if ((id >= 400 && id < 407) || id == 313) continue;
+            if ((id >= 400 && id < 408) || id == 313) continue;
 
             rTmp2.set(
                     settingsItems[i * 5 + 1],
@@ -5242,8 +5291,8 @@ public final class LauncherView extends View {
             } else if (activeTab == 1) {
                 if (id == 100) {
                     drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Appearance & Wallpaper");
-                } else if (id == 203) {
-                    drawSettingsSectionHeader(canvas, content.left, rTmp2.centerY() + secFontSz * 0.34f, secFontSz, "Home Right Widget");
+                } else if (id == 220) {
+                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Home Right Widget");
                 } else if (id == 210) {
                     float hdrBaseY = rTmp2.top - secBaseOff;
                     drawSettingsSectionHeader(canvas, content.left, hdrBaseY, secFontSz, "Live Wallpaper (Video)");
@@ -5281,15 +5330,23 @@ public final class LauncherView extends View {
                     drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz,
                             (id == 205) ? "Universal Over-Volume Boost" : "Android Sound Settings");
                 }
-            } else if (activeTab == 3 && id == 309) {
+            } else if (activeTab == 3) {
+                if (id == 230) {
+                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Route Options");
+                } else if (id == 236) {
+                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Map Display & Navigation Arrow");
+                } else if (id == 202) {
+                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "GPS & External Map App");
+                }
+            } else if (activeTab == 4 && id == 309) {
                 drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Bluetooth, Phone & Wi-Fi");
-            } else if (activeTab == 4) {
+            } else if (activeTab == 5) {
                 if (id == 200) {
-                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Page Automation & Navigation");
+                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Driving Automation & Phone");
                 } else if (id == 300) {
                     drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Cockpit Dock & Launcher");
                 }
-            } else if (activeTab == 5) {
+            } else if (activeTab == 6) {
                 if (id == 308) {
                     drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "GitHub Over-The-Air Update");
                 } else if (id == 304) {
@@ -5405,7 +5462,7 @@ public final class LauncherView extends View {
         if (strSnap[32] != null && !strSnap[32].isEmpty()) {
             otaSb.append(strSnap[32]);
         } else {
-            otaSb.append("beta gmap 8");
+            otaSb.append("beta gmap 9");
         }
         boolean hasDsp = (iState[65] == 1 && strSnap[35] != null && !strSnap[35].isEmpty());
         float bh = Math.max(26f, cardH * (hasDsp ? 0.096f : 0.105f));
@@ -5680,7 +5737,7 @@ public final class LauncherView extends View {
             c.drawRoundRect(r, rad, rad, strokePaint);
 
             float icx = r.left + padX + iconSz * 0.44f;
-            if (modeIdx == 0) drawSettingsTabIcon(c, 3, icx, r.centerY(), iconSz, sel ? 0xFF7CE2FF : 0xFFB8CCE0);
+            if (modeIdx == 0) drawSettingsTabIcon(c, 4, icx, r.centerY(), iconSz, sel ? 0xFF7CE2FF : 0xFFB8CCE0);
             else if (modeIdx == 1) drawSpeedoIcon(c, icx, r.centerY(), iconSz);
             else drawColorMapPinIcon(c, icx, r.centerY(), iconSz);
 
@@ -5718,26 +5775,29 @@ public final class LauncherView extends View {
             return;
         }
 
-        // 1. Toggle Switch Cards (Auto-Open DSP, Auto-Open Map, Built-in Equalizer ON/OFF, Auto Check Update, Live Wallpaper, BT Audio BG Keep-Alive)
-        if (id == 200 || id == 202 || id == 207 || id == 209 || id == 210 || id == 215) {
-            boolean on = (id == 207) ? (iState[64] == 1)
-                    : ((id == 209) ? (iState[66] == 1)
-                    : ((id == 210) ? (iState[67] == 1)
-                    : ((id == 215) ? (iState[73] == 1)
-                    : ((id == 200) ? (iState[15] == 1) : (iState[16] == 1)))));
+        // 1. Toggle Switch Cards (DSP, Map, EQ, OTA, Live WP, BT Audio BG + Navigation Setting Toggles 230..242)
+        if (id == 200 || id == 202 || id == 207 || id == 209 || id == 210 || id == 215
+                || id == 230 || id == 231 || id == 232 || id == 235
+                || id == 238 || id == 239 || id == 240 || id == 241 || id == 242) {
+            boolean on;
             String title;
-            if (id == 207) {
-                title = "Built-in Equalizer";
-            } else if (id == 209) {
-                title = "Auto Check Update";
-            } else if (id == 210) {
-                title = "Live Wallpaper";
-            } else if (id == 215) {
-                title = "BT Audio BG Keep-Alive";
-            } else if (id == 200) {
-                title = (activeTab == 0) ? "Auto-Open DSP" : "Auto-Open DSP (Page 2)";
-            } else {
-                title = (activeTab == 0) ? "Auto-Open Map" : "Auto-Open Map (Page 3)";
+            switch (id) {
+                case 200: on = (iState[15] == 1); title = (activeTab == 0) ? "Auto-Open DSP" : "Auto-Open DSP (Page 2)"; break;
+                case 202: on = (iState[16] == 1); title = "Auto-Open Map (Page 3)"; break;
+                case 207: on = (iState[64] == 1); title = "Built-in Equalizer"; break;
+                case 209: on = (iState[66] == 1); title = "Auto Check Update"; break;
+                case 210: on = (iState[67] == 1); title = "Live Wallpaper"; break;
+                case 215: on = (iState[73] == 1); title = "BT Audio BG Keep-Alive"; break;
+                case 230: on = (iState[78] == 1); title = "Avoid Tolls"; break;
+                case 231: on = (iState[79] == 1); title = "Avoid Highways"; break;
+                case 232: on = (iState[80] == 1); title = "Avoid Ferries"; break;
+                case 235: on = (iState[83] == 1); title = "Auto-Reroute"; break;
+                case 238: on = (iState[86] == 1); title = "3D Perspective"; break;
+                case 239: on = (iState[87] == 1); title = "Keep North-Up"; break;
+                case 240: on = (iState[88] == 1); title = "Speedometer"; break;
+                case 241: on = (iState[89] == 1); title = "Live Traffic"; break;
+                case 242: on = (iState[90] == 1); title = "Hazard Alerts"; break;
+                default:  on = false; title = ""; break;
             }
 
             applyUnitShader(settingsCardGrad, r);
@@ -5748,19 +5808,27 @@ public final class LauncherView extends View {
             strokePaint.setStrokeWidth(Math.max(1.05f, 1.15f * sc));
             c.drawRoundRect(r, rad, rad, strokePaint);
 
-            // Left icon
+            // Left crisp vector icon
             float icx = r.left + padX + iconSz * 0.45f;
             if (id == 207) drawEqSlidersIcon(c, icx, r.centerY(), iconSz);
             else if (id == 209) drawOtaSyncIcon(c, icx, r.centerY(), iconSz, on ? 0xFF76D4FF : 0xFFA0B2C8);
             else if (id == 210) drawWaveletPulseIcon(c, icx, r.centerY(), iconSz);
-            else if (id == 215) drawSettingsTabIcon(c, 3, icx, r.centerY(), iconSz, on ? 0xFF66CCFF : 0xFFA0B2C8);
-            else if (id == 200) drawSpeedoIcon(c, icx, r.centerY(), iconSz);
+            else if (id == 215) drawSettingsTabIcon(c, 4, icx, r.centerY(), iconSz, on ? 0xFF66CCFF : 0xFFA0B2C8);
+            else if (id == 200 || id == 240) drawSpeedoIcon(c, icx, r.centerY(), iconSz);
+            else if (id == 230) drawAvoidCircleIcon(c, icx, r.centerY(), iconSz, 0, on);
+            else if (id == 231) drawAvoidCircleIcon(c, icx, r.centerY(), iconSz, 1, on);
+            else if (id == 232) drawAvoidCircleIcon(c, icx, r.centerY(), iconSz, 2, on);
+            else if (id == 235) drawRefreshCircleIcon(c, icx, r.centerY(), iconSz * 0.38f, on ? 0xFF76D4FF : 0xFF9CB0C8, Math.max(1.7f, iconSz * 0.095f));
+            else if (id == 238) draw3dRoadIcon(c, icx, r.centerY(), iconSz, on);
+            else if (id == 239) drawCompassMiniIcon(c, icx, r.centerY(), iconSz);
+            else if (id == 241) drawLiveTrafficBarsIcon(c, icx, r.centerY(), iconSz, on);
+            else if (id == 242) drawHazardTriangleIcon(c, icx, r.centerY(), iconSz, on);
             else drawMapPinRingIcon(c, icx, r.centerY(), iconSz);
 
             // Right glowing electric-blue ON / sleek dark OFF pill switch
-            float swH = r.height() * 0.53f;
-            float swW = swH * 1.98f;
-            float swRight = r.right - padX;
+            float swH = r.height() * 0.50f;
+            float swW = swH * 1.94f;
+            float swRight = r.right - padX * 0.85f;
             float swLeft = swRight - swW;
             rTmp3.set(swLeft, r.centerY() - swH * 0.5f, swRight, r.centerY() + swH * 0.5f);
             if (on) {
@@ -5788,14 +5856,14 @@ public final class LauncherView extends View {
             fillPaint.setColor(on ? 0xFFFFFFFF : 0xB8B8C6DA);
             c.drawCircle(knobCx, r.centerY(), knobR, fillPaint);
 
-            float txtLeft = icx + iconSz * 0.52f + Math.max(7f, padX * 0.55f);
-            float avail = Math.max(40f, swLeft - txtLeft - padX * 0.45f);
+            float txtLeft = icx + iconSz * 0.52f + Math.max(6f, padX * 0.48f);
+            float avail = Math.max(36f, swLeft - txtLeft - padX * 0.40f);
             textPaint.setTypeface(tfRegular);
             textPaint.setTextAlign(Paint.Align.LEFT);
             textPaint.setColor(0xFFEEF3FA);
-            float fitSz = txtSz;
+            float fitSz = Math.min(txtSz, Math.max(10.5f, r.height() * 0.305f));
             textPaint.setTextSize(fitSz);
-            while (fitSz > 10.2f && textPaint.measureText(title) > avail) {
+            while (fitSz > 9.8f && textPaint.measureText(title) > avail) {
                 fitSz -= 0.4f;
                 textPaint.setTextSize(fitSz);
             }
@@ -5859,42 +5927,7 @@ public final class LauncherView extends View {
             return;
         }
 
-        // 2. Large Tap-Friendly Gallery Pill on General tab header OR GPS Auto-Link Pill on Display tab header
-        if (id == 203 && activeTab == 1) {
-            float pillRad = r.height() * 0.5f;
-            applyUnitShader(settingsResetBtnGrad, r);
-            c.drawRoundRect(r, pillRad, pillRad, fillPaint);
-            fillPaint.setShader(null);
-            strokePaint.setShader(null);
-            strokePaint.setColor(0x8864C8FF);
-            strokePaint.setStrokeWidth(Math.max(1.1f, 1.25f * sc));
-            c.drawRoundRect(r, pillRad, pillRad, strokePaint);
-
-            float gIconSz = Math.max(14f, Math.min(r.height() * 0.56f, 24f * sc));
-            float pPad = Math.max(10f, r.height() * 0.36f);
-            float icx = r.left + pPad + gIconSz * 0.42f;
-            drawColorMapPinIcon(c, icx, r.centerY(), gIconSz);
-
-            float chCx = r.right - pPad * 0.72f;
-            drawChevronRight(c, chCx, r.centerY(), Math.max(4f, r.height() * 0.16f),
-                    0xFF8CD8FF, Math.max(1.4f, 1.65f * sc));
-
-            String mapName = (strSnap[11] != null && !strSnap[11].isEmpty()
-                    && !"Select Map / Navigation App".equals(strSnap[11]))
-                    ? strSnap[11] : "Google Maps";
-            String lbl = "GPS: " + mapName;
-            float txtLeft = icx + gIconSz * 0.52f + Math.max(6f, r.height() * 0.18f);
-            float txtAvail = Math.max(36f, (chCx - Math.max(8f, pPad * 0.65f)) - txtLeft);
-            float gTxtSz = Math.max(10.5f, Math.min(r.height() * 0.45f, 17f * sc));
-            textPaint.setTypeface(tfBold);
-            textPaint.setTextSize(gTxtSz);
-            textPaint.setTextAlign(Paint.Align.LEFT);
-            textPaint.setColor(0xFFF0F7FF);
-            CharSequence ell = TextUtils.ellipsize(lbl, textPaint, txtAvail, TextUtils.TruncateAt.END);
-            canvasDrawCenteredText(c, ell.toString(), txtLeft, r.centerY());
-            textPaint.setTypeface(tfRegular);
-            return;
-        }
+        // 2. Large Tap-Friendly Gallery Pill on General tab header
         if (id == 106 && activeTab == 0) {
             boolean galleryActive = (iState[5] == 6);
             float pillRad = r.height() * 0.5f;
@@ -6069,7 +6102,7 @@ public final class LauncherView extends View {
             return;
         }
 
-        // 4. Display, Video Live Wallpaper & System Tiles (212..214, 300..307, 309, 310)
+        // 4. Display, Video Live Wallpaper, Navigation Setting Selectors & System Tiles (212..214, 233, 234, 236, 237, 300..312)
         String label;
         String badge = null;
         boolean brightBadge = false;
@@ -6091,6 +6124,41 @@ public final class LauncherView extends View {
                 label = "FPS";
                 badge = (iState[69] <= 30) ? "30 FPS" : "60 FPS";
                 brightBadge = true;
+                break;
+            case 233:
+                label = "Distance";
+                badge = (iState[81] == 1) ? "Miles" : "km";
+                brightBadge = true;
+                showChev = true;
+                break;
+            case 234:
+                label = "Voice";
+                badge = (iState[82] == 1) ? "Alerts" : (iState[82] == 2 ? "Muted" : "All Voice");
+                brightBadge = (iState[82] == 0);
+                showChev = true;
+                break;
+            case 236:
+                label = "Navigation Arrow Size";
+                switch (iState[84]) {
+                    case 0:  badge = "Small"; break;
+                    case 2:  badge = "Large"; break;
+                    case 3:  badge = "XL"; break;
+                    default: badge = "Normal"; break;
+                }
+                brightBadge = true;
+                showChev = true;
+                break;
+            case 237:
+                label = "Map Style";
+                switch (iState[85]) {
+                    case 1:  badge = "Night Road"; break;
+                    case 2:  badge = "Sat · Traffic"; break;
+                    case 3:  badge = "Satellite"; break;
+                    case 4:  badge = "Day · Traffic"; break;
+                    default: badge = "Night · Traffic"; break;
+                }
+                brightBadge = true;
+                showChev = true;
                 break;
             case 300:
                 label = "Edit Home Dock";
@@ -6172,6 +6240,18 @@ public final class LauncherView extends View {
             case 213:
                 drawSpeedoIcon(c, icx, r.centerY(), iconSz);
                 break;
+            case 233:
+                drawRulerUnitIcon(c, icx, r.centerY(), iconSz);
+                break;
+            case 234:
+                drawSettingsTabIcon(c, 2, icx, r.centerY(), iconSz, (iState[82] == 2) ? 0xFF8C9EB4 : 0xFF7CE2FF);
+                break;
+            case 236:
+                drawLiveArrowPreviewIcon(c, icx, r.centerY(), r.height(), iState[84]);
+                break;
+            case 237:
+                drawMapLayersMiniIcon(c, icx, r.centerY(), iconSz);
+                break;
             case 300:
             case 304:
                 drawHomeHouseIcon(c, icx, r.centerY(), iconSz);
@@ -6196,7 +6276,7 @@ public final class LauncherView extends View {
                 drawRefreshCircleIcon(c, icx, r.centerY(), iconSz * 0.38f, 0xFFF45468, Math.max(2.0f, iconSz * 0.115f));
                 break;
             case 309:
-                drawSettingsTabIcon(c, 3, icx, r.centerY(), iconSz, 0xFF66CCFF);
+                drawSettingsTabIcon(c, 4, icx, r.centerY(), iconSz, 0xFF66CCFF);
                 break;
             case 310:
                 drawWifiStatusGlyph(c, icx, r.centerY(), r.height() * 5.8f, Math.max(3, iState[51]));
@@ -6217,7 +6297,7 @@ public final class LauncherView extends View {
             float bh = r.height() * 0.49f;
             textPaint.setTypeface(tfBold);
             textPaint.setTextSize(Math.max(9.6f, Math.min(bh * 0.53f, 16.0f * sc)));
-            float badgeCapFrac = (id == 211 || id == 212 || id == 213 || id == 214) ? 0.56f : 0.36f;
+            float badgeCapFrac = (id == 211 || id == 212 || id == 213 || id == 214 || id == 233 || id == 234 || id == 236 || id == 237) ? 0.54f : 0.36f;
             float maxBadgeW = Math.max(bh * 1.55f, r.width() * badgeCapFrac);
             CharSequence ellB = TextUtils.ellipsize(badge, textPaint, maxBadgeW - bh * 0.44f, TextUtils.TruncateAt.END);
             float bw = Math.max(bh * 1.55f, textPaint.measureText(ellB, 0, ellB.length()) + bh * 0.66f);
@@ -6249,6 +6329,172 @@ public final class LauncherView extends View {
     // -------------------------------------------------------------------------
     // Crisp Vector Icons for Redesigned Settings Tiles (zero external drawables)
     // -------------------------------------------------------------------------
+
+    private void drawLiveArrowPreviewIcon(Canvas c, float cx, float cy, float rowH, int sizePreset) {
+        // Real live-scaled replica of the map's blue GPS navigation puck (visually resizes Small -> XL!)
+        float scaleFrac;
+        switch (sizePreset) {
+            case 0:  scaleFrac = 0.21f; break; // Small (75%)
+            case 2:  scaleFrac = 0.31f; break; // Large (130%)
+            case 3:  scaleFrac = 0.37f; break; // XL (160%)
+            default: scaleFrac = 0.26f; break; // Normal (100%)
+        }
+        float r = Math.max(7.5f, Math.min(rowH * 0.39f, rowH * scaleFrac));
+        fillPaint.setShader(null);
+        fillPaint.setColor(0x3C1C94FF);
+        c.drawCircle(cx, cy, r * 1.32f, fillPaint);
+        fillPaint.setColor(0xFF1A84F8);
+        c.drawCircle(cx, cy, r, fillPaint);
+        strokePaint.setShader(null);
+        strokePaint.setColor(0xFFEAF7FF);
+        strokePaint.setStrokeWidth(Math.max(1.2f, r * 0.14f));
+        c.drawCircle(cx, cy, r, strokePaint);
+        float aw = r * 0.48f;
+        float ah = r * 0.56f;
+        pathTmp.reset();
+        pathTmp.moveTo(cx, cy - ah);
+        pathTmp.lineTo(cx + aw, cy + ah * 0.76f);
+        pathTmp.lineTo(cx, cy + ah * 0.32f);
+        pathTmp.lineTo(cx - aw, cy + ah * 0.76f);
+        pathTmp.close();
+        fillPaint.setColor(0xFFFFFFFF);
+        c.drawPath(pathTmp, fillPaint);
+    }
+
+    private void drawAvoidCircleIcon(Canvas c, float cx, float cy, float sz, int kind, boolean active) {
+        float r = sz * 0.43f;
+        strokePaint.setShader(null);
+        strokePaint.setColor(active ? 0xFF7CE2FF : 0xFFA4B8CE);
+        strokePaint.setStrokeWidth(Math.max(1.5f, sz * 0.082f));
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        strokePaint.setStrokeJoin(Paint.Join.ROUND);
+        if (kind == 0) { // Avoid Tolls: coin/gate circle + diagonal slash
+            c.drawCircle(cx, cy, r * 0.86f, strokePaint);
+            c.drawLine(cx - r * 0.52f, cy - r * 0.52f, cx + r * 0.52f, cy + r * 0.52f, strokePaint);
+        } else if (kind == 1) { // Avoid Highways: dual lane highway rails + divider
+            c.drawLine(cx - r * 0.62f, cy + r * 0.82f, cx - r * 0.30f, cy - r * 0.82f, strokePaint);
+            c.drawLine(cx + r * 0.62f, cy + r * 0.82f, cx + r * 0.30f, cy - r * 0.82f, strokePaint);
+            c.drawLine(cx, cy - r * 0.62f, cx, cy - r * 0.14f, strokePaint);
+            c.drawLine(cx, cy + r * 0.22f, cx, cy + r * 0.68f, strokePaint);
+        } else { // Avoid Ferries: vessel hull + water wave
+            pathTmp.reset();
+            pathTmp.moveTo(cx - r * 0.72f, cy + r * 0.18f);
+            pathTmp.lineTo(cx - r * 0.48f, cy - r * 0.46f);
+            pathTmp.lineTo(cx + r * 0.48f, cy - r * 0.46f);
+            pathTmp.lineTo(cx + r * 0.72f, cy + r * 0.18f);
+            c.drawPath(pathTmp, strokePaint);
+            c.drawLine(cx - r * 0.82f, cy + r * 0.58f, cx, cy + r * 0.32f, strokePaint);
+            c.drawLine(cx, cy + r * 0.32f, cx + r * 0.82f, cy + r * 0.58f, strokePaint);
+        }
+    }
+
+    private void drawRulerUnitIcon(Canvas c, float cx, float cy, float sz) {
+        float r = sz * 0.44f;
+        strokePaint.setShader(null);
+        strokePaint.setColor(0xFF7CE2FF);
+        strokePaint.setStrokeWidth(Math.max(1.5f, sz * 0.082f));
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        rTmp4.set(cx - r * 0.92f, cy - r * 0.42f, cx + r * 0.92f, cy + r * 0.42f);
+        c.drawRoundRect(rTmp4, r * 0.16f, r * 0.16f, strokePaint);
+        c.drawLine(cx - r * 0.42f, cy - r * 0.42f, cx - r * 0.42f, cy + r * 0.02f, strokePaint);
+        c.drawLine(cx, cy - r * 0.42f, cx, cy + r * 0.14f, strokePaint);
+        c.drawLine(cx + r * 0.42f, cy - r * 0.42f, cx + r * 0.42f, cy + r * 0.02f, strokePaint);
+    }
+
+    private void drawMapLayersMiniIcon(Canvas c, float cx, float cy, float sz) {
+        float r = sz * 0.46f;
+        strokePaint.setShader(null);
+        strokePaint.setColor(0xFF7CE2FF);
+        strokePaint.setStrokeWidth(Math.max(1.5f, sz * 0.082f));
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        strokePaint.setStrokeJoin(Paint.Join.ROUND);
+        pathTmp.reset();
+        pathTmp.moveTo(cx, cy - r * 0.78f);
+        pathTmp.lineTo(cx + r * 0.84f, cy - r * 0.22f);
+        pathTmp.lineTo(cx, cy + r * 0.28f);
+        pathTmp.lineTo(cx - r * 0.84f, cy - r * 0.22f);
+        pathTmp.close();
+        c.drawPath(pathTmp, strokePaint);
+        pathTmp.reset();
+        pathTmp.moveTo(cx - r * 0.80f, cy + r * 0.28f);
+        pathTmp.lineTo(cx, cy + r * 0.76f);
+        pathTmp.lineTo(cx + r * 0.80f, cy + r * 0.28f);
+        c.drawPath(pathTmp, strokePaint);
+    }
+
+    private void draw3dRoadIcon(Canvas c, float cx, float cy, float sz, boolean active) {
+        float r = sz * 0.44f;
+        strokePaint.setShader(null);
+        strokePaint.setColor(active ? 0xFF7CE2FF : 0xFFA4B8CE);
+        strokePaint.setStrokeWidth(Math.max(1.5f, sz * 0.082f));
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        strokePaint.setStrokeJoin(Paint.Join.ROUND);
+        pathTmp.reset();
+        pathTmp.moveTo(cx - r * 0.46f, cy - r * 0.66f);
+        pathTmp.lineTo(cx + r * 0.46f, cy - r * 0.66f);
+        pathTmp.lineTo(cx + r * 0.90f, cy + r * 0.68f);
+        pathTmp.lineTo(cx - r * 0.90f, cy + r * 0.68f);
+        pathTmp.close();
+        c.drawPath(pathTmp, strokePaint);
+        c.drawLine(cx, cy - r * 0.36f, cx, cy - r * 0.04f, strokePaint);
+        c.drawLine(cx, cy + r * 0.22f, cx, cy + r * 0.50f, strokePaint);
+    }
+
+    private void drawCompassMiniIcon(Canvas c, float cx, float cy, float sz) {
+        float r = sz * 0.44f;
+        strokePaint.setShader(null);
+        strokePaint.setColor(0xA69AC4E8);
+        strokePaint.setStrokeWidth(Math.max(1.3f, sz * 0.07f));
+        c.drawCircle(cx, cy, r * 0.90f, strokePaint);
+        fillPaint.setShader(null);
+        fillPaint.setColor(0xFFEF4444);
+        pathTmp.reset();
+        pathTmp.moveTo(cx, cy - r * 0.66f);
+        pathTmp.lineTo(cx + r * 0.28f, cy);
+        pathTmp.lineTo(cx - r * 0.28f, cy);
+        pathTmp.close();
+        c.drawPath(pathTmp, fillPaint);
+        fillPaint.setColor(0xFFEAF4FF);
+        pathTmp.reset();
+        pathTmp.moveTo(cx, cy + r * 0.66f);
+        pathTmp.lineTo(cx + r * 0.28f, cy);
+        pathTmp.lineTo(cx - r * 0.28f, cy);
+        pathTmp.close();
+        c.drawPath(pathTmp, fillPaint);
+    }
+
+    private void drawLiveTrafficBarsIcon(Canvas c, float cx, float cy, float sz, boolean active) {
+        float r = sz * 0.44f;
+        float barH = Math.max(2.6f, sz * 0.14f);
+        float barW = r * 1.56f;
+        int[] cols = active ? new int[]{0xFF22C55E, 0xFFF59E0B, 0xFFEF4444} : new int[]{0xFF7B8FA6, 0xFF7B8FA6, 0xFF7B8FA6};
+        fillPaint.setShader(null);
+        for (int k = 0; k < 3; k++) {
+            float by = cy + (k - 1) * (r * 0.56f);
+            fillPaint.setColor(cols[k]);
+            rTmp4.set(cx - barW * 0.5f, by - barH * 0.5f, cx + barW * 0.5f, by + barH * 0.5f);
+            c.drawRoundRect(rTmp4, barH * 0.5f, barH * 0.5f, fillPaint);
+        }
+    }
+
+    private void drawHazardTriangleIcon(Canvas c, float cx, float cy, float sz, boolean active) {
+        float r = sz * 0.44f;
+        strokePaint.setShader(null);
+        strokePaint.setColor(active ? 0xFFFBBF24 : 0xFF9EB0C6);
+        strokePaint.setStrokeWidth(Math.max(1.5f, sz * 0.085f));
+        strokePaint.setStrokeJoin(Paint.Join.ROUND);
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        pathTmp.reset();
+        pathTmp.moveTo(cx, cy - r * 0.84f);
+        pathTmp.lineTo(cx + r * 0.86f, cy + r * 0.72f);
+        pathTmp.lineTo(cx - r * 0.86f, cy + r * 0.72f);
+        pathTmp.close();
+        c.drawPath(pathTmp, strokePaint);
+        c.drawLine(cx, cy - r * 0.26f, cx, cy + r * 0.22f, strokePaint);
+        fillPaint.setShader(null);
+        fillPaint.setColor(active ? 0xFFFBBF24 : 0xFF9EB0C6);
+        c.drawCircle(cx, cy + r * 0.48f, Math.max(1.4f, sz * 0.065f), fillPaint);
+    }
 
     private void drawSpeedoIcon(Canvas c, float cx, float cy, float sz) {
         float r = sz * 0.43f;

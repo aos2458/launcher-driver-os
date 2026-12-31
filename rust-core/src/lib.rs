@@ -763,11 +763,39 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetFrameSt
             if e.nav.active { 1 } else { 0 },
             e.map_zoom_level.clamp(11, 18),
             0,
+            // Dedicated Navigation Setting state [78..91]
+            if e.config.nav_avoid_tolls { 1 } else { 0 },
+            if e.config.nav_avoid_highways { 1 } else { 0 },
+            if e.config.nav_avoid_ferries { 1 } else { 0 },
+            e.config.nav_distance_unit.clamp(0, 1),
+            e.config.nav_voice_mode.clamp(0, 2),
+            if e.config.nav_auto_reroute { 1 } else { 0 },
+            e.config.nav_arrow_size.clamp(0, 3),
+            e.config.nav_map_layer.clamp(0, 4),
+            if e.config.nav_3d_view { 1 } else { 0 },
+            if e.config.nav_north_up { 1 } else { 0 },
+            if e.config.nav_show_speedometer { 1 } else { 0 },
+            if e.config.nav_live_traffic { 1 } else { 0 },
+            if e.config.nav_traffic_alerts { 1 } else { 0 },
         ];
         (f, i)
     });
     write_float_array(env, out_floats, &floats);
     write_int_array(env, out_ints, &ints);
+}
+
+/// 2-way sync from quick on-map controls (3D/2D, Layers, Voice Mute, Traffic overlay toggle).
+#[no_mangle]
+pub extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeSyncNavQuickState(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    map_layer: jint,
+    mode_3d: jboolean,
+    voice_mode: jint,
+) {
+    with_engine(|e| {
+        e.sync_nav_quick_state(map_layer, mode_3d != 0, voice_mode);
+    });
 }
 
 /// Pack Settings item layout rects (id, x, y, w, h) = 5 floats per item.
@@ -1660,10 +1688,12 @@ mod tests {
         let dsp_act = engine.pop_action().expect("Expected LAUNCH_DSP when tapping EQ app logo");
         assert_eq!(dsp_act.kind, state::action_kind::LAUNCH_DSP);
 
-        // Settings overlay STILL exposes TOGGLE_AUTO_DSP (200) and TOGGLE_AUTO_MAP (202)
+        // Settings overlay exposes TOGGLE_AUTO_DSP (200) on General & TOGGLE_AUTO_MAP (202) on Navigation Setting (Tab 3)
         let (items, _) = engine.compute_settings_layout();
         assert!(items.iter().any(|it| it.id == state::settings_id::TOGGLE_AUTO_DSP));
-        assert!(items.iter().any(|it| it.id == state::settings_id::TOGGLE_AUTO_MAP));
+        engine.settings_tab = 3;
+        let (nav_items, _) = engine.compute_settings_layout();
+        assert!(nav_items.iter().any(|it| it.id == state::settings_id::TOGGLE_AUTO_MAP));
     }
 
     #[test]
@@ -1687,8 +1717,10 @@ mod tests {
                 // Verify Tab 0 (General): 7 rail tabs + 1 Close + 1 Gallery pill + 21 General controls = 30 items
                 // (Live Wallpaper + 8 Display & System tiles live cleanly inside Tab 1 Display!)
                 let (items, total_h) = engine.compute_settings_layout();
-                assert_eq!(items.len(), 30, "{}x{} (std={}): expected 30 General settings controls", w, h, local_telem);
+                assert_eq!(items.len(), 29, "{}x{} (std={}): expected 29 General settings controls", w, h, local_telem);
                 assert!(items.iter().any(|i| i.id == state::settings_id::TOGGLE_AUTO_OTA));
+                assert!(!items.iter().any(|i| i.id == state::settings_id::TOGGLE_AUTO_MAP));
+                assert!(!items.iter().any(|i| i.id == state::settings_id::PICK_MAP_APP));
                 assert!(!items.iter().any(|i| i.id == state::settings_id::TOGGLE_LIVE_WP));
                 assert!(!items.iter().any(|i| i.id == state::settings_id::CYCLE_LIVE_WP_SOURCE));
                 assert!(!items.iter().any(|i| i.id == state::settings_id::EDIT_HOME_GRID));
@@ -1863,7 +1895,7 @@ mod tests {
         engine.on_touch(2, close_btn.cx(), close_btn.cy(), 480);
         assert_eq!(engine.overlay, state::Overlay::None);
 
-        // 6. Re-open Settings, mutate settings, switch to System tab (405), and verify Factory Reset confirmation dialog
+        // 6. Re-open Settings, mutate settings, switch to System tab (406), and verify Factory Reset confirmation dialog
         engine.open_overlay(state::Overlay::Settings);
         engine.config.bg_mode = BgMode::Galaxy;
         engine.config.auto_launch_dsp = true;
@@ -1872,12 +1904,12 @@ mod tests {
 
         let sys_tab = gen_items
             .iter()
-            .find(|i| i.id == state::settings_id::TAB_BASE + 5)
+            .find(|i| i.id == state::settings_id::TAB_BASE + 6)
             .unwrap()
             .rect;
         engine.on_touch(0, sys_tab.cx(), sys_tab.cy(), 500);
         engine.on_touch(2, sys_tab.cx(), sys_tab.cy(), 520);
-        assert_eq!(engine.settings_tab, 5);
+        assert_eq!(engine.settings_tab, 6);
         let (sys_items, _) = engine.compute_settings_layout();
         let reset = sys_items
             .iter()
@@ -1950,7 +1982,7 @@ mod tests {
             let mut engine = LauncherEngine::new(String::new());
             engine.resize(w, h, d);
             engine.open_overlay(state::Overlay::Settings);
-            engine.settings_tab = 5; // System tab
+            engine.settings_tab = 6; // System tab
             engine.reset_confirm_open = true;
 
             let shell = engine.settings_shell_rect();
@@ -1990,7 +2022,7 @@ mod tests {
         let mut engine = LauncherEngine::new(String::new());
         engine.resize(1280.0, 720.0, 1.5);
         engine.open_overlay(state::Overlay::Settings);
-        engine.settings_tab = 5;
+        engine.settings_tab = 6;
         engine.overlay_scroll.max_scroll = 200.0;
         engine.reset_confirm_open = true;
 
@@ -2234,13 +2266,14 @@ mod tests {
         let act = engine.pop_action().expect("Expected LAUNCH_MAP_ZOOM action from Full screen");
         assert_eq!(act.kind, state::action_kind::LAUNCH_MAP_ZOOM);
 
-        // 2. Inside Settings overlay, tapping PICK_MAP_APP opens AppPicker(MapApp)
+        // 2. Inside Settings -> Navigation Setting (Tab 3), tapping PICK_MAP_APP opens AppPicker(MapApp)
         engine.open_overlay(state::Overlay::Settings);
+        engine.settings_tab = 3;
         let (items, _) = engine.compute_settings_layout();
         let pick_item = items
             .iter()
             .find(|it| it.id == state::settings_id::PICK_MAP_APP)
-            .expect("Expected PICK_MAP_APP in Settings");
+            .expect("Expected PICK_MAP_APP in Navigation Setting");
         engine.on_touch(0, pick_item.rect.cx(), pick_item.rect.cy(), 200);
         engine.on_touch(2, pick_item.rect.cx(), pick_item.rect.cy(), 240);
         assert_eq!(
@@ -2620,10 +2653,10 @@ mod tests {
         assert_eq!(a_init.kind, state::action_kind::SET_OVER_VOLUME_MAX);
         assert_eq!(a_init.arg, "300");
 
-        // Standard Settings Tab 0 (General) includes CYCLE_OVER_VOLUME + TOGGLE_AUTO_OTA + Gallery pill (30 items)
+        // Standard Settings Tab 0 (General) includes CYCLE_OVER_VOLUME + TOGGLE_AUTO_OTA + Gallery pill (29 items)
         engine.open_overlay(state::Overlay::Settings);
         let (items, _) = engine.compute_settings_layout();
-        assert_eq!(items.len(), 30);
+        assert_eq!(items.len(), 29);
         let ov = items
             .iter()
             .find(|i| i.id == state::settings_id::CYCLE_OVER_VOLUME)
@@ -2750,7 +2783,7 @@ mod tests {
         assert!(engine.config.eq_enabled);
         assert_eq!(engine.pop_action().unwrap().kind, state::action_kind::APPLY_EQ);
 
-        engine.settings_tab = 5;
+        engine.settings_tab = 6;
         engine.reset_confirm_open = true;
         let (_, confirm_btn) = engine.reset_dialog_buttons();
         engine.on_touch(0, confirm_btn.cx(), confirm_btn.cy(), 400);
@@ -2808,7 +2841,7 @@ mod tests {
         assert!(!engine.config.live_wp_enabled);
         assert_eq!(engine.config.live_wp_source, 1);
         assert_eq!(engine.config.live_wp_res, 0);
-        assert_eq!(engine.ota.current_version, "beta gmap 8");
+        assert_eq!(engine.ota.current_version, "beta gmap 9");
 
         // Low-RAM profile (<= 1200MB) defaults auto FPS to 30
         engine.update_live_wallpaper_hardware(true, "Low-RAM (1.0GB) | Max HW: 1080p".to_string(), false, false);
@@ -2917,16 +2950,16 @@ mod tests {
         engine.resize(1280.0, 720.0, 1.5);
         assert!(engine.config.keep_bt_audio_bg);
 
-        // Visible in Car Stereo Edition (local_device_telemetry = false) on Settings -> Car (Tab 4)
+        // Visible in Car Stereo Edition (local_device_telemetry = false) on Settings -> Car (Tab 5)
         engine.set_device_telemetry_mode(false);
         engine.open_overlay(state::Overlay::Settings);
-        engine.settings_tab = 4;
+        engine.settings_tab = 5;
         while engine.pop_action().is_some() {}
         let (items, _) = engine.compute_settings_layout();
         let bg_bt = items
             .iter()
             .find(|i| i.id == state::settings_id::TOGGLE_KEEP_BT_AUDIO_BG)
-            .expect("Expected TOGGLE_KEEP_BT_AUDIO_BG on Car Stereo Tab 4")
+            .expect("Expected TOGGLE_KEEP_BT_AUDIO_BG on Car Stereo Tab 5")
             .rect;
 
         // Tap toggles OFF and emits SET_KEEP_BT_AUDIO_BG = "0"
@@ -3140,7 +3173,7 @@ mod tests {
 
         // Factory reset restores Mode 1 (0) and Trip 0.0
         engine.open_overlay(state::Overlay::Settings);
-        engine.settings_tab = 5;
+        engine.settings_tab = 6;
         engine.reset_confirm_open = true;
         let (_, confirm) = engine.reset_dialog_buttons();
         engine.on_touch(0, confirm.cx(), confirm.cy(), 500);
@@ -3306,12 +3339,12 @@ mod tests {
         assert_eq!(engine.config.map_package, "com.google.android.apps.maps");
 
         engine.open_overlay(state::Overlay::Settings);
-        engine.settings_tab = 1;
-        let (disp_items, _) = engine.compute_settings_layout();
-        let map_pill = disp_items
+        engine.settings_tab = 3; // Dedicated Navigation Setting tab
+        let (nav_items, _) = engine.compute_settings_layout();
+        let map_pill = nav_items
             .iter()
             .find(|i| i.id == state::settings_id::PICK_MAP_APP)
-            .expect("Expected PICK_MAP_APP pill inside Display Settings Tab 1")
+            .expect("Expected PICK_MAP_APP inside Navigation Setting Tab 3")
             .rect;
 
         // Tapping Display GPS App pill opens AppPicker(MapApp)
@@ -3370,27 +3403,146 @@ mod tests {
         engine.resize(1280.0, 720.0, 1.5);
 
         assert_eq!(engine.config.map_engine_mode, 0);
-        assert_eq!(engine.ota.current_version, "beta gmap 8");
+        assert_eq!(engine.ota.current_version, "beta gmap 9");
 
-        // Display tab (Tab 1) is clean: NO legacy ActivityView toggle (223), wide GPS Auto-Link picker (203)
+        // Display tab (Tab 1) is clean: NO legacy ActivityView toggle (223) and Map/GPS moved to Tab 3
         engine.open_overlay(state::Overlay::Settings);
         engine.settings_tab = 1;
-        let (items, _) = engine.compute_settings_layout();
-        assert!(
-            items.iter().all(|i| i.id != 223),
-            "Legacy ActivityView toggle must be removed in beta gmap 6"
-        );
-        let map_pill = items
+        let (disp_items, _) = engine.compute_settings_layout();
+        assert!(disp_items.iter().all(|i| i.id != 223));
+        assert!(disp_items.iter().all(|i| i.id != state::settings_id::PICK_MAP_APP));
+
+        // Navigation Setting (Tab 3) owns PICK_MAP_APP & TOGGLE_AUTO_MAP cleanly
+        engine.settings_tab = 3;
+        let (nav_items, _) = engine.compute_settings_layout();
+        let map_card = nav_items
             .iter()
             .find(|i| i.id == state::settings_id::PICK_MAP_APP)
-            .expect("Expected clean GPS Auto-Link pill in Display Settings Tab 1")
+            .expect("Expected PICK_MAP_APP inside Navigation Setting Tab 3")
             .rect;
-        assert!(map_pill.w >= 140.0, "GPS Auto-Link pill should have comfortable tap width");
+        assert!(map_card.w >= 140.0, "GPS App card should have comfortable tap width");
 
         // Backward-compatible config deserialize always normalizes old map_engine_mode=1/2 back to 0
         let legacy = LauncherConfig::deserialize("map_engine_mode=2\nmap_package=com.sygic.aura\nmap_label=Sygic\n");
         assert_eq!(legacy.map_engine_mode, 0);
         assert_eq!(legacy.map_package, "com.sygic.aura");
         assert_eq!(legacy.map_label, "Sygic");
+    }
+
+    #[test]
+    fn test_navigation_setting_tab_arrow_size_route_options_and_migration() {
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1280.0, 720.0, 1.5);
+        engine.open_overlay(state::Overlay::Settings);
+        while engine.pop_action().is_some() {}
+
+        // 1. General (0), Display (1), Car (5) must NOT contain Map/GPS settings anymore
+        for &tab in &[0usize, 1, 5] {
+            engine.settings_tab = tab;
+            let (items, _) = engine.compute_settings_layout();
+            assert!(
+                items.iter().all(|i| i.id != state::settings_id::TOGGLE_AUTO_MAP
+                    && i.id != state::settings_id::PICK_MAP_APP),
+                "Tab {} must not duplicate Map/GPS items moved to Navigation Setting",
+                tab
+            );
+        }
+
+        // 2. Navigation Setting (Tab 3) contains ALL 15 Map, Route, Arrow & GPS controls
+        engine.settings_tab = 3;
+        let (items, _) = engine.compute_settings_layout();
+        let expected_ids = [
+            state::settings_id::NAV_AVOID_TOLLS,
+            state::settings_id::NAV_AVOID_HIGHWAYS,
+            state::settings_id::NAV_AVOID_FERRIES,
+            state::settings_id::NAV_DISTANCE_UNIT,
+            state::settings_id::NAV_VOICE_MODE,
+            state::settings_id::NAV_AUTO_REROUTE,
+            state::settings_id::NAV_ARROW_SIZE,
+            state::settings_id::NAV_MAP_LAYER,
+            state::settings_id::NAV_3D_VIEW,
+            state::settings_id::NAV_NORTH_UP,
+            state::settings_id::NAV_SHOW_SPEEDOMETER,
+            state::settings_id::NAV_LIVE_TRAFFIC,
+            state::settings_id::NAV_TRAFFIC_ALERTS,
+            state::settings_id::TOGGLE_AUTO_MAP,
+            state::settings_id::PICK_MAP_APP,
+        ];
+        for &id in &expected_ids {
+            assert!(
+                items.iter().any(|i| i.id == id),
+                "Navigation Setting Tab 3 missing control id {}",
+                id
+            );
+        }
+
+        // 3. Tap Navigation Arrow Size -> cycles Normal(1) -> Large(2) -> XL(3) -> Small(0) & emits SET_NAV_CONFIG
+        assert_eq!(engine.config.nav_arrow_size, 1);
+        let arrow_btn = items.iter().find(|i| i.id == state::settings_id::NAV_ARROW_SIZE).unwrap().rect;
+        engine.on_touch(0, arrow_btn.cx(), arrow_btn.cy(), 100);
+        engine.on_touch(2, arrow_btn.cx(), arrow_btn.cy(), 120);
+        assert_eq!(engine.config.nav_arrow_size, 2);
+        let act = engine.pop_action().expect("Expected SET_NAV_CONFIG");
+        assert_eq!(act.kind, state::action_kind::SET_NAV_CONFIG);
+
+        // 4. Tap Avoid Tolls, Avoid Highways, Avoid Ferries, Distance Unit (Miles), Voice Mode (Alerts Only), North-Up
+        for &tap_id in &[
+            state::settings_id::NAV_AVOID_TOLLS,
+            state::settings_id::NAV_AVOID_HIGHWAYS,
+            state::settings_id::NAV_AVOID_FERRIES,
+            state::settings_id::NAV_DISTANCE_UNIT,
+            state::settings_id::NAV_VOICE_MODE,
+            state::settings_id::NAV_NORTH_UP,
+            state::settings_id::NAV_SHOW_SPEEDOMETER,
+        ] {
+            let r = items.iter().find(|i| i.id == tap_id).unwrap().rect;
+            engine.on_touch(0, r.cx(), r.cy(), 200);
+            engine.on_touch(2, r.cx(), r.cy(), 220);
+            let _ = engine.pop_action();
+        }
+        assert!(engine.config.nav_avoid_tolls);
+        assert!(engine.config.nav_avoid_highways);
+        assert!(engine.config.nav_avoid_ferries);
+        assert_eq!(engine.config.nav_distance_unit, 1);
+        assert_eq!(engine.config.nav_voice_mode, 1);
+        assert!(engine.config.nav_north_up);
+        assert!(!engine.config.nav_show_speedometer);
+
+        // 5. Config roundtrip preserves all Navigation Settings
+        let restored = LauncherConfig::deserialize(&engine.config.serialize());
+        assert_eq!(restored.nav_arrow_size, 2);
+        assert!(restored.nav_avoid_tolls);
+        assert!(restored.nav_avoid_highways);
+        assert!(restored.nav_avoid_ferries);
+        assert_eq!(restored.nav_distance_unit, 1);
+        assert_eq!(restored.nav_voice_mode, 1);
+        assert!(restored.nav_north_up);
+        assert!(!restored.nav_show_speedometer);
+
+        // 6. 2-way quick state sync from on-map buttons updates layer, 3D, live_traffic & voice cleanly
+        engine.sync_nav_quick_state(3, false, 2); // Satellite (no traffic), 2D, Muted
+        assert_eq!(engine.config.nav_map_layer, 3);
+        assert!(!engine.config.nav_live_traffic);
+        assert!(!engine.config.nav_3d_view);
+        assert_eq!(engine.config.nav_voice_mode, 2);
+
+        // 7. Factory reset restores all Navigation Settings cleanly to defaults
+        engine.settings_tab = 6;
+        engine.reset_confirm_open = true;
+        let (_, confirm) = engine.reset_dialog_buttons();
+        engine.on_touch(0, confirm.cx(), confirm.cy(), 500);
+        engine.on_touch(2, confirm.cx(), confirm.cy(), 520);
+        assert_eq!(engine.config.nav_arrow_size, 1);
+        assert!(!engine.config.nav_avoid_tolls);
+        assert!(!engine.config.nav_avoid_highways);
+        assert!(!engine.config.nav_avoid_ferries);
+        assert_eq!(engine.config.nav_distance_unit, 0);
+        assert_eq!(engine.config.nav_voice_mode, 0);
+        assert!(engine.config.nav_auto_reroute);
+        assert!(engine.config.nav_3d_view);
+        assert!(!engine.config.nav_north_up);
+        assert!(engine.config.nav_show_speedometer);
+        assert!(engine.config.nav_live_traffic);
+        assert!(engine.config.nav_traffic_alerts);
     }
 }
