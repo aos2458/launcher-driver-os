@@ -84,7 +84,7 @@ jobs:
           DRIVEOS_KEYSTORE_PASS: ${{ secrets.DRIVEOS_KEYSTORE_PASS }}
           DRIVEOS_KEY_ALIAS: ${{ secrets.DRIVEOS_KEY_ALIAS }}
           DRIVEOS_KEY_PASS: ${{ secrets.DRIVEOS_KEY_PASS }}
-          OTA_RELEASE_TAG: beta-gmap-5
+          OTA_RELEASE_TAG: beta-gmap-6
         run: |
           sed -i 's/\r$//' build_apk.sh build_phone_bridge_apk.sh scripts/generate_ota_manifest.sh
           chmod +x build_apk.sh build_phone_bridge_apk.sh scripts/generate_ota_manifest.sh
@@ -92,8 +92,8 @@ jobs:
           SKIP_RUST_BUILD=1 ./build_apk.sh standard
           ./build_phone_bridge_apk.sh
           ./scripts/generate_ota_manifest.sh \
-            DriveOS-Launcher-CarStereo-beta-gmap-5-android7.1+.apk \
-            DriveOS-Launcher-Standard-beta-gmap-5-android7.1+.apk \
+            DriveOS-Launcher-CarStereo-beta-gmap-6-android7.1+.apk \
+            DriveOS-Launcher-Standard-beta-gmap-6-android7.1+.apk \
             DriveOS-Phone-Bridge-v1.3-android7.1+.apk
 
       - name: Clean up temporary keystore
@@ -104,14 +104,14 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: DriveOS-Launcher-CarStereo-APK
-          path: DriveOS-Launcher-CarStereo-beta-gmap-5-android7.1+.apk
+          path: DriveOS-Launcher-CarStereo-beta-gmap-6-android7.1+.apk
           if-no-files-found: error
 
       - name: Upload signed Standard Android Launcher APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: DriveOS-Launcher-Standard-APK
-          path: DriveOS-Launcher-Standard-beta-gmap-5-android7.1+.apk
+          path: DriveOS-Launcher-Standard-beta-gmap-6-android7.1+.apk
           if-no-files-found: error
 
       - name: Upload signed Phone Bridge APK artifact

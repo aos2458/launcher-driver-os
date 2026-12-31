@@ -2214,21 +2214,44 @@ public final class SystemBridge {
         if (!targetPkg.isEmpty()) {
             try {
                 Intent navIntent = null;
+                String lowerPkg = targetPkg.toLowerCase(Locale.ROOT);
+                String encLabel = (destName != null && !destName.isEmpty()) ? Uri.encode(destName) : "";
+
                 if ("com.google.android.apps.maps".equals(targetPkg)) {
-                    // Direct turn-by-turn voice navigation in Google Maps!
+                    // Direct turn-by-turn voice navigation in Google Maps
                     navIntent = new Intent(Intent.ACTION_VIEW,
-                            Uri.parse(String.format(Locale.US, "google.navigation:q=%.6f,%.6f", destLat, destLon)));
+                            Uri.parse(String.format(Locale.US, "google.navigation:q=%.6f,%.6f&mode=d", destLat, destLon)));
                     navIntent.setPackage(targetPkg);
                     if (pm.resolveActivity(navIntent, 0) == null) navIntent = null;
                 } else if ("com.waze".equals(targetPkg)) {
+                    // Direct live navigation in Waze
                     navIntent = new Intent(Intent.ACTION_VIEW,
                             Uri.parse(String.format(Locale.US, "https://waze.com/ul?ll=%.6f,%.6f&navigate=yes", destLat, destLon)));
                     navIntent.setPackage(targetPkg);
                     if (pm.resolveActivity(navIntent, 0) == null) navIntent = null;
+                } else if (lowerPkg.startsWith("com.sygic.")) {
+                    // Sygic official Aura URI scheme (note: lon|lat order!)
+                    navIntent = new Intent(Intent.ACTION_VIEW,
+                            Uri.parse(String.format(Locale.US, "com.sygic.aura://coordinate|%.6f|%.6f|drive", destLon, destLat)));
+                    navIntent.setPackage(targetPkg);
+                    if (pm.resolveActivity(navIntent, 0) == null) navIntent = null;
+                } else if (lowerPkg.startsWith("com.here.")) {
+                    // HERE WeGo driving route URI
+                    String hereUri = encLabel.isEmpty()
+                            ? String.format(Locale.US, "here-route://mylocation/%.6f,%.6f?m=d", destLat, destLon)
+                            : String.format(Locale.US, "here-route://mylocation/%.6f,%.6f,%s?m=d", destLat, destLon, encLabel);
+                    navIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(hereUri));
+                    navIntent.setPackage(targetPkg);
+                    if (pm.resolveActivity(navIntent, 0) == null) navIntent = null;
+                } else if (lowerPkg.startsWith("net.osmand")) {
+                    // OsmAnd direct driving navigation URI
+                    navIntent = new Intent(Intent.ACTION_VIEW,
+                            Uri.parse(String.format(Locale.US, "osmand.navigation:q=%.6f,%.6f", destLat, destLon)));
+                    navIntent.setPackage(targetPkg);
+                    if (pm.resolveActivity(navIntent, 0) == null) navIntent = null;
                 }
                 if (navIntent == null) {
-                    // Standard geo: handoff works with iGO Primo/NextGen/World, Sygic, HERE, OsmAnd, Longdo, NOSTRA, etc.
-                    String encLabel = (destName != null && !destName.isEmpty()) ? Uri.encode(destName) : "";
+                    // Universal package-scoped geo: handoff (iGO Primo/NextGen/World/Basarsoft, Navitel, Longdo, NOSTRA, Petal Maps, Magic Earth, Yandex, etc.)
                     String geoStr = encLabel.isEmpty()
                             ? String.format(Locale.US, "geo:%.6f,%.6f?q=%.6f,%.6f", destLat, destLon, destLat, destLon)
                             : String.format(Locale.US, "geo:%.6f,%.6f?q=%.6f,%.6f(%s)", destLat, destLon, destLat, destLon, encLabel);

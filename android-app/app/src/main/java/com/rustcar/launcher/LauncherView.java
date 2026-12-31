@@ -45,10 +45,6 @@ public final class LauncherView extends View {
         void dispatch(int kind, String arg);
     }
 
-    public interface FreeformMapLauncher {
-        void launchInBox(boolean isPage3, RectF boxRect, String mapPackage);
-    }
-
     private static final String[] EQ_PRESETS = {
             "Flat", "Bass", "Rock", "Pop", "Jazz", "Vocal", "Custom 1", "Custom 2"
     };
@@ -91,11 +87,8 @@ public final class LauncherView extends View {
     private final String[] strSnap = new String[42];
     private boolean liveWallpaperOpaque = false;
     private LiveMapTileRenderer liveMapTileRenderer;
-    private ActivityViewMapHost activityViewMapHost;
-    private EmbeddedWebMapHost embeddedWebMapHost;
     private NativeRouteManager nativeRouteManager;
     private Runnable mapSearchTrigger;
-    private FreeformMapLauncher freeformMapLauncher;
     private boolean recentAppsOpen = false;
 
     // 60 FPS Native Interactive Map touch state (0 allocations per touch)
@@ -110,15 +103,11 @@ public final class LauncherView extends View {
     private static final int P3_HUD_MINI_RECENTER = 5;
     private static final int P3_HUD_SEARCH = 6;
     private static final int P3_HUD_CANCEL_ROUTE = 7;
-    private static final int P3_HUD_MINI_FREEFORM = 8;
-    private static final int P3_HUD_PAGE3_FREEFORM = 9;
-    private static final int P3_HUD_LAYERS = 10;
+    private static final int P3_HUD_LAYERS = 8;
     private int activeMapTouchTarget = MAP_TOUCH_NONE;
     private int activeMapHudBtn = P3_HUD_NONE;
     private final RectF activeMapBounds = new RectF();
     private final RectF miniRecenterRect = new RectF();
-    private final RectF miniFreeformBoxRect = new RectF();
-    private final RectF page3FreeformBoxRect = new RectF();
     private final RectF page3LayersBtnRect = new RectF();
     private final RectF page3MapAppPillRect = new RectF();
     private final RectF page3SearchBtnRect = new RectF();
@@ -174,7 +163,6 @@ public final class LauncherView extends View {
                 mapZoomFinishAction = null;
                 if (completedMode == MAP_ZOOM_OUT) {
                     mapZoomMode = MAP_ZOOM_NONE;
-                    syncEmbeddedWebMap();
                 }
                 invalidate();
                 if (finishCb != null) {
@@ -294,7 +282,6 @@ public final class LauncherView extends View {
                     keepGoing |= liveMapTileRenderer.getPage3Camera().tick(now, gLat, gLon, gBear, gFix);
                 }
             }
-            syncEmbeddedWebMap();
             invalidate();
 
             if (keepGoing) {
@@ -660,161 +647,11 @@ public final class LauncherView extends View {
         }
     }
 
-    public void setActivityViewMapHost(ActivityViewMapHost host) {
-        this.activityViewMapHost = host;
-        syncActivityViewMap();
-    }
-
-    public void setFreeformMapLauncher(FreeformMapLauncher launcher) {
-        this.freeformMapLauncher = launcher;
-    }
-
-    public void syncActivityViewMap() {
-        ActivityViewMapHost host = this.activityViewMapHost;
-        if (host == null) return;
-        int vw = getWidth();
-        int vh = getHeight();
-        if (vw <= 0 || vh <= 0) {
-            host.hideImmediately();
-            return;
-        }
-        boolean allow = (iState[77] == 1)
-                && (iState[32] == 0)
-                && (iState[1] == 0)
-                && !recentAppsOpen
-                && (mapZoomMode == MAP_ZOOM_NONE);
-        if (!allow) {
-            host.hideImmediately();
-            return;
-        }
-
-        float scrollX = fState[0];
-        // Page 1 Mode 3 (Mini Map) — show only when page scroll is settled so SurfaceView never bleeds during swipes
-        if (iState[74] == 2 && Math.abs(scrollX) < 0.03f && rects[466] > 80f && rects[467] > 80f) {
-            float left = rects[464];
-            float top = rects[465];
-            float right = left + rects[466];
-            float bottom = top + rects[467];
-            float rad = rects[91] * 0.038f;
-            float fsW = rects[474];
-            float fsH = rects[475];
-            float fsMR = (rects[464] + rects[466]) - (rects[472] + rects[474]);
-            float fsMT = rects[473] - rects[465];
-            host.syncViewport(
-                    true, false,
-                    left, top, right, bottom, rad,
-                    fsW, fsH, fsMR, fsMT,
-                    strSnap[10], strSnap[11]);
-            return;
-        }
-
-        // Page 3 (Full-Frame Map) — show only when page scroll is settled on Page 3
-        if (Math.abs(scrollX - 2f) < 0.03f && rects[266] > 100f && rects[267] > 100f) {
-            float left = rects[264];
-            float top = rects[265];
-            float right = left + rects[266];
-            float bottom = top + rects[267];
-            float rad = rects[267] * 0.036f;
-            float fsW = rects[482];
-            float fsH = rects[483];
-            float fsMR = (rects[264] + rects[266]) - (rects[480] + rects[482]);
-            float fsMT = rects[481] - rects[265];
-            host.syncViewport(
-                    true, true,
-                    left, top, right, bottom, rad,
-                    fsW, fsH, fsMR, fsMT,
-                    strSnap[10], strSnap[11]);
-            return;
-        }
-
-        host.hideImmediately();
-    }
-
-    public void setEmbeddedWebMapHost(EmbeddedWebMapHost host) {
-        this.embeddedWebMapHost = host;
-        syncEmbeddedWebMap();
-    }
-
     public void setRecentAppsOpen(boolean open) {
         if (this.recentAppsOpen != open) {
             this.recentAppsOpen = open;
-            syncEmbeddedWebMap();
             invalidate();
         }
-    }
-
-    public void syncEmbeddedWebMap() {
-        syncActivityViewMap();
-        EmbeddedWebMapHost host = this.embeddedWebMapHost;
-        if (host == null) return;
-        int vw = getWidth();
-        int vh = getHeight();
-        if (vw <= 0 || vh <= 0) {
-            host.hideImmediately();
-            return;
-        }
-        boolean allow = (iState[32] == 0) && (iState[1] == 0) && !recentAppsOpen && (mapZoomMode == MAP_ZOOM_NONE);
-        if (!allow) {
-            host.hideImmediately();
-            return;
-        }
-
-        float pvX = rects[52];
-        float pvW = rects[54];
-        float stride = pvW + 24f * sc;
-        float scrollX = fState[0];
-        boolean hasFix = iState[14] == 1;
-        boolean navActive = iState[75] == 1;
-        int speedKmh = Math.max(0, Math.round(fState[3]));
-        String navEta = (strSnap[40] != null && !strSnap[40].isEmpty()) ? strSnap[40] : strSnap[38];
-
-        // Page 1 Mode 3 (Mini Map)
-        if (iState[74] == 2 && scrollX < 0.72f && rects[466] > 40f && rects[467] > 40f) {
-            float offset = -scrollX * stride;
-            float left = rects[464] + offset;
-            float top = rects[465];
-            float right = left + rects[466];
-            float bottom = top + rects[467];
-            if (left >= pvX - 6f && left < vw - 16f) {
-                float rad = rects[91] * 0.038f;
-                float fsW = rects[474];
-                float fsH = rects[475];
-                float fsMR = (rects[464] + rects[466]) - (rects[472] + rects[474]);
-                float fsMT = rects[473] - rects[465];
-                host.syncViewport(
-                        true, false,
-                        left, top, right, bottom, rad,
-                        fsW, fsH, fsMR, fsMT,
-                        bridge.getLastLat(), bridge.getLastLon(), hasFix,
-                        strSnap[10], strSnap[11], navActive, navEta, speedKmh);
-                return;
-            }
-        }
-
-        // Page 3 (100% Full-Frame Embedded Map)
-        if (scrollX > 1.28f && rects[266] > 60f && rects[267] > 60f) {
-            float offset = (2f - scrollX) * stride;
-            float left = rects[264] + offset;
-            float top = rects[265];
-            float right = left + rects[266];
-            float bottom = top + rects[267];
-            if (left >= pvX - 6f && left < vw - 16f) {
-                float rad = rects[267] * 0.036f;
-                float fsW = rects[482];
-                float fsH = rects[483];
-                float fsMR = (rects[264] + rects[266]) - (rects[480] + rects[482]);
-                float fsMT = rects[481] - rects[265];
-                host.syncViewport(
-                        true, true,
-                        left, top, right, bottom, rad,
-                        fsW, fsH, fsMR, fsMT,
-                        bridge.getLastLat(), bridge.getLastLon(), hasFix,
-                        strSnap[10], strSnap[11], navActive, navEta, speedKmh);
-                return;
-            }
-        }
-
-        host.hideImmediately();
     }
 
     public int getCurrentPage() {
@@ -838,7 +675,6 @@ public final class LauncherView extends View {
         mapZoomMode = MAP_ZOOM_IN;
         mapZoomStartMs = SystemClock.uptimeMillis();
         mapZoomFinishAction = onLaunchReady;
-        syncEmbeddedWebMap();
         invalidate();
         postOnAnimation(mapZoomFrameRunnable);
     }
@@ -853,7 +689,6 @@ public final class LauncherView extends View {
         mapZoomMode = MAP_ZOOM_OUT;
         mapZoomStartMs = SystemClock.uptimeMillis();
         mapZoomFinishAction = null;
-        syncEmbeddedWebMap();
         invalidate();
         postOnAnimation(mapZoomFrameRunnable);
     }
@@ -862,7 +697,6 @@ public final class LauncherView extends View {
         removeCallbacks(mapZoomFrameRunnable);
         mapZoomMode = MAP_ZOOM_NONE;
         mapZoomFinishAction = null;
-        syncEmbeddedWebMap();
         invalidate();
     }
 
@@ -920,7 +754,6 @@ public final class LauncherView extends View {
                         || (fState[0] > 1.28f && p3Glide);
             }
         }
-        syncEmbeddedWebMap();
         if ((gpsGlide || fState[5] > 0f || (!EditionConfig.IS_CAR_STEREO && fState[6] > 0f)) && !animScheduled) {
             kickAnimation();
         }
@@ -1048,8 +881,6 @@ public final class LauncherView extends View {
             case P3_HUD_MINI_RECENTER: return !miniRecenterRect.isEmpty() && miniRecenterRect.contains(x, y);
             case P3_HUD_SEARCH: return !page3SearchBtnRect.isEmpty() && page3SearchBtnRect.contains(x, y);
             case P3_HUD_CANCEL_ROUTE: return !page3CancelRouteRect.isEmpty() && page3CancelRouteRect.contains(x, y);
-            case P3_HUD_MINI_FREEFORM: return !miniFreeformBoxRect.isEmpty() && miniFreeformBoxRect.contains(x, y);
-            case P3_HUD_PAGE3_FREEFORM: return !page3FreeformBoxRect.isEmpty() && page3FreeformBoxRect.contains(x, y);
             case P3_HUD_LAYERS: return !page3LayersBtnRect.isEmpty() && page3LayersBtnRect.contains(x, y);
             default: return false;
         }
@@ -1081,11 +912,6 @@ public final class LauncherView extends View {
 
                 if (onPage1Settled && hitRectIdx(464, x, y) && !hitRectIdx(472, x, y)) {
                     LiveMapTileRenderer.MapCamera miniCam = liveMapTileRenderer.getMiniCamera();
-                    if (iState[77] == 2 && isPointInActiveMapHud(P3_HUD_MINI_FREEFORM, x, y)) {
-                        activeMapHudBtn = P3_HUD_MINI_FREEFORM;
-                        invalidate();
-                        return true;
-                    }
                     if (!miniCam.isFollowingGps() && isPointInActiveMapHud(P3_HUD_MINI_RECENTER, x, y)) {
                         activeMapHudBtn = P3_HUD_MINI_RECENTER;
                         invalidate();
@@ -1102,11 +928,6 @@ public final class LauncherView extends View {
                 if (onPage3Settled && hitRectIdx(264, x, y)
                         && !hitRectIdx(480, x, y)
                         && !hitRectIdx(272, x, y)) {
-                    if (iState[77] == 2 && isPointInActiveMapHud(P3_HUD_PAGE3_FREEFORM, x, y)) {
-                        activeMapHudBtn = P3_HUD_PAGE3_FREEFORM;
-                        invalidate();
-                        return true;
-                    }
                     if (isPointInActiveMapHud(P3_HUD_CANCEL_ROUTE, x, y)) {
                         activeMapHudBtn = P3_HUD_CANCEL_ROUTE;
                         invalidate();
@@ -1185,14 +1006,6 @@ public final class LauncherView extends View {
                             liveMapTileRenderer.getMiniCamera().recenterOnGps(
                                     bridge.getLastLat(), bridge.getLastLon(), true);
                             bridge.startLocationUpdates();
-                        } else if (btn == P3_HUD_MINI_FREEFORM) {
-                            if (freeformMapLauncher != null) {
-                                freeformMapLauncher.launchInBox(false, getMapZoomSourceRect("mini"), strSnap[10]);
-                            }
-                        } else if (btn == P3_HUD_PAGE3_FREEFORM) {
-                            if (freeformMapLauncher != null) {
-                                freeformMapLauncher.launchInBox(true, getMapZoomSourceRect("page3"), strSnap[10]);
-                            }
                         }
                         kickAnimation();
                     }
@@ -2236,21 +2049,6 @@ public final class LauncherView extends View {
         setRect(rTmp2, 472);
         drawFullScreenMapPill(canvas, rTmp2);
 
-        // Optional Freeform "Box" pill just left of Full screen when Map Engine == Freeform (mode 2)
-        if (iState[77] == 2) {
-            float gap = Math.max(6f, w * 0.020f);
-            float bw = Math.max(rTmp2.height() * 1.95f, rTmp2.width() * 0.56f);
-            float bx = rTmp2.left - gap - bw;
-            if (bx > leftCursorX + 4f) {
-                miniFreeformBoxRect.set(bx, rTmp2.top, bx + bw, rTmp2.bottom);
-                drawFreeformBoxMapPill(canvas, miniFreeformBoxRect, activeMapHudBtn == P3_HUD_MINI_FREEFORM);
-            } else {
-                miniFreeformBoxRect.setEmpty();
-            }
-        } else {
-            miniFreeformBoxRect.setEmpty();
-        }
-
         // Bottom-Right Live Status Pill (real built-in route ETA / external nav ETA / live GPS speed)
         float bPad = Math.max(8f, w * 0.032f);
         float pillH = Math.max(22f, h * 0.165f);
@@ -2361,44 +2159,6 @@ public final class LauncherView extends View {
         drawFullScreenCornersGlyph(c, startX + iconSz * 0.5f, r.centerY(), iconSz, 0xFFEAF6FF);
         textPaint.setTextAlign(Paint.Align.LEFT);
         textPaint.setColor(0xFFFFFFFF);
-        canvasDrawCenteredText(c, lbl, startX + iconSz + gap, r.centerY());
-        textPaint.setTypeface(tfRegular);
-    }
-
-    private void drawFreeformBoxMapPill(Canvas c, RectF r, boolean pressed) {
-        float rad = r.height() * 0.5f;
-        fillPaint.setShader(null);
-        fillPaint.setColor(pressed ? 0xEE0D352B : 0xCC0A1C1B);
-        c.drawRoundRect(r, rad, rad, fillPaint);
-        strokePaint.setShader(null);
-        strokePaint.setColor(pressed ? 0xFF6EE7B7 : 0xCC34D399);
-        strokePaint.setStrokeWidth(Math.max(1.2f, 1.35f * sc));
-        c.drawRoundRect(r, rad, rad, strokePaint);
-
-        final String lbl = "Box";
-        float iconSz = r.height() * 0.42f;
-        float gap = Math.max(5f, r.height() * 0.16f);
-        float maxW = Math.max(24f, r.width() - r.height() * 0.50f);
-        float fSz = Math.max(10f, Math.min(r.height() * 0.42f, 16f * sc));
-        textPaint.setTypeface(tfBold);
-        textPaint.setTextSize(fSz);
-        float lblW = textPaint.measureText(lbl);
-        while (fSz > 9.2f && (iconSz + gap + lblW) > maxW) {
-            fSz -= 0.4f;
-            textPaint.setTextSize(fSz);
-            lblW = textPaint.measureText(lbl);
-        }
-        float startX = r.centerX() - (iconSz + gap + lblW) * 0.5f;
-        float icx = startX + iconSz * 0.5f;
-        float icy = r.centerY();
-        float hh = iconSz * 0.44f;
-        strokePaint.setColor(0xFF6EE7B7);
-        strokePaint.setStrokeWidth(Math.max(1.4f, iconSz * 0.12f));
-        rTmp4.set(icx - hh, icy - hh, icx + hh, icy + hh);
-        c.drawRoundRect(rTmp4, iconSz * 0.16f, iconSz * 0.16f, strokePaint);
-        c.drawLine(icx - hh, icy - hh * 0.32f, icx + hh, icy - hh * 0.32f, strokePaint);
-        textPaint.setTextAlign(Paint.Align.LEFT);
-        textPaint.setColor(0xFFEAFDF5);
         canvasDrawCenteredText(c, lbl, startX + iconSz + gap, r.centerY());
         textPaint.setTypeface(tfRegular);
     }
@@ -3937,10 +3697,7 @@ public final class LauncherView extends View {
 
         // Top-Left HUD: Green Turn-by-Turn Banner (built-in or external nav) OR Google-Maps-Style Search Bar Pill!
         float mapPad = Math.max(12f, cardH * 0.032f);
-        float freeformReserve = (iState[77] == 2)
-                ? (Math.max(rects[483] * 2.15f, rects[482] * 0.62f) + Math.max(8f, mapPad * 0.65f))
-                : 0f;
-        float topRightLimit = rects[480] - freeformReserve - mapPad;
+        float topRightLimit = rects[480] - mapPad;
         float bannerMaxW = Math.max(140f, topRightLimit - (rTmp.left + mapPad));
         page3CancelRouteRect.setEmpty();
         page3SearchBtnRect.setEmpty();
@@ -4151,16 +3908,6 @@ public final class LauncherView extends View {
         // Top-Right "[ ] Full screen" glass pill (exact Rust rect rects[480..484])
         setRect(rTmp3, 480);
         drawFullScreenMapPill(canvas, rTmp3);
-
-        // Optional Freeform "Box" pill just left of Full screen when Map Engine == Freeform (mode 2)
-        if (iState[77] == 2) {
-            float gap = Math.max(8f, mapPad * 0.65f);
-            float bw = Math.max(rTmp3.height() * 2.15f, rTmp3.width() * 0.62f);
-            page3FreeformBoxRect.set(rTmp3.left - gap - bw, rTmp3.top, rTmp3.left - gap, rTmp3.bottom);
-            drawFreeformBoxMapPill(canvas, page3FreeformBoxRect, activeMapHudBtn == P3_HUD_PAGE3_FREEFORM);
-        } else {
-            page3FreeformBoxRect.setEmpty();
-        }
 
         // Right-Edge Interactive Circular Controls (Compass/Recenter, Zoom +, Zoom -, Google Maps Layers)
         drawPage3MapCircleControl(canvas, 484, 0, p3Cam);
@@ -5228,7 +4975,7 @@ public final class LauncherView extends View {
         if (strSnap[32] != null && !strSnap[32].isEmpty()) {
             otaSb.append(strSnap[32]);
         } else {
-            otaSb.append("beta gmap 5");
+            otaSb.append("beta gmap 6");
         }
         boolean hasDsp = (iState[65] == 1 && strSnap[35] != null && !strSnap[35].isEmpty());
         float bh = Math.max(26f, cardH * (hasDsp ? 0.096f : 0.105f));
@@ -5682,43 +5429,7 @@ public final class LauncherView extends View {
             return;
         }
 
-        // 2. Large Tap-Friendly Gallery Pill on General tab header OR Map Engine + GPS App Pills on Display tab header
-        if (id == 223 && activeTab == 1) {
-            int mapMode = iState[77];
-            boolean specialMode = (mapMode == 1 || mapMode == 2);
-            float pillRad = r.height() * 0.5f;
-            applyUnitShader(specialMode ? settingsSwatchSelGrad : settingsResetBtnGrad, r);
-            c.drawRoundRect(r, pillRad, pillRad, fillPaint);
-            fillPaint.setShader(null);
-            strokePaint.setShader(null);
-            strokePaint.setColor(mapMode == 1 ? 0xE65CE0FF : (mapMode == 2 ? 0xE034D399 : 0x7A64C8FF));
-            strokePaint.setStrokeWidth(Math.max(1.1f, (specialMode ? 1.45f : 1.2f) * sc));
-            c.drawRoundRect(r, pillRad, pillRad, strokePaint);
-
-            float pPad = Math.max(9f, r.height() * 0.34f);
-            float dotR = Math.max(3.2f, r.height() * 0.145f);
-            float dotCx = r.left + pPad + dotR;
-            fillPaint.setColor(mapMode == 1 ? 0xFF5CF2FF : (mapMode == 2 ? 0xFF34D399 : 0xFF68B6E8));
-            c.drawCircle(dotCx, r.centerY(), dotR, fillPaint);
-
-            final String lbl = (mapMode == 1) ? "Map: Built-in AV"
-                    : (mapMode == 2 ? "Map: Freeform" : "Map: Google 60fps");
-            float txtLeft = dotCx + dotR + Math.max(6f, r.height() * 0.22f);
-            float txtAvail = Math.max(36f, (r.right - pPad * 0.72f) - txtLeft);
-            float gTxtSz = Math.max(9.8f, Math.min(r.height() * 0.44f, 16.5f * sc));
-            textPaint.setTypeface(tfBold);
-            textPaint.setTextSize(gTxtSz);
-            while (gTxtSz > 9.2f && textPaint.measureText(lbl) > txtAvail) {
-                gTxtSz -= 0.35f;
-                textPaint.setTextSize(gTxtSz);
-            }
-            textPaint.setTextAlign(Paint.Align.LEFT);
-            textPaint.setColor(specialMode ? 0xFFFFFFFF : 0xFFEAF4FF);
-            CharSequence ell = TextUtils.ellipsize(lbl, textPaint, txtAvail, TextUtils.TruncateAt.END);
-            canvasDrawCenteredText(c, ell.toString(), txtLeft, r.centerY());
-            textPaint.setTypeface(tfRegular);
-            return;
-        }
+        // 2. Large Tap-Friendly Gallery Pill on General tab header OR GPS Auto-Link Pill on Display tab header
         if (id == 203 && activeTab == 1) {
             float pillRad = r.height() * 0.5f;
             applyUnitShader(settingsResetBtnGrad, r);

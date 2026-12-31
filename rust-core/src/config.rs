@@ -138,9 +138,7 @@ pub struct LauncherConfig {
     pub live_wp_res: i32,
     /// Home Page 1 lower-right widget mode: 0 = BT & Call (default), 1 = GPS Speed & Trip, 2 = Mini Live Map.
     pub right_widget_mode: i32,
-    /// Map rendering engine (beta 4): 0 = Native 60 FPS Dark Map (default),
-    /// 1 = Built-in DriveOS ActivityView (OEM AV -> Custom VirtualDisplay Direct/Root -> Auto-Fallback),
-    /// 2 = Freeform Window Box (zero-root Android 10+ setLaunchBounds).
+    /// Reserved backward-compatible config key (always 0 = Built-in Google Maps 60 FPS + Auto-Link GPS).
     pub map_engine_mode: i32,
     /// Persisted GPS Trip Odometer distance in meters (resettable to 0.0 from Mode 2 or Page 3).
     pub trip_distance_m: f64,
@@ -291,7 +289,7 @@ impl LauncherConfig {
         out.push_str(&format!("live_wp_fps={}\n", self.live_wp_fps));
         out.push_str(&format!("live_wp_res={}\n", self.live_wp_res.clamp(0, 6)));
         out.push_str(&format!("right_widget_mode={}\n", self.right_widget_mode.clamp(0, 2)));
-        out.push_str(&format!("map_engine_mode={}\n", self.map_engine_mode.clamp(0, 2)));
+        out.push_str("map_engine_mode=0\n");
         out.push_str(&format!("trip_distance_m={:.2}\n", self.trip_distance_m.max(0.0)));
 
         for (i, slot) in self.home_slots.iter().enumerate() {
@@ -443,9 +441,8 @@ impl LauncherConfig {
                     }
                 }
                 "map_engine_mode" => {
-                    if let Ok(n) = v.parse::<i32>() {
-                        cfg.map_engine_mode = n.clamp(0, 2);
-                    }
+                    let _ = v;
+                    cfg.map_engine_mode = 0;
                 }
                 "trip_distance_m" => {
                     if let Ok(m) = v.parse::<f64>() {

@@ -47,7 +47,6 @@ public final class NativeBridge {
     public static final int ACTION_LAUNCH_MAP_ZOOM = 31;
     public static final int ACTION_RESET_TRIP_ODOMETER = 32;
     public static final int ACTION_MAP_CONTROL = 33;
-    public static final int ACTION_SET_MAP_ENGINE_MODE = 34;
 
     public static final String INTERNAL_CARPLAY_PKG = "internal://carplay";
     public static final String INTERNAL_ANDROID_AUTO_PKG = "internal://android_auto";

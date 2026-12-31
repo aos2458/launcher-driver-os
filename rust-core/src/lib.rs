@@ -758,11 +758,11 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetFrameSt
             e.config.live_wp_res.clamp(0, 6),
             // Car Stereo Edition: Background BT Audio Keep-Alive [73]
             if e.config.keep_bt_audio_bg { 1 } else { 0 },
-            // Beta Home Right Widget Mode & Page 3 Hybrid Map [74..78]
+            // Beta Home Right Widget Mode & Built-in Google Maps 60 FPS [74..78]
             e.config.right_widget_mode.clamp(0, 2),
             if e.nav.active { 1 } else { 0 },
             e.map_zoom_level.clamp(11, 18),
-            e.config.map_engine_mode.clamp(0, 2),
+            0,
         ];
         (f, i)
     });
@@ -2802,7 +2802,7 @@ mod tests {
         assert!(!engine.config.live_wp_enabled);
         assert_eq!(engine.config.live_wp_source, 1);
         assert_eq!(engine.config.live_wp_res, 0);
-        assert_eq!(engine.ota.current_version, "beta gmap 5");
+        assert_eq!(engine.ota.current_version, "beta gmap 6");
 
         // Low-RAM profile (<= 1200MB) defaults auto FPS to 30
         engine.update_live_wallpaper_hardware(true, "Low-RAM (1.0GB) | Max HW: 1080p".to_string(), false, false);
@@ -3359,61 +3359,32 @@ mod tests {
     }
 
     #[test]
-    fn test_beta4_builtin_activityview_3mode_cycle_persistence_and_layout() {
+    fn test_beta_gmap6_clean_display_settings_and_gps_auto_link() {
         let mut engine = LauncherEngine::new(String::new());
         engine.resize(1280.0, 720.0, 1.5);
 
-        // Defaults strictly to Built-in Google Maps 60 FPS (0) for universal zero-risk compatibility
         assert_eq!(engine.config.map_engine_mode, 0);
-        assert_eq!(engine.ota.current_version, "beta gmap 5");
+        assert_eq!(engine.ota.current_version, "beta gmap 6");
 
-        // Display tab (Tab 1) exposes BOTH TOGGLE_MAP_ENGINE (223) and PICK_MAP_APP (203) without overlap
+        // Display tab (Tab 1) is clean: NO legacy ActivityView toggle (223), wide GPS Auto-Link picker (203)
         engine.open_overlay(state::Overlay::Settings);
         engine.settings_tab = 1;
-        while engine.pop_action().is_some() {}
         let (items, _) = engine.compute_settings_layout();
-        let eng_pill = items
-            .iter()
-            .find(|i| i.id == state::settings_id::TOGGLE_MAP_ENGINE)
-            .expect("Expected TOGGLE_MAP_ENGINE in Display Settings Tab 1")
-            .rect;
+        assert!(
+            items.iter().all(|i| i.id != 223),
+            "Legacy ActivityView toggle must be removed in beta gmap 6"
+        );
         let map_pill = items
             .iter()
             .find(|i| i.id == state::settings_id::PICK_MAP_APP)
-            .expect("Expected PICK_MAP_APP in Display Settings Tab 1")
+            .expect("Expected clean GPS Auto-Link pill in Display Settings Tab 1")
             .rect;
-        assert!(eng_pill.right() < map_pill.x, "Map engine pill and GPS picker pill must not overlap");
+        assert!(map_pill.w >= 140.0, "GPS Auto-Link pill should have comfortable tap width");
 
-        // Tap 1: 0 -> 1 (Built-in DriveOS ActivityView) & emits SET_MAP_ENGINE_MODE("1")
-        engine.on_touch(0, eng_pill.cx(), eng_pill.cy(), 100);
-        engine.on_touch(2, eng_pill.cx(), eng_pill.cy(), 130);
-        assert_eq!(engine.config.map_engine_mode, 1);
-        let act1 = engine.pop_action().expect("Expected SET_MAP_ENGINE_MODE=1 action");
-        assert_eq!(act1.kind, state::action_kind::SET_MAP_ENGINE_MODE);
-        assert_eq!(act1.arg, "1");
-        assert_eq!(LauncherConfig::deserialize(&engine.config.serialize()).map_engine_mode, 1);
-
-        // Tap 2: 1 -> 2 (Freeform Window Box) & emits SET_MAP_ENGINE_MODE("2")
-        engine.on_touch(0, eng_pill.cx(), eng_pill.cy(), 160);
-        engine.on_touch(2, eng_pill.cx(), eng_pill.cy(), 190);
-        assert_eq!(engine.config.map_engine_mode, 2);
-        let act2 = engine.pop_action().expect("Expected SET_MAP_ENGINE_MODE=2 action");
-        assert_eq!(act2.kind, state::action_kind::SET_MAP_ENGINE_MODE);
-        assert_eq!(act2.arg, "2");
-        assert_eq!(LauncherConfig::deserialize(&engine.config.serialize()).map_engine_mode, 2);
-
-        // Tap 3: 2 -> 0 (Native 60 FPS)
-        engine.on_touch(0, eng_pill.cx(), eng_pill.cy(), 220);
-        engine.on_touch(2, eng_pill.cx(), eng_pill.cy(), 250);
-        assert_eq!(engine.config.map_engine_mode, 0);
-
-        // Set back to 2, then verify Factory Reset restores Native 60 FPS (0)
-        engine.config.map_engine_mode = 2;
-        engine.settings_tab = 5;
-        engine.reset_confirm_open = true;
-        let (_, confirm) = engine.reset_dialog_buttons();
-        engine.on_touch(0, confirm.cx(), confirm.cy(), 300);
-        engine.on_touch(2, confirm.cx(), confirm.cy(), 330);
-        assert_eq!(engine.config.map_engine_mode, 0);
+        // Backward-compatible config deserialize always normalizes old map_engine_mode=1/2 back to 0
+        let legacy = LauncherConfig::deserialize("map_engine_mode=2\nmap_package=com.sygic.aura\nmap_label=Sygic\n");
+        assert_eq!(legacy.map_engine_mode, 0);
+        assert_eq!(legacy.map_package, "com.sygic.aura");
+        assert_eq!(legacy.map_label, "Sygic");
     }
 }
