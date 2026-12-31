@@ -127,9 +127,9 @@ impl Default for OtaState {
         Self {
             status: ota_status::IDLE,
             progress: 0,
-            current_version: "beta 4".to_string(),
+            current_version: "beta gmap 5".to_string(),
             latest_version: String::new(),
-            message: "Beta 4 · Built-in DriveOS ActivityView".to_string(),
+            message: "Beta GMap 5 · Built-in Google Maps + Live Traffic".to_string(),
         }
     }
 }
@@ -2502,7 +2502,7 @@ impl LauncherEngine {
                 self.show_toast(match self.config.map_engine_mode {
                     1 => "Map Engine: Built-in DriveOS ActivityView (OEM / Custom VD / Root)",
                     2 => "Map Engine: Freeform Window Box (Zero-Root Android 10+)",
-                    _ => "Map Engine: Native 60 FPS Dark Map",
+                    _ => "Map Engine: Built-in Google Maps 60 FPS (+ Traffic / Satellite)",
                 });
             }
             settings_id::PICK_MAP_APP => {

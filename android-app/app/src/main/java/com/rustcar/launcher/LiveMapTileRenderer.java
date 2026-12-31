@@ -1,6 +1,8 @@
 package com.rustcar.launcher;
 
+import android.app.ActivityManager;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -33,14 +35,18 @@ import java.util.concurrent.Executors;
 import javax.net.ssl.SSLException;
 
 /**
- * Native 60 FPS Interactive Dark Automotive Map Engine for Android 7.1+ car head units (beta 2).
- * - ZERO WebView / ZERO Chromium process (~6 MB bounded RGB_565 RAM cache vs ~100 MB WebView)
- * - Keyless Esri World_Street_Map (native Z11..Z18 detail with highways, alleys & Thai/English street names)
- *   graded in a single GPU pass via Pioneer Midnight-Slate Night ColorMatrix (OSM automatic fallback)
- * - Instant parent-tile zoom fallback (zero blank gaps while rapidly panning or pinching!)
- * - Persistent 220-tile disk cache (~5 MB) for instant frame-1 startup & offline highway driving
+ * Built-in Real Google Maps 60 FPS Automotive Engine for Android 7.1+ car head units (beta gmap 5).
+ * - ZERO WebView / ZERO Play Services / ZERO API key required
+ * - Real Google Maps HiDPI Retina tiles (`mt0..mt3.google.com/vt`, Thai+EN streets & POIs, Z11..Z19)
+ * - 4 one-tap Google Maps layers:
+ *     0: Google Night + Live Traffic (Hue-Preserving GPU Night Matrix -> vivid green/amber/red traffic!)
+ *     1: Google Night Road (Clean dark navigation without traffic lines)
+ *     2: Google Satellite Hybrid (Aerial imagery + Thai street names & POIs)
+ *     3: Google Day + Live Traffic (Bright daytime Google Maps with live traffic)
+ * - Auto RAM-aware resolution (`scale=2` 512px Retina on >1.2GB RAM; `scale=1` 256px on <=1.2GB Low-RAM)
+ * - Persistent disk cache (`driveos_gmap_tiles_v5`) with 4-minute auto-refresh for Live Traffic
  * - True 1-finger pan + smooth fling inertia + 2-finger pinch-to-zoom + double-tap zoom
- * - Real-time moving GPS car puck + North-Up / Heading-Up smooth map rotation
+ * - Automatic fallback to Esri / OpenStreetMap if Google tile servers are unreachable
  */
 public final class LiveMapTileRenderer {
 
@@ -48,16 +54,26 @@ public final class LiveMapTileRenderer {
         void onMapTileReady();
     }
 
-    public static final float MIN_ZOOM = 11.0f;
-    public static final float MAX_ZOOM = 18.0f;
+    public static final int LAYER_GMAP_NIGHT_TRAFFIC = 0;
+    public static final int LAYER_GMAP_NIGHT = 1;
+    public static final int LAYER_GMAP_SATELLITE = 2;
+    public static final int LAYER_GMAP_DAY_TRAFFIC = 3;
+    public static final int LAYER_COUNT = 4;
 
-    private static final int MAX_RAM_TILES = 48;
-    private static final int MAX_DISK_TILES = 220;
-    private static final int MAX_TILE_BYTES = 256 * 1024;
+    public static final float MIN_ZOOM = 11.0f;
+    public static final float MAX_ZOOM = 19.0f;
+
+    private static final String PREFS_NAME = "driveos_gmap_prefs";
+    private static final String KEY_MAP_LAYER = "gmap_layer_v5";
+
+    private static final int MAX_DISK_TILES = 240;
+    private static final int MAX_TILE_BYTES = 512 * 1024;
+    private static final long TRAFFIC_CACHE_TTL_MS = 4L * 60L * 1000L; // 4 min live traffic freshness
     private static final int CONNECT_TIMEOUT_MS = 5_000;
     private static final int READ_TIMEOUT_MS = 6_000;
-    private static final long FAIL_RETRY_COOLDOWN_MS = 15_000L;
-    private static final String USER_AGENT = "DriveOS-Launcher/beta-4 (Android Automotive)";
+    private static final long FAIL_RETRY_COOLDOWN_MS = 12_000L;
+    private static final String USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 11; DriveOS beta-gmap-5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
 
     // -------------------------------------------------------------------------
     // Independent 60 FPS Interactive Camera (one for Mini Map, one for Page 3)
@@ -582,22 +598,19 @@ public final class LiveMapTileRenderer {
     private final Context appCtx;
     private final TileUpdateListener listener;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final ExecutorService tileExec = Executors.newFixedThreadPool(3);
+    private final ExecutorService tileExec = Executors.newFixedThreadPool(4);
     private final File diskCacheDir;
     private final float density;
     private final float baseTilePx;
-    private final ColorMatrixColorFilter pioneerNightFilter;
+    private final int tileScaleParam; // 2 = 512px Retina HiDPI, 1 = 256px Low-RAM
+    private final ColorMatrixColorFilter googleNightFilter;
 
     private final MapCamera miniCamera;
     private final MapCamera page3Camera;
 
-    private final LruCache<String, Bitmap> ramCache = new LruCache<String, Bitmap>(MAX_RAM_TILES) {
-        @Override
-        protected int sizeOf(String key, Bitmap value) {
-            return 1;
-        }
-    };
+    private final LruCache<String, Bitmap> ramCache;
     private final Set<String> inFlight = Collections.synchronizedSet(new HashSet<String>());
+    private volatile int mapLayer = LAYER_GMAP_NIGHT_TRAFFIC;
     private volatile boolean destroyed = false;
     private volatile boolean paused = false;
     private volatile long lastNetworkFailMs = 0L;
@@ -640,19 +653,41 @@ public final class LiveMapTileRenderer {
         this.density = Math.max(1f, appCtx.getResources().getDisplayMetrics().density);
         float tileScale = Math.max(0.85f, Math.min(1.50f, density * 0.85f));
         this.baseTilePx = 256f * tileScale;
-        // v3 cache stores crisp Esri World_Street_Map tiles (Z11..Z18) graded in GPU to Pioneer Night Slate
-        this.diskCacheDir = new File(appCtx.getCacheDir(), "driveos_map_tiles_v3");
 
-        // Single-pass GPU ColorMatrix: invert + 180deg hue-preserve + Pioneer midnight-slate automotive grading
-        // (dark charcoal land, midnight-blue water, glowing amber highways, crisp white Thai/EN street names!)
+        // Auto-select Retina 512px Google Maps tiles on >1.2GB RAM vs lightweight 256px on <=1.2GB Low-RAM
+        boolean lowRam = detectLowRam(appCtx);
+        this.tileScaleParam = lowRam ? 1 : 2;
+        int maxRamTiles = lowRam ? 40 : 36;
+        this.ramCache = new LruCache<String, Bitmap>(maxRamTiles) {
+            @Override
+            protected int sizeOf(String key, Bitmap value) {
+                return 1;
+            }
+        };
+
+        // v5 cache stores real Google Maps tiles (Night+Traffic, Night, Satellite Hybrid, Day+Traffic)
+        this.diskCacheDir = new File(appCtx.getCacheDir(), "driveos_gmap_tiles_v5");
+
+        // Exact Hue-Preserving Invert (Invert + 180deg BT.601 Hue Rotation + Google Maps Night Slate lift):
+        // White land -> #1C2532 dark slate, black Thai text -> crisp white, water -> deep ocean blue,
+        // parks -> deep forest green, AND Google Live Traffic stays 100% TRUE GREEN / AMBER / RED!
         ColorMatrix cm = new ColorMatrix(new float[]{
-                 0.36f, -1.16f, -0.15f, 0f, 250f,
-                -0.48f, -0.36f, -0.15f, 0f, 264f,
-                -0.48f, -1.10f,  0.58f, 0f, 278f,
-                 0f,     0f,     0f,    1f,   0f
+                 0.3457f, -1.0096f, -0.1961f, 0f, 241.3f,
+                -0.5143f, -0.1496f, -0.1961f, 0f, 250.3f,
+                -0.5143f, -1.0096f,  0.6639f, 0f, 263.3f,
+                 0f,       0f,       0f,      1f,   0f
         });
-        this.pioneerNightFilter = new ColorMatrixColorFilter(cm);
-        this.bmpPaint.setColorFilter(pioneerNightFilter);
+        this.googleNightFilter = new ColorMatrixColorFilter(cm);
+
+        // Restore persisted Google Maps layer preference
+        try {
+            SharedPreferences sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            int saved = sp.getInt(KEY_MAP_LAYER, LAYER_GMAP_NIGHT_TRAFFIC);
+            this.mapLayer = (saved >= 0 && saved < LAYER_COUNT) ? saved : LAYER_GMAP_NIGHT_TRAFFIC;
+        } catch (Throwable ignored) {
+            this.mapLayer = LAYER_GMAP_NIGHT_TRAFFIC;
+        }
+        applyLayerPaintFilter();
 
         this.miniCamera = new MapCamera(density, 15.0f, 0.56f);
         this.page3Camera = new MapCamera(density, 16.0f, 0.54f);
@@ -664,6 +699,69 @@ public final class LiveMapTileRenderer {
         } catch (Throwable ignored) {}
         strokePaint.setStyle(Paint.Style.STROKE);
         initRoutePaints();
+    }
+
+    private static boolean detectLowRam(Context ctx) {
+        try {
+            ActivityManager am = (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am == null) return false;
+            if (am.isLowRamDevice()) return true;
+            ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+            am.getMemoryInfo(mi);
+            return mi.totalMem > 0L && mi.totalMem <= (1250L * 1024L * 1024L);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public int getMapLayer() {
+        return mapLayer;
+    }
+
+    public boolean isTrafficLayerActive() {
+        return mapLayer == LAYER_GMAP_NIGHT_TRAFFIC || mapLayer == LAYER_GMAP_DAY_TRAFFIC;
+    }
+
+    public boolean isDarkMapLayer() {
+        return mapLayer == LAYER_GMAP_NIGHT_TRAFFIC || mapLayer == LAYER_GMAP_NIGHT;
+    }
+
+    public String getMapLayerShortLabel() {
+        switch (mapLayer) {
+            case LAYER_GMAP_NIGHT_TRAFFIC: return "Night · Traffic";
+            case LAYER_GMAP_NIGHT:         return "Night Road";
+            case LAYER_GMAP_SATELLITE:     return "Satellite";
+            case LAYER_GMAP_DAY_TRAFFIC:   return "Day · Traffic";
+            default:                       return "Google Maps";
+        }
+    }
+
+    public String cycleMapLayer() {
+        mapLayer = (mapLayer + 1) % LAYER_COUNT;
+        applyLayerPaintFilter();
+        lastNetworkFailMs = 0L;
+        try {
+            appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putInt(KEY_MAP_LAYER, mapLayer)
+                    .apply();
+        } catch (Throwable ignored) {}
+        return getMapLayerShortLabel();
+    }
+
+    private void applyLayerPaintFilter() {
+        if (mapLayer == LAYER_GMAP_NIGHT_TRAFFIC || mapLayer == LAYER_GMAP_NIGHT) {
+            bmpPaint.setColorFilter(googleNightFilter);
+        } else {
+            bmpPaint.setColorFilter(null);
+        }
+    }
+
+    /** Night+Traffic (0) and Day+Traffic (3) share identical tile bytes (bucket 0) -> 0ms instant switch! */
+    private static int layerToBucket(int layer) {
+        if (layer == LAYER_GMAP_NIGHT) return 1;
+        if (layer == LAYER_GMAP_SATELLITE) return 2;
+        return 0; // m,traffic
     }
 
     private void initRoutePaints() {
@@ -819,9 +917,11 @@ public final class LiveMapTileRenderer {
             NativeRouteManager.ActiveRoute activeRoute) {
 
         float clampedZ = clampZoom(zoomF);
-        int baseZ = Math.max(11, Math.min(18, (int) Math.floor(clampedZ)));
+        int baseZ = Math.max(11, Math.min(19, (int) Math.floor(clampedZ)));
         float fracScale = (float) Math.pow(2.0, clampedZ - baseZ);
         float tilePx = baseTilePx * fracScale;
+        int curLayer = this.mapLayer;
+        int bucket = layerToBucket(curLayer);
 
         int n = 1 << baseZ;
         double fx = lonToNormX(wrapLon(camLon)) * n;
@@ -835,9 +935,9 @@ public final class LiveMapTileRenderer {
         clipPath.addRoundRect(bounds, cornerRad, cornerRad, Path.Direction.CW);
         canvas.clipPath(clipPath);
 
-        // 1. Deep midnight-slate base backdrop (never white/gray!)
+        // 1. Layer-matched backdrop (Google Night slate, deep satellite navy, or soft daytime Google slate)
         fillPaint.setShader(null);
-        fillPaint.setColor(0xFF0B111A);
+        fillPaint.setColor(curLayer == LAYER_GMAP_DAY_TRAFFIC ? 0xFFE6ECF3 : 0xFF141D29);
         canvas.drawRect(bounds, fillPaint);
 
         // Rotate world layer around pivot when Heading-Up is enabled
@@ -888,20 +988,20 @@ public final class LiveMapTileRenderer {
                 if (left > covRight || left + tilePx < covLeft) continue;
 
                 tileDst.set(left - 0.5f, top - 0.5f, left + tilePx + 0.5f, top + tilePx + 0.5f);
-                String key = baseZ + "_" + tx + "_" + ty;
+                String key = "G" + bucket + "_" + baseZ + "_" + tx + "_" + ty;
                 Bitmap tile = ramCache.get(key);
                 if (tile != null && !tile.isRecycled()) {
                     canvas.drawBitmap(tile, null, tileDst, bmpPaint);
                     drawnTiles++;
                 } else {
                     // Instant parent-tile fallback while zooming/panning -> zero blank flashes!
-                    if (!drawParentFallbackTile(canvas, baseZ, tx, ty, tileDst)) {
+                    if (!drawParentFallbackTile(canvas, bucket, baseZ, tx, ty, tileDst)) {
                         drawFallbackGridCell(canvas, left, top, tilePx);
                     } else {
                         drawnTiles++;
                     }
                     if (fetchAllowed && !paused && !destroyed) {
-                        enqueueTileLoad(baseZ, tx, ty, key);
+                        enqueueTileLoad(bucket, baseZ, tx, ty, key);
                     }
                 }
             }
@@ -926,10 +1026,10 @@ public final class LiveMapTileRenderer {
 
         canvas.restore(); // End map rotation transform
 
-        // Subtle dark automotive glass veil + top/bottom HUD contrast scrims
-        if (drawnTiles > 0) {
+        // Subtle dark automotive glass veil (skipped on Day/Satellite so colors stay crisp) + HUD contrast scrims
+        if (drawnTiles > 0 && (curLayer == LAYER_GMAP_NIGHT_TRAFFIC || curLayer == LAYER_GMAP_NIGHT)) {
             fillPaint.setShader(null);
-            fillPaint.setColor(0x16050912);
+            fillPaint.setColor(0x10050912);
             canvas.drawRect(bounds, fillPaint);
         }
         ensureScrimShaders(bounds);
@@ -1039,13 +1139,13 @@ public final class LiveMapTileRenderer {
         c.restore();
     }
 
-    private boolean drawParentFallbackTile(Canvas canvas, int z, int tx, int ty, RectF dst) {
+    private boolean drawParentFallbackTile(Canvas canvas, int bucket, int z, int tx, int ty, RectF dst) {
         for (int shift = 1; shift <= 3; shift++) {
             int pz = z - shift;
             if (pz < 11) break;
             int ptx = tx >> shift;
             int pty = ty >> shift;
-            Bitmap parent = ramCache.get(pz + "_" + ptx + "_" + pty);
+            Bitmap parent = ramCache.get("G" + bucket + "_" + pz + "_" + ptx + "_" + pty);
             if (parent != null && !parent.isRecycled()) {
                 int div = 1 << shift;
                 int subX = tx & (div - 1);
@@ -1128,19 +1228,28 @@ public final class LiveMapTileRenderer {
         c.restore();
     }
 
-    private void enqueueTileLoad(final int z, final int x, final int y, final String key) {
+    private void enqueueTileLoad(final int bucket, final int z, final int x, final int y, final String key) {
         if (!inFlight.add(key)) return;
         try {
             tileExec.execute(() -> {
                 try {
                     if (destroyed || paused) return;
-                    // 1. Instant local disk cache lookup (works 100% offline!)
+                    // 1. Instant local disk cache lookup (works 100% offline; traffic tiles refresh after 4 min)
                     File f = new File(diskCacheDir, key + ".img");
-                    Bitmap bmp = decodeFileRgb565(f);
-                    if (bmp != null) {
-                        ramCache.put(key, bmp);
+                    boolean diskFresh = true;
+                    if (bucket == 0 && f.exists()) {
+                        long ageMs = System.currentTimeMillis() - f.lastModified();
+                        if (ageMs > TRAFFIC_CACHE_TTL_MS) {
+                            diskFresh = false;
+                        }
+                    }
+                    Bitmap cachedBmp = decodeFileRgb565(f, diskFresh);
+                    if (cachedBmp != null) {
+                        ramCache.put(key, cachedBmp);
                         postTileReady();
-                        return;
+                        if (diskFresh) {
+                            return;
+                        }
                     }
 
                     // 2. Network fetch with backoff when offline so CPU & battery stay idle
@@ -1149,7 +1258,7 @@ public final class LiveMapTileRenderer {
                         return;
                     }
 
-                    byte[] raw = fetchTileBytes(z, x, y);
+                    byte[] raw = fetchGoogleOrFallbackTileBytes(bucket, z, x, y);
                     if (raw != null && raw.length > 64) {
                         lastNetworkFailMs = 0L;
                         Bitmap decoded = decodeBytesRgb565(raw);
@@ -1178,29 +1287,44 @@ public final class LiveMapTileRenderer {
         mainHandler.postDelayed(notifyMainRunnable, 24L);
     }
 
-    private byte[] fetchTileBytes(int z, int x, int y) {
-        // Primary: Keyless Esri World_Street_Map (full Z11..Z18 detail + Thai/EN street names & highways, {z}/{y}/{x})
-        String esriHttps = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/"
-                + z + "/" + y + "/" + x;
-        String esriHttp = "http://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/"
-                + z + "/" + y + "/" + x;
+    private byte[] fetchGoogleOrFallbackTileBytes(int bucket, int z, int x, int y) {
+        // Primary: Real Google Maps HiDPI tiles (`mt0..mt3.google.com/vt`) with Thai/EN POIs & Live Traffic!
+        int shard = (x + y) & 3;
+        String lyrs = (bucket == 2) ? "y" : (bucket == 1 ? "m" : "m,traffic");
+        String query = "/vt/lyrs=" + lyrs + "&hl=th&gl=TH&scale=" + tileScaleParam
+                + "&x=" + x + "&y=" + y + "&z=" + z;
+        String gmapHttps = "https://mt" + shard + ".google.com" + query;
+        String gmapHttp = "http://mt" + shard + ".google.com" + query;
         try {
-            byte[] data = downloadUrl(esriHttps);
-            if (data != null && data.length > 600) return data;
+            byte[] data = downloadUrl(gmapHttps);
+            if (data != null && data.length > 400) return data;
         } catch (SSLException sslErr) {
             // Older Android 7.1 head units with outdated root certs fall back cleanly to HTTP
             try {
-                byte[] data = downloadUrl(esriHttp);
-                if (data != null && data.length > 600) return data;
+                byte[] data = downloadUrl(gmapHttp);
+                if (data != null && data.length > 400) return data;
             } catch (Throwable ignored) {}
         } catch (Throwable ignored) {}
 
-        // Secondary fallback: OpenStreetMap standard tiles (graded identically to dark night-mode by GPU ColorMatrix)
-        try {
-            String osmUrl = "https://tile.openstreetmap.org/" + z + "/" + x + "/" + y + ".png";
-            byte[] data = downloadUrl(osmUrl);
-            if (data != null && data.length > 600) return data;
-        } catch (Throwable ignored) {}
+        // Secondary fallback: Esri World_Street_Map / World_Imagery if Google is unreachable
+        if (z <= 18) {
+            String esriSvc = (bucket == 2) ? "World_Imagery" : "World_Street_Map";
+            String esriHttps = "https://server.arcgisonline.com/ArcGIS/rest/services/"
+                    + esriSvc + "/MapServer/tile/" + z + "/" + y + "/" + x;
+            try {
+                byte[] data = downloadUrl(esriHttps);
+                if (data != null && data.length > 600) return data;
+            } catch (Throwable ignored) {}
+        }
+
+        // Tertiary fallback: OpenStreetMap standard tiles
+        if (z <= 18) {
+            try {
+                String osmUrl = "https://tile.openstreetmap.org/" + z + "/" + x + "/" + y + ".png";
+                byte[] data = downloadUrl(osmUrl);
+                if (data != null && data.length > 600) return data;
+            } catch (Throwable ignored) {}
+        }
         return null;
     }
 
@@ -1249,13 +1373,13 @@ public final class LiveMapTileRenderer {
         }
     }
 
-    private static Bitmap decodeFileRgb565(File f) {
+    private static Bitmap decodeFileRgb565(File f, boolean touchTimestamp) {
         if (f == null || !f.exists() || f.length() < 64L) return null;
         try {
             BitmapFactory.Options opts = new BitmapFactory.Options();
             opts.inPreferredConfig = Bitmap.Config.RGB_565;
             Bitmap bmp = BitmapFactory.decodeFile(f.getAbsolutePath(), opts);
-            if (bmp != null) {
+            if (bmp != null && touchTimestamp) {
                 try { f.setLastModified(System.currentTimeMillis()); } catch (Throwable ignored) {}
             }
             return bmp;

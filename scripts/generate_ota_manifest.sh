@@ -3,14 +3,14 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${OTA_REPO_SLUG:-aos2458/launcher-driver-os}"
-RELEASE_TAG="${OTA_RELEASE_TAG:-beta-4}"
-LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-beta4-android7.1+.apk}"
-STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-beta4-android7.1+.apk}"
+RELEASE_TAG="${OTA_RELEASE_TAG:-beta-gmap-5}"
+LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-beta-gmap-5-android7.1+.apk}"
+STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-beta-gmap-5-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta 4 (Car Stereo Edition): Built-in Custom DriveOSActivityView (3-tier cascade: OEM ActivityView -> Custom VirtualDisplay Direct -> Custom VirtualDisplay Root Bridge) + Freeform Window Box mode + Native 60 FPS Interactive Dark Map & OSRM Routing auto-fallback}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta 4 (Standard Edition): Built-in Custom DriveOSActivityView (3-tier cascade: OEM ActivityView -> Custom VirtualDisplay Direct -> Custom VirtualDisplay Root Bridge) + Freeform Window Box mode + Native 60 FPS Interactive Dark Map & OSRM Routing auto-fallback}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta gmap 5 (Car Stereo Edition): Embedded Google Maps 60 FPS (Real Google Maps HiDPI Thai/EN roads & POIs + Live Green/Amber/Red Traffic + Night/Day/Satellite Layers + Search & Turn-by-Turn Routing + 1-tap handoff to Google Maps/iGO/Waze)}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta gmap 5 (Standard Edition): Embedded Google Maps 60 FPS (Real Google Maps HiDPI Thai/EN roads & POIs + Live Green/Amber/Red Traffic + Night/Day/Satellite Layers + Search & Turn-by-Turn Routing + 1-tap handoff to Google Maps/iGO/Waze)}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-v1.3.H16: อ่านแบตตรงจาก BatteryManager.BATTERY_PROPERTY_CAPACITY 1:1 กับแถบสถานะมือถือ + ส่งข้อมูลไวขึ้น (150ms debounce / 12s keepalive) เพื่อแสดงแบต Realtime บนจอติดรถ}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"
