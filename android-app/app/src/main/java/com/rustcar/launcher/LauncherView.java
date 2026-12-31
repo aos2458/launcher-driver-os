@@ -132,6 +132,11 @@ public final class LauncherView extends View {
     private final RectF page3VoiceBtnRect = new RectF();
     private final RectF fullScreenBoundsTmp = new RectF();
     private final RectF tmpCircleBounds = new RectF();
+    public interface MapLongPressListener {
+        void onMapLongPressed(double lat, double lon, int mapZoomInt);
+    }
+
+    private MapLongPressListener mapLongPressListener;
     private final double[] pinLatLonBuf = new double[2];
     private float p3LongPressX = 0f;
     private float p3LongPressY = 0f;
@@ -152,10 +157,15 @@ public final class LauncherView extends View {
             try {
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
             } catch (Throwable ignored) {}
-            nativeRouteManager.navigateToPinnedLocation(
-                    bridge.getLastLat(), bridge.getLastLon(), pinLatLonBuf[0], pinLatLonBuf[1]);
-            cam.focusForNavigation(bridge.getLastLat(), bridge.getLastLon(), Math.max(14.5f, cam.getZoom()));
-            liveMapTileRenderer.getMiniCamera().focusForNavigation(bridge.getLastLat(), bridge.getLastLon(), 14.5f);
+            if (mapLongPressListener != null) {
+                mapLongPressListener.onMapLongPressed(
+                        pinLatLonBuf[0], pinLatLonBuf[1], cam.getZoomInt());
+            } else {
+                nativeRouteManager.navigateToPinnedLocation(
+                        bridge.getLastLat(), bridge.getLastLon(), pinLatLonBuf[0], pinLatLonBuf[1]);
+                cam.focusForNavigation(bridge.getLastLat(), bridge.getLastLon(), Math.max(14.5f, cam.getZoom()));
+                liveMapTileRenderer.getMiniCamera().focusForNavigation(bridge.getLastLat(), bridge.getLastLon(), 14.5f);
+            }
             kickAnimation();
             invalidate();
         }
@@ -276,13 +286,19 @@ public final class LauncherView extends View {
     private LinearGradient settingsSwitchOnGrad;
     private LinearGradient settingsSlashGrad;
     private LinearGradient settingsHeaderDivGrad;
-    // Unified Kenwood + Pioneer Smoked-Glass Map HUD unit [0..1] shaders (0 allocs per frame)
+    // Unified Kenwood + Pioneer Smoked-Glass & Frosted-Mist Map HUD unit [0..1] shaders (0 allocs per frame)
     private LinearGradient mapGlassGrad;
     private LinearGradient mapGlassActiveGrad;
     private LinearGradient mapGlassNavGreenGrad;
     private LinearGradient mapGlassAmberGrad;
     private LinearGradient mapGlassCrimsonGrad;
     private LinearGradient mapGlassTopSpecGrad;
+    private LinearGradient mapMistGreenGrad;
+    private LinearGradient mapMistEtaGrad;
+    private LinearGradient mapMistSheerGrad;
+    private LinearGradient mapMistActiveGrad;
+    private LinearGradient mapMistVeilGrad;
+    private LinearGradient mapMistSheerVeilGrad;
     private final RectF rightRailBounds = new RectF();
 
     // Viewport-proportional scale unit (h / 720f) so strokes/radii/text scale identically at any resolution
@@ -557,6 +573,32 @@ public final class LauncherView extends View {
                 0f, 0f, 0f, 1f,
                 new int[]{0x22FFFFFF, 0x07FFFFFF, 0x00FFFFFF},
                 new float[]{0f, 0.32f, 1f}, Shader.TileMode.CLAMP);
+
+        // Airy Frosted-Mist Glass Shaders (beta gmap 15): translucent frosted mist for high legibility over daylight & night maps
+        mapMistGreenGrad = new LinearGradient(
+                0f, 0f, 0f, 1f,
+                new int[]{0x840D5432, 0x94093F25, 0xA2062B1A},
+                new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP);
+        mapMistEtaGrad = new LinearGradient(
+                0f, 0f, 0f, 1f,
+                new int[]{0x7A16202C, 0x880E151E, 0x96090E15},
+                new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP);
+        mapMistSheerGrad = new LinearGradient(
+                0f, 0f, 0f, 1f,
+                new int[]{0x62182230, 0x70101824, 0x7C0A1019},
+                new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP);
+        mapMistActiveGrad = new LinearGradient(
+                0f, 0f, 0f, 1f,
+                new int[]{0x8814487D, 0x980C2F57, 0xA6081F3D},
+                new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP);
+        mapMistVeilGrad = new LinearGradient(
+                0f, 0f, 0f, 1f,
+                new int[]{0x32FFFFFF, 0x12E8F1FA, 0x06FFFFFF},
+                new float[]{0f, 0.42f, 1f}, Shader.TileMode.CLAMP);
+        mapMistSheerVeilGrad = new LinearGradient(
+                0f, 0f, 0f, 1f,
+                new int[]{0x3AF0F6FC, 0x18E8F2FC, 0x0AFFFFFF},
+                new float[]{0f, 0.46f, 1f}, Shader.TileMode.CLAMP);
     }
 
     private void buildSettingsShellShadersAndPreviews() {
@@ -702,6 +744,14 @@ public final class LauncherView extends View {
     public void setNativeRouteManager(NativeRouteManager routeManager, Runnable searchTrigger) {
         this.nativeRouteManager = routeManager;
         this.mapSearchTrigger = searchTrigger;
+    }
+
+    public void setMapLongPressListener(MapLongPressListener listener) {
+        this.mapLongPressListener = listener;
+    }
+
+    public String getConfiguredMapPackage() {
+        return (strSnap != null && strSnap.length > 10 && strSnap[10] != null) ? strSnap[10] : "";
     }
 
     public void setTrafficIncidentManager(TrafficIncidentManager manager, Runnable reportTrigger) {
@@ -1152,7 +1202,7 @@ public final class LauncherView extends View {
                         p3LongPressX = x;
                         p3LongPressY = y;
                         p3LongPressArmed = true;
-                        postDelayed(p3LongPressRunnable, 560L);
+                        postDelayed(p3LongPressRunnable, 500L);
                     }
                     kickAnimation();
                     invalidate();
@@ -1254,7 +1304,7 @@ public final class LauncherView extends View {
                     if (masked == MotionEvent.ACTION_POINTER_DOWN
                             || masked == MotionEvent.ACTION_UP
                             || masked == MotionEvent.ACTION_CANCEL
-                            || (mdx * mdx + mdy * mdy) > (12f * density) * (12f * density)) {
+                            || (mdx * mdx + mdy * mdy) > (16f * density) * (16f * density)) {
                         disarmPage3LongPress();
                     }
                 }
@@ -2270,7 +2320,7 @@ public final class LauncherView extends View {
             miniRecenterRect.setEmpty();
         }
 
-        // Top-Left compact Smoked-Emerald Turn Tile on Mini Map when built-in route is active
+        // Top-Left compact Frosted-Mist Emerald Turn Tile on Mini Map when built-in route is active
         if (builtInRt != null) {
             float maxTurnW = (rects[472] - Math.max(6f, w * 0.022f)) - leftCursorX;
             if (maxTurnW >= 54f) {
@@ -2280,12 +2330,15 @@ public final class LauncherView extends View {
                 textPaint.setTextSize(Math.max(10f, Math.min(th * 0.46f, 13.5f * sc)));
                 float tw = Math.min(maxTurnW, textPaint.measureText(distTxt) + th * 1.45f);
                 rTmp4.set(leftCursorX, rTmp.top + topPadT, leftCursorX + tw, rTmp.top + topPadT + th);
-                drawKpGlassCard(canvas, rTmp4, miniBtnRad, mapGlassNavGreenGrad, 0x764ADE80, Math.max(1.0f, 1.1f * sc), 0x8034D399);
+                drawKpMistCard(canvas, rTmp4, miniBtnRad, mapMistGreenGrad, mapMistVeilGrad,
+                        0x7886EFAC, Math.max(1.0f, 1.1f * sc), 0x8C34D399);
                 drawTurnManeuverGlyph(canvas, rTmp4.left + th * 0.50f, rTmp4.centerY(), th * 0.26f, builtInRt.getDisplayArrowKind());
+                applyMistTextShadow();
                 textPaint.setTextAlign(Paint.Align.LEFT);
                 textPaint.setColor(0xFFFFFFFF);
                 CharSequence ellD = TextUtils.ellipsize(distTxt, textPaint, Math.max(20f, tw - th * 1.15f), TextUtils.TruncateAt.END);
                 canvasDrawCenteredText(canvas, ellD.toString(), rTmp4.left + th * 0.92f, rTmp4.centerY());
+                clearMistTextShadow();
                 textPaint.setTypeface(tfRegular);
             }
         }
@@ -2334,16 +2387,20 @@ public final class LauncherView extends View {
         float pillW = Math.min(maxPillW, textPaint.measureText(ellPill, 0, ellPill.length()) + dotR * 2f + pillH * 0.85f);
 
         rTmp3.set(rTmp.right - bPad - pillW, pillTop, rTmp.right - bPad, pillBot);
-        drawKpGlassCard(canvas, rTmp3, miniBtnRad, mapGlassGrad,
-                navActive ? 0x7634D399 : 0x3CFFFFFF, Math.max(1f, 1.1f * sc),
-                navActive ? 0x7034D399 : 0x5226A8FF);
+        drawKpMistCard(canvas, rTmp3, miniBtnRad,
+                navActive ? mapMistEtaGrad : mapMistSheerGrad,
+                navActive ? mapMistVeilGrad : mapMistSheerVeilGrad,
+                navActive ? 0x765EEAD4 : 0x58FFFFFF, Math.max(1f, 1.1f * sc),
+                navActive ? 0x7C34D399 : 0x5C26A8FF);
 
         float dCx = rTmp3.left + pillH * 0.42f;
         fillPaint.setColor(dotColor);
         canvas.drawCircle(dCx, rTmp3.centerY(), dotR, fillPaint);
+        applyMistTextShadow();
         textPaint.setTextAlign(Paint.Align.LEFT);
-        textPaint.setColor(navActive ? 0xFF6EE7B7 : 0xFFF2F7FC);
+        textPaint.setColor(navActive ? 0xFF6EE7B7 : 0xFFF8FBFF);
         canvasDrawCenteredText(canvas, ellPill.toString(), dCx + dotR + Math.max(5f, pillH * 0.18f), rTmp3.centerY());
+        clearMistTextShadow();
         textPaint.setTypeface(tfRegular);
 
         // Bottom-Left subtle architectural map label tile
@@ -3885,11 +3942,66 @@ public final class LauncherView extends View {
     }
 
     // -------------------------------------------------------------------------
-    // PAGE 3 & FULL-SCREEN: KENWOOD + PIONEER ARCHITECTURAL GLASS 3D MAP (beta gmap 14)
+    // PAGE 3 & FULL-SCREEN: KENWOOD + PIONEER FROSTED-MIST 3D MAP (beta gmap 15)
     // (1:1 visual sibling of Home Media / Weather / GPS-Trip / Dock widgets:
+    //  airy frosted-mist translucent glass for turn banner, ETA console, speed & search,
     //  crisp 10-13px automotive squircle cards, ONE unified vertical glass instrument rail,
-    //  integrated bottom-left Speed/Telemetry pod, bespoke geometric instrument vectors!)
+    //  long-press Google Maps POI inspection, bespoke geometric instrument vectors!)
     // -------------------------------------------------------------------------
+
+    private void applyMistTextShadow() {
+        textPaint.setShadowLayer(Math.max(2.2f, 2.8f * sc), 0f, Math.max(0.8f, 1.0f * sc), 0xD603070E);
+    }
+
+    private void clearMistTextShadow() {
+        textPaint.clearShadowLayer();
+    }
+
+    private void drawKpMistCard(
+            Canvas c, RectF r, float rad, Shader mistGrad, Shader mistVeilGrad,
+            int rimColor, float rimW, int edgeReflectionColor) {
+        if (mistGrad != null) {
+            applyUnitShader(mistGrad, r);
+        } else {
+            fillPaint.setShader(null);
+            fillPaint.setColor(0x78101824);
+        }
+        c.drawRoundRect(r, rad, rad, fillPaint);
+        if (mistVeilGrad != null) {
+            applyUnitShader(mistVeilGrad, r);
+            c.drawRoundRect(r, rad, rad, fillPaint);
+        }
+        fillPaint.setShader(null);
+
+        // Crisp frosted mist outer hairline rim
+        strokePaint.setShader(null);
+        strokePaint.setColor(rimColor);
+        strokePaint.setStrokeWidth(rimW);
+        c.drawRoundRect(r, rad, rad, strokePaint);
+
+        // Restrained top frosted glass optical sheen line (keeps frosted-mist depth crisp without AI glow)
+        if (r.width() > 32f) {
+            float topPad = Math.max(rad * 0.85f, 6f * sc);
+            if (r.right - topPad > r.left + topPad + 6f) {
+                strokePaint.setColor(0x38FFFFFF);
+                strokePaint.setStrokeWidth(Math.max(0.85f, 1.0f * sc));
+                strokePaint.setStrokeCap(Paint.Cap.ROUND);
+                c.drawLine(r.left + topPad, r.top + 1.15f, r.right - topPad, r.top + 1.15f, strokePaint);
+            }
+        }
+
+        // Subtle Pioneer signature bottom-right optical edge reflection
+        if (edgeReflectionColor != 0 && r.width() > 42f) {
+            float rx0 = r.left + r.width() * 0.50f;
+            float rx1 = r.right - Math.max(rad * 0.85f, 6f * sc);
+            if (rx1 > rx0 + 8f) {
+                strokePaint.setColor(edgeReflectionColor);
+                strokePaint.setStrokeWidth(Math.max(1.2f, 1.45f * sc));
+                strokePaint.setStrokeCap(Paint.Cap.ROUND);
+                c.drawLine(rx0, r.bottom - 0.9f, rx1, r.bottom - 0.9f, strokePaint);
+            }
+        }
+    }
 
     private void drawKpGlassCard(
             Canvas c, RectF r, float rad, Shader glassGrad, int rimColor, float rimW, int edgeReflectionColor) {
@@ -4158,18 +4270,20 @@ public final class LauncherView extends View {
             float bw = Math.min(Math.max(170f, bannerMaxW - actBtnSz - actGap), cardW * 0.48f);
             rTmp3.set(bounds.left + mapPad, bounds.top + mapPad, bounds.left + mapPad + bw, bounds.top + mapPad + bh);
             topHudBottomY = rTmp3.bottom;
-            drawKpGlassCard(canvas, rTmp3, cardUiRad, mapGlassNavGreenGrad, 0x6C4ADE80, Math.max(1.1f, 1.25f * sc), 0x8834D399);
+            drawKpMistCard(canvas, rTmp3, cardUiRad, mapMistGreenGrad, mapMistVeilGrad,
+                    0x7886EFAC, Math.max(1.1f, 1.25f * sc), 0x9034D399);
 
             drawTurnManeuverGlyph(canvas, rTmp3.left + bh * 0.45f, rTmp3.centerY(), bh * 0.27f, builtInRt.getDisplayArrowKind());
 
             strokePaint.setShader(null);
-            strokePaint.setColor(0x2EFFFFFF);
+            strokePaint.setColor(0x3CFFFFFF);
             strokePaint.setStrokeWidth(Math.max(1.0f, 1.05f * sc));
             float divX = rTmp3.left + bh * 0.86f;
             canvas.drawLine(divX, rTmp3.top + bh * 0.18f, divX, rTmp3.bottom - bh * 0.18f, strokePaint);
 
             float tx = divX + Math.max(11f, bh * 0.16f);
             float tAvail = Math.max(50f, rTmp3.right - tx - mapPad * 0.7f);
+            applyMistTextShadow();
             textPaint.setTypeface(tfBold);
             textPaint.setTextAlign(Paint.Align.LEFT);
             textPaint.setColor(0xFFFFFFFF);
@@ -4178,19 +4292,20 @@ public final class LauncherView extends View {
             canvasDrawCenteredText(canvas, ellIns.toString(), tx, rTmp3.top + bh * 0.36f);
 
             textPaint.setTypeface(tfRegular);
-            textPaint.setColor(0xEBDCFCE7);
+            textPaint.setColor(0xF6ECFDF5);
             textPaint.setTextSize(Math.max(12.5f, bh * 0.23f));
             String subLine = builtInRt.getDisplayTurnDistance() + "  |  " + builtInRt.destName;
             CharSequence ellSub = TextUtils.ellipsize(subLine, textPaint, tAvail, TextUtils.TruncateAt.END);
             canvasDrawCenteredText(canvas, ellSub.toString(), tx, rTmp3.top + bh * 0.72f);
+            clearMistTextShadow();
 
             float btnTop = rTmp3.centerY() - actBtnSz * 0.5f;
             page3SearchBtnRect.set(rTmp3.right + actGap, btnTop, rTmp3.right + actGap + actBtnSz, btnTop + actBtnSz);
             boolean sPr = (activeMapHudBtn == P3_HUD_SEARCH);
-            drawKpGlassCard(canvas, page3SearchBtnRect, tileUiRad,
-                    sPr ? mapGlassActiveGrad : mapGlassGrad,
-                    sPr ? 0xCC38B6FF : 0x3EFFFFFF, Math.max(1.1f, 1.2f * sc), 0);
-            drawSearchMagnifierGlyph(canvas, page3SearchBtnRect.centerX(), page3SearchBtnRect.centerY(), actBtnSz * 0.24f, 0xFFF2F6FA);
+            drawKpMistCard(canvas, page3SearchBtnRect, tileUiRad,
+                    sPr ? mapMistActiveGrad : mapMistSheerGrad, mapMistSheerVeilGrad,
+                    sPr ? 0xCC58C4FF : 0x60FFFFFF, Math.max(1.1f, 1.2f * sc), 0);
+            drawSearchMagnifierGlyph(canvas, page3SearchBtnRect.centerX(), page3SearchBtnRect.centerY(), actBtnSz * 0.24f, 0xFFFFFFFF);
         } else if (routingBusy) {
             float bh = Math.max(40f, Math.min(cardH * 0.088f, 50f * sc));
             String busyTxt = (nativeRouteManager != null && !nativeRouteManager.getRoutingStatusLabel().isEmpty())
@@ -4202,11 +4317,14 @@ public final class LauncherView extends View {
             float bw = Math.min(bannerMaxW - cancelSz - gap, textPaint.measureText(busyTxt) + bh * 1.10f);
             rTmp3.set(bounds.left + mapPad, bounds.top + mapPad, bounds.left + mapPad + bw, bounds.top + mapPad + bh);
             topHudBottomY = rTmp3.bottom;
-            drawKpGlassCard(canvas, rTmp3, cardUiRad, mapGlassActiveGrad, 0x9038B6FF, Math.max(1.1f, 1.25f * sc), 0x8038B6FF);
+            drawKpMistCard(canvas, rTmp3, cardUiRad, mapMistActiveGrad, mapMistVeilGrad,
+                    0x9458C4FF, Math.max(1.1f, 1.25f * sc), 0x8038B6FF);
+            applyMistTextShadow();
             textPaint.setTextAlign(Paint.Align.LEFT);
-            textPaint.setColor(0xFFF0F7FF);
+            textPaint.setColor(0xFFF6FBFF);
             CharSequence ellB = TextUtils.ellipsize(busyTxt, textPaint, Math.max(40f, bw - bh * 0.85f), TextUtils.TruncateAt.END);
             canvasDrawCenteredText(canvas, ellB.toString(), rTmp3.left + bh * 0.42f, rTmp3.centerY());
+            clearMistTextShadow();
 
             page3CancelRouteRect.set(rTmp3.right + gap, rTmp3.top, rTmp3.right + gap + cancelSz, rTmp3.bottom);
             drawCancelCrossTile(canvas, page3CancelRouteRect, activeMapHudBtn == P3_HUD_CANCEL_ROUTE);
@@ -4217,17 +4335,19 @@ public final class LauncherView extends View {
             float bw = Math.min(Math.max(150f, bannerMaxW - actBtnSz - actGap), cardW * 0.44f);
             rTmp3.set(bounds.left + mapPad, bounds.top + mapPad, bounds.left + mapPad + bw, bounds.top + mapPad + bh);
             topHudBottomY = rTmp3.bottom;
-            drawKpGlassCard(canvas, rTmp3, cardUiRad, mapGlassNavGreenGrad, 0x6C4ADE80, Math.max(1.1f, 1.25f * sc), 0x8834D399);
+            drawKpMistCard(canvas, rTmp3, cardUiRad, mapMistGreenGrad, mapMistVeilGrad,
+                    0x7886EFAC, Math.max(1.1f, 1.25f * sc), 0x9034D399);
             drawTurnManeuverGlyph(canvas, rTmp3.left + bh * 0.44f, rTmp3.centerY(), bh * 0.24f, NativeRouteManager.ARROW_STRAIGHT);
 
             strokePaint.setShader(null);
-            strokePaint.setColor(0x2EFFFFFF);
+            strokePaint.setColor(0x3CFFFFFF);
             strokePaint.setStrokeWidth(Math.max(1.0f, 1.05f * sc));
             float divX = rTmp3.left + bh * 0.84f;
             canvas.drawLine(divX, rTmp3.top + bh * 0.18f, divX, rTmp3.bottom - bh * 0.18f, strokePaint);
 
             float tx = divX + Math.max(10f, bh * 0.16f);
             float tAvail = Math.max(40f, rTmp3.right - tx - mapPad * 0.7f);
+            applyMistTextShadow();
             textPaint.setTypeface(tfBold);
             textPaint.setTextAlign(Paint.Align.LEFT);
             textPaint.setColor(0xFFFFFFFF);
@@ -4237,48 +4357,52 @@ public final class LauncherView extends View {
             canvasDrawCenteredText(canvas, ellIns.toString(), tx, hasDist ? (rTmp3.top + bh * 0.36f) : rTmp3.centerY());
             if (hasDist) {
                 textPaint.setTypeface(tfRegular);
-                textPaint.setColor(0xE8DCFCE7);
+                textPaint.setColor(0xF6ECFDF5);
                 textPaint.setTextSize(Math.max(12f, bh * 0.23f));
                 CharSequence ellDist = TextUtils.ellipsize(strSnap[39], textPaint, tAvail, TextUtils.TruncateAt.END);
                 canvasDrawCenteredText(canvas, ellDist.toString(), tx, rTmp3.top + bh * 0.71f);
             }
+            clearMistTextShadow();
             textPaint.setTypeface(tfRegular);
 
             float btnTop = rTmp3.centerY() - actBtnSz * 0.5f;
             page3SearchBtnRect.set(rTmp3.right + actGap, btnTop, rTmp3.right + actGap + actBtnSz, btnTop + actBtnSz);
-            drawKpGlassCard(canvas, page3SearchBtnRect, tileUiRad, mapGlassGrad, 0x3EFFFFFF, Math.max(1.1f, 1.2f * sc), 0);
-            drawSearchMagnifierGlyph(canvas, page3SearchBtnRect.centerX(), page3SearchBtnRect.centerY(), actBtnSz * 0.24f, 0xFFF2F6FA);
+            drawKpMistCard(canvas, page3SearchBtnRect, tileUiRad, mapMistSheerGrad, mapMistSheerVeilGrad,
+                    0x60FFFFFF, Math.max(1.1f, 1.2f * sc), 0);
+            drawSearchMagnifierGlyph(canvas, page3SearchBtnRect.centerX(), page3SearchBtnRect.centerY(), actBtnSz * 0.24f, 0xFFFFFFFF);
         } else {
-            // Architectural Kenwood + Pioneer Smoked-Glass Search Card (matches Home Widget Card geometry 1:1!)
+            // Sheer Frosted-Mist Search Bar (airy translucent frosted glass, high contrast over bright & dark maps)
             float bh = Math.max(40f, Math.min(cardH * 0.084f, 48f * sc));
             float searchW = Math.min(bannerMaxW, Math.max(bh * 5.2f, cardW * 0.33f));
             page3SearchBtnRect.set(bounds.left + mapPad, bounds.top + mapPad,
                     bounds.left + mapPad + searchW, bounds.top + mapPad + bh);
             topHudBottomY = page3SearchBtnRect.bottom;
             boolean sPr = (activeMapHudBtn == P3_HUD_SEARCH);
-            drawKpGlassCard(canvas, page3SearchBtnRect, cardUiRad,
-                    sPr ? mapGlassActiveGrad : mapGlassGrad,
-                    sPr ? 0xCC38B6FF : 0x3EFFFFFF, Math.max(1.1f, 1.2f * sc), 0x5226A8FF);
+            drawKpMistCard(canvas, page3SearchBtnRect, cardUiRad,
+                    sPr ? mapMistActiveGrad : mapMistSheerGrad, mapMistSheerVeilGrad,
+                    sPr ? 0xCC58C4FF : 0x62FFFFFF, Math.max(1.1f, 1.2f * sc), 0x6838B6FF);
 
-            drawSearchMagnifierGlyph(canvas, page3SearchBtnRect.left + bh * 0.48f, page3SearchBtnRect.centerY(), bh * 0.21f, 0xFFF2F6FA);
+            drawSearchMagnifierGlyph(canvas, page3SearchBtnRect.left + bh * 0.48f, page3SearchBtnRect.centerY(), bh * 0.21f, 0xFFFFFFFF);
 
             // Subtle etched vertical hairline separating Search Icon cell from query field
             float sDivX = page3SearchBtnRect.left + bh * 0.92f;
             strokePaint.setShader(null);
-            strokePaint.setColor(0x24FFFFFF);
+            strokePaint.setColor(0x38FFFFFF);
             strokePaint.setStrokeWidth(Math.max(0.95f, 1.0f * sc));
             canvas.drawLine(sDivX, page3SearchBtnRect.top + bh * 0.22f, sDivX, page3SearchBtnRect.bottom - bh * 0.22f, strokePaint);
 
             boolean hasDest = (builtInRt != null && builtInRt.destName != null && !builtInRt.destName.isEmpty());
+            applyMistTextShadow();
             textPaint.setTypeface(hasDest ? tfBold : tfRegular);
             textPaint.setTextAlign(Paint.Align.LEFT);
-            textPaint.setColor(hasDest ? 0xFFFFFFFF : 0xFFD8E4F0);
+            textPaint.setColor(hasDest ? 0xFFFFFFFF : 0xF5F2F7FF);
             textPaint.setTextSize(Math.max(12.5f, bh * 0.35f));
             String sHint = hasDest ? builtInRt.destName : "ค้นหาสถานที่ / ปลายทาง...";
             float tx = sDivX + Math.max(10f, bh * 0.24f);
             CharSequence ellS = TextUtils.ellipsize(sHint, textPaint,
                     Math.max(40f, page3SearchBtnRect.right - tx - bh * 0.30f), TextUtils.TruncateAt.END);
             canvasDrawCenteredText(canvas, ellS.toString(), tx, page3SearchBtnRect.centerY());
+            clearMistTextShadow();
             textPaint.setTypeface(tfRegular);
         }
 
@@ -4340,19 +4464,22 @@ public final class LauncherView extends View {
 
             rTmp3.set(bounds.left + mapPad, bounds.bottom - mapPad - podH,
                     bounds.left + mapPad + podW, bounds.bottom - mapPad);
-            drawKpGlassCard(canvas, rTmp3, cardUiRad, mapGlassGrad, 0x3EFFFFFF, Math.max(1.1f, 1.25f * sc), 0x5626A8FF);
+            drawKpMistCard(canvas, rTmp3, cardUiRad, mapMistSheerGrad, mapMistSheerVeilGrad,
+                    0x62FFFFFF, Math.max(1.1f, 1.25f * sc), 0x6638B6FF);
 
+            applyMistTextShadow();
             float infoStartX = rTmp3.left + rightPadX * 0.85f;
             if (navShowSpeedometer) {
                 float divX = rTmp3.left + spdColW;
                 float spdCx = rTmp3.left + spdColW * 0.50f;
-                textPaint.setTypeface(tfRegular);
+                textPaint.setTypeface(tfBold);
                 textPaint.setTextAlign(Paint.Align.CENTER);
                 textPaint.setColor(0xFFFFFFFF);
                 textPaint.setTextSize(Math.max(18f, podH * 0.42f));
                 canvasDrawCenteredText(canvas, String.valueOf(dispSpeed), spdCx, rTmp3.top + podH * 0.40f);
 
-                textPaint.setColor(0xB8C6D6E8);
+                textPaint.setTypeface(tfRegular);
+                textPaint.setColor(0xE8E2EEFA);
                 textPaint.setTextSize(Math.max(9.5f, podH * 0.18f));
                 canvasDrawCenteredText(canvas, navUseMiles ? "mph" : "km/h", spdCx, rTmp3.top + podH * 0.74f);
 
@@ -4362,14 +4489,14 @@ public final class LauncherView extends View {
                 strokePaint.setShader(null);
                 strokePaint.setStrokeCap(Paint.Cap.ROUND);
                 strokePaint.setStrokeWidth(Math.max(2.0f, 2.2f * sc));
-                strokePaint.setColor(0x26FFFFFF);
+                strokePaint.setColor(0x36FFFFFF);
                 canvas.drawLine(rTmp3.left + barPad, barY, rTmp3.left + barPad + barW, barY, strokePaint);
                 if (hasFix && spdFrac > 0.01f) {
                     strokePaint.setColor(spdBarColor);
                     canvas.drawLine(rTmp3.left + barPad, barY, rTmp3.left + barPad + barW * spdFrac, barY, strokePaint);
                 }
 
-                strokePaint.setColor(0x28FFFFFF);
+                strokePaint.setColor(0x3CFFFFFF);
                 strokePaint.setStrokeWidth(Math.max(1.0f, 1.05f * sc));
                 canvas.drawLine(divX, rTmp3.top + podH * 0.18f, divX, rTmp3.bottom - podH * 0.18f, strokePaint);
                 infoStartX = divX + rightPadX * 0.85f;
@@ -4385,19 +4512,20 @@ public final class LauncherView extends View {
             }
             textPaint.setTypeface(tfBold);
             textPaint.setTextAlign(Paint.Align.LEFT);
-            textPaint.setColor(0xFFF4F8FC);
+            textPaint.setColor(0xFFFFFFFF);
             textPaint.setTextSize(Math.max(11.5f, podH * 0.245f));
             CharSequence ellTitle = TextUtils.ellipsize(layerTitle, textPaint,
                     Math.max(30f, availInfoW - dotLead), TextUtils.TruncateAt.END);
             canvasDrawCenteredText(canvas, ellTitle.toString(), infoStartX + dotLead, row1Y);
 
             textPaint.setTypeface(tfRegular);
-            textPaint.setColor(0xB4B8CADC);
+            textPaint.setColor(0xE8D8E8F8);
             textPaint.setTextSize(Math.max(10f, podH * 0.195f));
             CharSequence ellMeta = TextUtils.ellipsize(metaSub, textPaint, availInfoW, TextUtils.TruncateAt.END);
             canvasDrawCenteredText(canvas, ellMeta.toString(), infoStartX, row2Y);
+            clearMistTextShadow();
         } else {
-            // ROUTE PREVIEW / ACTIVE NAVIGATION: Architectural Speedometer Tile (left) + Route/ETA Console Card
+            // ROUTE PREVIEW / ACTIVE NAVIGATION: Sheer Frosted-Mist Speedometer (left) + Frosted-Mist ETA Console
             float barH = !builtInRt.navigatingStarted
                     ? Math.max(58f, Math.min(cardH * 0.140f, 74f * sc))
                     : Math.max(54f, Math.min(cardH * 0.130f, 68f * sc));
@@ -4406,16 +4534,20 @@ public final class LauncherView extends View {
                 float spdW = Math.max(56f, barH * 1.05f);
                 rTmp2.set(bounds.left + mapPad, bounds.bottom - mapPad - barH,
                         bounds.left + mapPad + spdW, bounds.bottom - mapPad);
-                drawKpGlassCard(canvas, rTmp2, cardUiRad, mapGlassGrad, 0x3EFFFFFF, Math.max(1.1f, 1.25f * sc), 0);
+                drawKpMistCard(canvas, rTmp2, cardUiRad, mapMistSheerGrad, mapMistSheerVeilGrad,
+                        0x62FFFFFF, Math.max(1.1f, 1.25f * sc), 0);
 
-                textPaint.setTypeface(tfRegular);
+                applyMistTextShadow();
+                textPaint.setTypeface(tfBold);
                 textPaint.setTextAlign(Paint.Align.CENTER);
                 textPaint.setColor(0xFFFFFFFF);
                 textPaint.setTextSize(Math.max(18f, barH * 0.38f));
                 canvasDrawCenteredText(canvas, String.valueOf(dispSpeed), rTmp2.centerX(), rTmp2.top + barH * 0.40f);
-                textPaint.setColor(0xB8C6D6E8);
+                textPaint.setTypeface(tfRegular);
+                textPaint.setColor(0xE8E2EEFA);
                 textPaint.setTextSize(Math.max(9.5f, barH * 0.17f));
                 canvasDrawCenteredText(canvas, navUseMiles ? "mph" : "km/h", rTmp2.centerX(), rTmp2.top + barH * 0.74f);
+                clearMistTextShadow();
 
                 float barPad = spdW * 0.16f;
                 float barY = rTmp2.bottom - Math.max(4.5f, barH * 0.085f);
@@ -4423,7 +4555,7 @@ public final class LauncherView extends View {
                 strokePaint.setShader(null);
                 strokePaint.setStrokeCap(Paint.Cap.ROUND);
                 strokePaint.setStrokeWidth(Math.max(2.0f, 2.2f * sc));
-                strokePaint.setColor(0x26FFFFFF);
+                strokePaint.setColor(0x36FFFFFF);
                 canvas.drawLine(rTmp2.left + barPad, barY, rTmp2.left + barPad + barW, barY, strokePaint);
                 if (hasFix && spdFrac > 0.01f) {
                     strokePaint.setColor(spdBarColor);
@@ -4437,7 +4569,8 @@ public final class LauncherView extends View {
                 float barW = Math.min(maxBarW, Math.max(cardW * 0.54f, 350f * sc));
                 rTmp3.set(botLeftAfterSpd, bounds.bottom - mapPad - barH,
                         botLeftAfterSpd + barW, bounds.bottom - mapPad);
-                drawKpGlassCard(canvas, rTmp3, cardUiRad, mapGlassGrad, 0x44FFFFFF, Math.max(1.1f, 1.25f * sc), 0x7026A8FF);
+                drawKpMistCard(canvas, rTmp3, cardUiRad, mapMistEtaGrad, mapMistVeilGrad,
+                        0x62FFFFFF, Math.max(1.1f, 1.25f * sc), 0x7838B6FF);
 
                 float padIn = Math.max(9f, barH * 0.16f);
                 float cancelSz = Math.max(36f, barH * 0.66f);
@@ -4479,21 +4612,22 @@ public final class LauncherView extends View {
 
                 float sepX = page3StartNavBtnRect.left - padIn * 0.70f;
                 strokePaint.setShader(null);
-                strokePaint.setColor(0x28FFFFFF);
+                strokePaint.setColor(0x3CFFFFFF);
                 strokePaint.setStrokeWidth(Math.max(1.0f, 1.05f * sc));
                 canvas.drawLine(sepX, rTmp3.top + barH * 0.18f, sepX, rTmp3.bottom - barH * 0.18f, strokePaint);
 
                 float infoL = rTmp3.left + padIn * 1.15f;
                 float infoAvail = Math.max(60f, sepX - infoL - padIn * 0.6f);
+                applyMistTextShadow();
                 textPaint.setTypeface(tfBold);
-                textPaint.setColor(0xFF4ADE80);
+                textPaint.setColor(0xFF5EEAA0);
                 textPaint.setTextSize(Math.max(15f, barH * 0.32f));
                 String durStr = builtInRt.getEtaDurationLabel();
                 float durW = textPaint.measureText(durStr);
                 canvasDrawCenteredText(canvas, durStr, infoL, rTmp3.top + barH * 0.35f);
 
                 textPaint.setTypeface(tfRegular);
-                textPaint.setColor(0xFFE6F0FA);
+                textPaint.setColor(0xFFF6FAFF);
                 textPaint.setTextSize(Math.max(11.5f, barH * 0.22f));
                 float detailL = infoL + durW + Math.max(8f, barH * 0.14f);
                 if (sepX - detailL > 56f) {
@@ -4501,16 +4635,18 @@ public final class LauncherView extends View {
                             sepX - detailL - padIn * 0.6f, TextUtils.TruncateAt.END);
                     canvasDrawCenteredText(canvas, ellDet.toString(), detailL, rTmp3.top + barH * 0.36f);
                 }
-                textPaint.setColor(0xFFC2D4E8);
+                textPaint.setColor(0xE8DCEAF8);
                 textPaint.setTextSize(Math.max(11.5f, barH * 0.22f));
                 CharSequence ellDest = TextUtils.ellipsize(builtInRt.destName, textPaint, infoAvail, TextUtils.TruncateAt.END);
                 canvasDrawCenteredText(canvas, ellDest.toString(), infoL, rTmp3.top + barH * 0.72f);
+                clearMistTextShadow();
             } else {
                 float maxBarW = Math.max(200f, botRightBeforeTraffic - botLeftAfterSpd);
                 float barW = Math.min(maxBarW, Math.max(cardW * 0.38f, 286f * sc));
                 rTmp3.set(botLeftAfterSpd, bounds.bottom - mapPad - barH,
                         botLeftAfterSpd + barW, bounds.bottom - mapPad);
-                drawKpGlassCard(canvas, rTmp3, cardUiRad, mapGlassGrad, 0x6234D399, Math.max(1.1f, 1.25f * sc), 0x8034D399);
+                drawKpMistCard(canvas, rTmp3, cardUiRad, mapMistEtaGrad, mapMistVeilGrad,
+                        0x745EEAD4, Math.max(1.1f, 1.25f * sc), 0x8C34D399);
 
                 float btnSz = Math.max(36f, barH * 0.68f);
                 float padIn = (barH - btnSz) * 0.5f;
@@ -4526,7 +4662,7 @@ public final class LauncherView extends View {
                 drawVoiceMuteTile(canvas, page3VoiceBtnRect, voiceMuted, activeMapHudBtn == P3_HUD_VOICE);
 
                 strokePaint.setShader(null);
-                strokePaint.setColor(0x28FFFFFF);
+                strokePaint.setColor(0x3CFFFFFF);
                 strokePaint.setStrokeWidth(Math.max(1.0f, 1.05f * sc));
                 float ldX = page3CancelRouteRect.right + padIn * 0.55f;
                 float rdX = page3VoiceBtnRect.left - padIn * 0.55f;
@@ -4535,18 +4671,20 @@ public final class LauncherView extends View {
 
                 float midCx = (ldX + rdX) * 0.5f;
                 float midAvail = Math.max(60f, (rdX - ldX) - 10f * sc);
+                applyMistTextShadow();
                 textPaint.setTypeface(tfBold);
                 textPaint.setTextAlign(Paint.Align.CENTER);
-                textPaint.setColor(0xFF4ADE80);
+                textPaint.setColor(0xFF5EEAA0);
                 textPaint.setTextSize(Math.max(14.5f, barH * 0.34f));
                 CharSequence ellDur = TextUtils.ellipsize(builtInRt.getEtaDurationLabel(), textPaint, midAvail, TextUtils.TruncateAt.END);
                 canvasDrawCenteredText(canvas, ellDur.toString(), midCx, rTmp3.top + barH * 0.35f);
 
                 textPaint.setTypeface(tfRegular);
-                textPaint.setColor(0xFFE6F0FA);
+                textPaint.setColor(0xFFF6FAFF);
                 textPaint.setTextSize(Math.max(11.5f, barH * 0.22f));
                 CharSequence ellDet = TextUtils.ellipsize(builtInRt.getEtaDistanceAndClockLabel(), textPaint, midAvail, TextUtils.TruncateAt.END);
                 canvasDrawCenteredText(canvas, ellDet.toString(), midCx, rTmp3.top + barH * 0.72f);
+                clearMistTextShadow();
             }
         }
 
@@ -5719,7 +5857,7 @@ public final class LauncherView extends View {
         if (strSnap[32] != null && !strSnap[32].isEmpty()) {
             otaSb.append(strSnap[32]);
         } else {
-            otaSb.append("beta gmap 14");
+            otaSb.append("beta gmap 15");
         }
         boolean hasDsp = (iState[65] == 1 && strSnap[35] != null && !strSnap[35].isEmpty());
         float bh = Math.max(26f, cardH * (hasDsp ? 0.096f : 0.105f));

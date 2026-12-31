@@ -11,6 +11,8 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -30,13 +32,14 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.util.List;
+import java.util.Locale;
 
 /**
- * Kenwood + Pioneer Smoked-Glass Destination Search Cockpit (beta gmap 14).
- * - Matches Driver-OS Home Widgets & TrafficReportDialog 1:1 (neutral smoked obsidian glass,
- *   frosted 1px hairline borders, etched dividers, bespoke vector search/pin/close glyphs, zero AI slop)
- * - Instant Thai & English place search (Photon + Nominatim)
- * - 1-tap automotive POI category tiles + persisted recent destinations
+ * Kenwood + Pioneer Frosted-Mist Google Maps Search Cockpit (beta gmap 15).
+ * - Real-time Google Maps type-ahead autocomplete (260ms debounce) + full Google Maps place search
+ * - Handles Thai typos, abbreviations (ปตท, รพ, มข, บขส, เซเว่น), local shops, English/Thai mix & lat,lon
+ * - Displays real Google Maps category, star rating, review count, live open/closed hours & distance
+ * - Zero AI slop: frosted-mist architectural glass matching Driver-OS Home widgets 1:1
  */
 public final class MapSearchDialog {
 
@@ -45,11 +48,12 @@ public final class MapSearchDialog {
     }
 
     private static final String[][] QUICK_POIS = {
-            {"ปั๊มน้ำมัน", "ปั๊มน้ำมัน"},
-            {"ร้านอาหาร", "ร้านอาหาร"},
-            {"คาเฟ่", "คาเฟ่"},
-            {"7-Eleven", "7-Eleven"},
-            {"โรงพยาบาล", "โรงพยาบาล"},
+            {"ปั๊มน้ำมัน", "ปั๊มน้ำมันใกล้ฉัน"},
+            {"ปตท.", "ปตท"},
+            {"ร้านอาหาร", "ร้านอาหารใกล้ฉัน"},
+            {"คาเฟ่", "คาเฟ่ใกล้ฉัน"},
+            {"7-Eleven", "เซเว่น"},
+            {"โรงพยาบาล", "โรงพยาบาลใกล้ฉัน"},
             {"ห้างสรรพสินค้า", "ห้างสรรพสินค้า"}
     };
 
@@ -76,6 +80,7 @@ public final class MapSearchDialog {
         final float d = Math.max(1f, activity.getResources().getDisplayMetrics().density);
         final Dialog dlg = new Dialog(activity);
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        final Handler uiHandler = new Handler(Looper.getMainLooper());
 
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -84,12 +89,12 @@ public final class MapSearchDialog {
         root.setPadding(padX, padY, padX, padY);
         GradientDrawable panelBg = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xEA0D121B, 0xF2070A10, 0xF605070C});
+                new int[]{0xDE131B26, 0xE80A0F18, 0xEE060910});
         panelBg.setCornerRadius(16f * d);
-        panelBg.setStroke(Math.max(1, Math.round(1.2f * d)), 0x3EFFFFFF);
+        panelBg.setStroke(Math.max(1, Math.round(1.2f * d)), 0x48FFFFFF);
         root.setBackground(panelBg);
 
-        // 1. Header Row: Driver-OS "//" Emblem + Title + Optional External Maps Tile + Vector Close Tile
+        // 1. Header Row
         LinearLayout hdrRow = new LinearLayout(activity);
         hdrRow.setOrientation(LinearLayout.HORIZONTAL);
         hdrRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -102,7 +107,7 @@ public final class MapSearchDialog {
 
         TextView hdrTitle = new TextView(activity);
         hdrTitle.setText("ค้นหาปลายทาง");
-        hdrTitle.setTextColor(0xFFF6F9FC);
+        hdrTitle.setTextColor(0xFFF6FAFF);
         hdrTitle.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         hdrTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
         hdrTitle.setSingleLine(true);
@@ -112,7 +117,7 @@ public final class MapSearchDialog {
 
         TextView extMapBtn = null;
         if (onOpenExternalMap != null) {
-            extMapBtn = makeTileButton(activity, "เปิดแอพ Maps", 0x20FFFFFF, 0x14070B12, 0x36FFFFFF, d);
+            extMapBtn = makeTileButton(activity, "เปิดแอพ Maps", 0x24FFFFFF, 0x16080D16, 0x3EFFFFFF, d);
             extMapBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
             extMapBtn.setTextColor(0xFF72D0FF);
             extMapBtn.setPadding(Math.round(12f * d), Math.round(7f * d), Math.round(12f * d), Math.round(7f * d));
@@ -123,8 +128,8 @@ public final class MapSearchDialog {
         }
 
         int closeSz = Math.round(36f * d);
-        SearchGlyphView closeBtn = new SearchGlyphView(activity, SearchGlyphView.KIND_CLOSE, 0xFFE8EFF6, d);
-        closeBtn.setBackground(makeInteractiveTileBg(10f * d, 0x1EFFFFFF, 0x14070B12, 0x36FFFFFF, d));
+        SearchGlyphView closeBtn = new SearchGlyphView(activity, SearchGlyphView.KIND_CLOSE, 0xFFEBF2FA, d);
+        closeBtn.setBackground(makeInteractiveTileBg(10f * d, 0x22FFFFFF, 0x14080D16, 0x3EFFFFFF, d));
         LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(closeSz, closeSz);
         cbLp.leftMargin = Math.round(8f * d);
         hdrRow.addView(closeBtn, cbLp);
@@ -136,14 +141,14 @@ public final class MapSearchDialog {
         View headerDiv = new View(activity);
         headerDiv.setBackground(new GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{0x08FFFFFF, 0x2EFFFFFF, 0x08FFFFFF}));
+                new int[]{0x08FFFFFF, 0x32FFFFFF, 0x08FFFFFF}));
         LinearLayout.LayoutParams hdLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, Math.round(1f * d)));
         hdLp.topMargin = Math.round(11f * d);
         hdLp.bottomMargin = Math.round(11f * d);
         root.addView(headerDiv, hdLp);
 
-        // 2. Search Input Bar (recessed smoked-glass socket + vector lens + primary Pioneer Ice-Blue CTA)
+        // 2. Frosted-Mist Search Input Bar
         LinearLayout searchRow = new LinearLayout(activity);
         searchRow.setOrientation(LinearLayout.HORIZONTAL);
         searchRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -154,20 +159,20 @@ public final class MapSearchDialog {
         inputBox.setPadding(Math.round(12f * d), 0, Math.round(10f * d), 0);
         GradientDrawable inputBg = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x58060A12, 0x7A04070D});
+                new int[]{0x28FFFFFF, 0x18090E17});
         inputBg.setCornerRadius(11f * d);
-        inputBg.setStroke(Math.max(1, Math.round(1.1f * d)), 0x38FFFFFF);
+        inputBg.setStroke(Math.max(1, Math.round(1.1f * d)), 0x46FFFFFF);
         inputBox.setBackground(inputBg);
 
-        SearchGlyphView lensIc = new SearchGlyphView(activity, SearchGlyphView.KIND_LENS, 0xFF8CA4BE, d);
+        SearchGlyphView lensIc = new SearchGlyphView(activity, SearchGlyphView.KIND_LENS, 0xFF9AC0E2, d);
         LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(Math.round(18f * d), Math.round(18f * d));
         lLp.rightMargin = Math.round(9f * d);
         inputBox.addView(lensIc, lLp);
 
         final EditText input = new EditText(activity);
-        input.setHint("ค้นหาสถานที่ (เช่น เซ็นทรัล, ปั๊ม ปตท.)");
-        input.setHintTextColor(0xFF7B8FA6);
-        input.setTextColor(0xFFF6F9FC);
+        input.setHint("ค้นหาใน Google Maps (ชื่อร้าน, ปตท, รพ, ถนน, พิกัด)");
+        input.setHintTextColor(0xFF94ACC4);
+        input.setTextColor(0xFFF6FAFF);
         input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
         input.setSingleLine(true);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -200,10 +205,10 @@ public final class MapSearchDialog {
 
         // 4. Status / Hint Header
         final TextView statusTv = new TextView(activity);
-        statusTv.setTextColor(0xFF8CA2B8);
+        statusTv.setTextColor(0xFF94ACC4);
         statusTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         statusTv.setPadding(Math.round(2f * d), Math.round(4f * d), 0, Math.round(6f * d));
-        statusTv.setText("ปลายทางล่าสุด | กดค้างบนแผนที่เพื่อปักหมุดได้ทันที");
+        statusTv.setText("ปลายทางล่าสุด | กดค้างบนหมุดในแผนที่เพื่อดูข้อมูลสถานที่ได้ทันที");
         root.addView(statusTv);
 
         // 5. Scrollable Results List
@@ -216,29 +221,44 @@ public final class MapSearchDialog {
         root.addView(listScroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        final Runnable[] runSearchRef = new Runnable[1];
+        final Runnable[] runFullSearchRef = new Runnable[1];
+        final Runnable[] runSuggestRef = new Runnable[1];
         final int[] searchSeq = {0};
+        final boolean[] suppressWatcher = {false};
+
+        final DestinationSelectedListener handleItemPick = item -> {
+            if (item == null) return;
+            if (item.isQuerySuggestion || Double.isNaN(item.lat) || Double.isNaN(item.lon)) {
+                suppressWatcher[0] = true;
+                input.setText(item.name);
+                input.setSelection(item.name.length());
+                suppressWatcher[0] = false;
+                hideKeyboard(activity, input);
+                runFullSearchRef[0].run();
+                return;
+            }
+            hideKeyboard(activity, input);
+            dlg.dismiss();
+            if (listener != null) listener.onDestinationChosen(item);
+        };
 
         final Runnable renderRecent = () -> {
             List<NativeRouteManager.SearchResult> rec = routeManager.loadRecentDestinations(carLat, carLon);
             statusTv.setText(rec.isEmpty()
-                    ? "พิมพ์ชื่อสถานที่หรือเลือกหมวดด้านบน | กดค้างบนแผนที่เพื่อปักหมุดได้ทันที"
+                    ? "พิมพ์ชื่อร้าน สถานที่ หรือเลือกหมวดด้านบน | กดค้างที่หมุดบนแผนที่เพื่อดูข้อมูลได้ทันที"
                     : "ปลายทางล่าสุด (" + rec.size() + ")");
-            populateRows(activity, resultsBox, rec, d, item -> {
-                hideKeyboard(activity, input);
-                dlg.dismiss();
-                if (listener != null) listener.onDestinationChosen(item);
-            });
+            populateRows(activity, resultsBox, rec, d, handleItemPick);
         };
 
-        runSearchRef[0] = () -> {
+        runFullSearchRef[0] = () -> {
+            uiHandler.removeCallbacks(runSuggestRef[0]);
             final String q = input.getText().toString().trim();
             if (q.isEmpty()) {
                 renderRecent.run();
                 return;
             }
             final int seq = ++searchSeq[0];
-            statusTv.setText("กำลังค้นหา \"" + q + "\" ...");
+            statusTv.setText("กำลังค้นหาใน Google Maps \"" + q + "\" ...");
             routeManager.searchPlacesAsync(q, carLat, carLon, (results, errMsg) -> {
                 if (seq != searchSeq[0] || !dlg.isShowing()) return;
                 if (results == null || results.isEmpty()) {
@@ -246,43 +266,59 @@ public final class MapSearchDialog {
                     resultsBox.removeAllViews();
                     return;
                 }
-                statusTv.setText("ผลการค้นหา (" + results.size() + ") | แตะเพื่อคำนวณเส้นทาง");
-                populateRows(activity, resultsBox, results, d, item -> {
-                    hideKeyboard(activity, input);
-                    dlg.dismiss();
-                    if (listener != null) listener.onDestinationChosen(item);
-                });
+                statusTv.setText("ผลการค้นหา Google Maps (" + results.size() + ") | แตะเพื่อคำนวณเส้นทาง");
+                populateRows(activity, resultsBox, results, d, handleItemPick);
+            });
+        };
+
+        runSuggestRef[0] = () -> {
+            final String q = input.getText().toString().trim();
+            if (q.length() < 2) {
+                if (q.isEmpty()) renderRecent.run();
+                return;
+            }
+            final int seq = ++searchSeq[0];
+            routeManager.suggestPlacesAsync(q, carLat, carLon, (results, errMsg) -> {
+                if (seq != searchSeq[0] || !dlg.isShowing()) return;
+                if (results != null && !results.isEmpty()) {
+                    statusTv.setText("คำแนะนำจาก Google Maps | แตะเพื่อเลือกหรือกด ค้นหา");
+                    populateRows(activity, resultsBox, results, d, handleItemPick);
+                }
             });
         };
 
         for (final String[] poi : QUICK_POIS) {
-            TextView chip = makeTileButton(activity, poi[0], 0x1CFFFFFF, 0x1206090F, 0x2CFFFFFF, d);
+            TextView chip = makeTileButton(activity, poi[0], 0x22FFFFFF, 0x14080D16, 0x34FFFFFF, d);
             chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
             chip.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
-            chip.setTextColor(0xFFE6EFF8);
+            chip.setTextColor(0xFFEEF5FC);
             chip.setPadding(Math.round(12f * d), Math.round(7f * d), Math.round(12f * d), Math.round(7f * d));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.rightMargin = Math.round(7f * d);
             chip.setOnClickListener(v -> {
+                suppressWatcher[0] = true;
                 input.setText(poi[1]);
                 input.setSelection(poi[1].length());
+                suppressWatcher[0] = false;
                 hideKeyboard(activity, input);
-                runSearchRef[0].run();
+                runFullSearchRef[0].run();
             });
             chipRow.addView(chip, lp);
         }
 
         searchBtn.setOnClickListener(v -> {
             hideKeyboard(activity, input);
-            runSearchRef[0].run();
+            runFullSearchRef[0].run();
         });
         closeBtn.setOnClickListener(v -> {
+            uiHandler.removeCallbacksAndMessages(null);
             hideKeyboard(activity, input);
             dlg.dismiss();
         });
         if (extMapBtn != null && onOpenExternalMap != null) {
             extMapBtn.setOnClickListener(v -> {
+                uiHandler.removeCallbacksAndMessages(null);
                 hideKeyboard(activity, input);
                 dlg.dismiss();
                 onOpenExternalMap.run();
@@ -291,7 +327,7 @@ public final class MapSearchDialog {
         input.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
                 hideKeyboard(activity, input);
-                runSearchRef[0].run();
+                runFullSearchRef[0].run();
                 return true;
             }
             return false;
@@ -301,11 +337,18 @@ public final class MapSearchDialog {
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
             @Override
             public void afterTextChanged(Editable s) {
-                if (s == null || s.toString().trim().isEmpty()) {
+                if (suppressWatcher[0]) return;
+                uiHandler.removeCallbacks(runSuggestRef[0]);
+                String txt = (s != null) ? s.toString().trim() : "";
+                if (txt.isEmpty()) {
+                    searchSeq[0]++;
                     renderRecent.run();
+                } else if (txt.length() >= 2) {
+                    uiHandler.postDelayed(runSuggestRef[0], 260L);
                 }
             }
         });
+        dlg.setOnDismissListener(d1 -> uiHandler.removeCallbacksAndMessages(null));
 
         renderRecent.run();
 
@@ -316,8 +359,8 @@ public final class MapSearchDialog {
             int screenW = activity.getResources().getDisplayMetrics().widthPixels;
             int screenH = activity.getResources().getDisplayMetrics().heightPixels;
             WindowManager.LayoutParams lp = win.getAttributes();
-            lp.width = Math.min(Math.round(screenW * 0.82f), Math.round(790f * d));
-            lp.height = Math.min(Math.round(screenH * 0.80f), Math.round(500f * d));
+            lp.width = Math.min(Math.round(screenW * 0.84f), Math.round(800f * d));
+            lp.height = Math.min(Math.round(screenH * 0.82f), Math.round(520f * d));
             lp.gravity = Gravity.CENTER;
             win.setAttributes(lp);
             win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
@@ -344,14 +387,16 @@ public final class MapSearchDialog {
             int rPadX = Math.round(12f * d);
             int rPadY = Math.round(10f * d);
             row.setPadding(rPadX, rPadY, rPadX, rPadY);
-            row.setBackground(makeInteractiveTileBg(11f * d, 0x18FFFFFF, 0x1006090F, 0x26FFFFFF, d));
+            row.setBackground(makeInteractiveTileBg(11f * d, 0x1EFFFFFF, 0x12080D16, 0x2EFFFFFF, d));
 
-            int pinSz = Math.round(28f * d);
-            SearchGlyphView pinIc = new SearchGlyphView(ctx, SearchGlyphView.KIND_PIN, 0xFF56CCFF, d);
+            int pinSz = Math.round(30f * d);
+            int icKind = item.isQuerySuggestion ? SearchGlyphView.KIND_LENS : SearchGlyphView.KIND_PIN;
+            int icColor = item.isQuerySuggestion ? 0xFFA2B8CE : 0xFF56CCFF;
+            SearchGlyphView pinIc = new SearchGlyphView(ctx, icKind, icColor, d);
             GradientDrawable pinBg = new GradientDrawable();
             pinBg.setColor(0x4C060A12);
-            pinBg.setCornerRadius(7f * d);
-            pinBg.setStroke(Math.max(1, Math.round(1f * d)), 0x22FFFFFF);
+            pinBg.setCornerRadius(8f * d);
+            pinBg.setStroke(Math.max(1, Math.round(1f * d)), 0x26FFFFFF);
             pinIc.setBackground(pinBg);
             LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(pinSz, pinSz);
             plp.rightMargin = Math.round(10f * d);
@@ -362,32 +407,87 @@ public final class MapSearchDialog {
 
             TextView titleTv = new TextView(ctx);
             titleTv.setText(item.name);
-            titleTv.setTextColor(0xFFF4F8FC);
+            titleTv.setTextColor(0xFFF6FAFF);
             titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
             titleTv.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
             titleTv.setSingleLine(true);
             titleTv.setEllipsize(TextUtils.TruncateAt.END);
             txtCol.addView(titleTv);
 
+            // Real Google Maps Metadata Line (Category | Rating | Open/Closed Hours)
+            boolean hasMeta = !item.category.isEmpty() || item.rating > 0.1f || !item.openStatus.isEmpty();
+            if (hasMeta) {
+                LinearLayout metaLine = new LinearLayout(ctx);
+                metaLine.setOrientation(LinearLayout.HORIZONTAL);
+                metaLine.setGravity(Gravity.CENTER_VERTICAL);
+                LinearLayout.LayoutParams mlLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                mlLp.topMargin = Math.round(2f * d);
+
+                if (item.rating > 0.1f) {
+                    SearchGlyphView starIc = new SearchGlyphView(ctx, SearchGlyphView.KIND_STAR, 0xFFFBBF24, d);
+                    LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(Math.round(12f * d), Math.round(12f * d));
+                    sLp.rightMargin = Math.round(3f * d);
+                    metaLine.addView(starIc, sLp);
+
+                    TextView rTv = new TextView(ctx);
+                    String rStr = item.reviewCount > 0
+                            ? String.format(Locale.US, "%.1f (%d)", item.rating, item.reviewCount)
+                            : String.format(Locale.US, "%.1f", item.rating);
+                    rTv.setText(rStr);
+                    rTv.setTextColor(0xFFFDE68A);
+                    rTv.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+                    rTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                    LinearLayout.LayoutParams rtLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    rtLp.rightMargin = Math.round(7f * d);
+                    metaLine.addView(rTv, rtLp);
+                }
+
+                StringBuilder restMeta = new StringBuilder();
+                if (!item.category.isEmpty()) restMeta.append(item.category);
+                if (!item.openStatus.isEmpty()) {
+                    if (restMeta.length() > 0) restMeta.append("  |  ");
+                    restMeta.append(item.openStatus);
+                }
+                if (restMeta.length() > 0) {
+                    boolean closed = item.openStatus.startsWith("ปิด") || item.openStatus.startsWith("Closed");
+                    TextView mTv = new TextView(ctx);
+                    mTv.setText(restMeta.toString());
+                    mTv.setTextColor(!item.openStatus.isEmpty() && item.category.isEmpty()
+                            ? (closed ? 0xFFFCA5A5 : 0xFF6EE7B7) : 0xFFA2BDD8);
+                    mTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                    mTv.setSingleLine(true);
+                    mTv.setEllipsize(TextUtils.TruncateAt.END);
+                    metaLine.addView(mTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                }
+                txtCol.addView(metaLine, mlLp);
+            }
+
             if (item.subtitle != null && !item.subtitle.isEmpty()) {
                 TextView subTv = new TextView(ctx);
                 subTv.setText(item.subtitle);
-                subTv.setTextColor(0xFF8EA2B8);
+                subTv.setTextColor(0xFF90A6BC);
                 subTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
                 subTv.setSingleLine(true);
                 subTv.setEllipsize(TextUtils.TruncateAt.END);
-                txtCol.addView(subTv);
+                LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                subLp.topMargin = Math.round(1.5f * d);
+                txtCol.addView(subTv, subLp);
             }
 
             row.addView(txtCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-            TextView distTv = new TextView(ctx);
-            distTv.setText(NativeRouteManager.formatDistanceTh(item.distanceMeters));
-            distTv.setTextColor(0xFF66D4FF);
-            distTv.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
-            distTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-            distTv.setPadding(Math.round(10f * d), 0, 0, 0);
-            row.addView(distTv);
+            if (!item.isQuerySuggestion && item.distanceMeters >= 0f) {
+                TextView distTv = new TextView(ctx);
+                distTv.setText(NativeRouteManager.formatDistanceTh(item.distanceMeters));
+                distTv.setTextColor(0xFF66D4FF);
+                distTv.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+                distTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+                distTv.setPadding(Math.round(10f * d), 0, 0, 0);
+                row.addView(distTv);
+            }
 
             row.setOnClickListener(v -> {
                 if (onPick != null) onPick.onDestinationChosen(item);
@@ -480,6 +580,7 @@ public final class MapSearchDialog {
         static final int KIND_CLOSE = 0;
         static final int KIND_LENS = 1;
         static final int KIND_PIN = 2;
+        static final int KIND_STAR = 3;
 
         private final int kind;
         private final float density;
@@ -517,8 +618,20 @@ public final class MapSearchDialog {
                 float lr = r * 0.70f;
                 c.drawCircle(lcx, lcy, lr, stroke);
                 c.drawLine(lcx + lr * 0.72f, lcy + lr * 0.72f, cx + r * 0.96f, cy + r * 0.96f, stroke);
+            } else if (kind == KIND_STAR) {
+                float outer = s * 0.44f;
+                float inner = outer * 0.42f;
+                path.reset();
+                for (int i = 0; i < 10; i++) {
+                    double ang = Math.toRadians(-90.0 + i * 36.0);
+                    float rad = (i % 2 == 0) ? outer : inner;
+                    float px = cx + (float) (Math.cos(ang) * rad);
+                    float py = cy + (float) (Math.sin(ang) * rad);
+                    if (i == 0) path.moveTo(px, py); else path.lineTo(px, py);
+                }
+                path.close();
+                c.drawPath(path, fill);
             } else {
-                // Crisp architectural destination pin
                 float r = s * 0.26f;
                 float headCy = cy - r * 0.22f;
                 c.drawCircle(cx, headCy, r * 0.78f, stroke);

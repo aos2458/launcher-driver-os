@@ -127,9 +127,9 @@ impl Default for OtaState {
         Self {
             status: ota_status::IDLE,
             progress: 0,
-            current_version: "beta gmap 14".to_string(),
+            current_version: "beta gmap 15".to_string(),
             latest_version: String::new(),
-            message: "Beta GMap 14 · Unified Kenwood + Pioneer Architectural Map HUD, Custom Automotive Vector Icons & Redesigned Traffic Report / Search Cockpits".to_string(),
+            message: "Beta GMap 15 | Frosted-Mist Map HUD, Long-Press Google Maps Place Details & Real Google Maps Search".to_string(),
         }
     }
 }

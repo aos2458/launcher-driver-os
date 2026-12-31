@@ -27,7 +27,7 @@ import android.widget.TextView;
 import java.util.List;
 
 /**
- * Kenwood + Pioneer Smoked-Glass Traffic Reporting Cockpit (beta gmap 14).
+ * Kenwood + Pioneer Frosted-Mist Traffic Reporting Cockpit (beta gmap 15).
  * - Matches Driver-OS Home Widgets & Settings Cockpit 1:1 (neutral smoked obsidian glass,
  *   frosted 1px hairline borders, etched dividers, custom automotive vector icons, zero AI slop)
  * - Live Traffic toggle switch + 4-step traffic flow legend bar

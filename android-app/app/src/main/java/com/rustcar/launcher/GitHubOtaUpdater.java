@@ -119,7 +119,7 @@ public final class GitHubOtaUpdater {
         this.appCtx = context.getApplicationContext();
         this.listener = listener;
         int code = 1;
-        String verName = "beta gmap 14";
+        String verName = "beta gmap 15";
         try {
             PackageInfo pi = appCtx.getPackageManager().getPackageInfo(appCtx.getPackageName(), 0);
             if (pi != null) {

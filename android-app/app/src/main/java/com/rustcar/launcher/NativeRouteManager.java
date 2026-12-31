@@ -41,6 +41,10 @@ public final class NativeRouteManager {
         void onSearchResults(List<SearchResult> results, String errorMessage);
     }
 
+    public interface PlaceDetailsCallback {
+        void onPlaceDetailsResolved(PlaceDetails details);
+    }
+
     // Maneuver arrow kinds rendered crisply on Page 3 & Mini Map turn banners
     public static final int ARROW_STRAIGHT = 0;
     public static final int ARROW_LEFT = 1;
@@ -51,19 +55,85 @@ public final class NativeRouteManager {
     public static final int ARROW_ROUNDABOUT = 6;
     public static final int ARROW_ARRIVE = 7;
 
-    public static final class SearchResult {
+    public static final class PlaceDetails {
         public final String name;
-        public final String subtitle;
+        public final String category;
+        public final String address;
+        public final float rating;
+        public final int reviewCount;
+        public final String openStatus;
+        public final String phone;
         public final double lat;
         public final double lon;
         public final float distanceMeters;
+        public final boolean isPoiPin;
 
-        public SearchResult(String name, String subtitle, double lat, double lon, float distanceMeters) {
-            this.name = name;
-            this.subtitle = subtitle;
+        public PlaceDetails(
+                String name,
+                String category,
+                String address,
+                float rating,
+                int reviewCount,
+                String openStatus,
+                String phone,
+                double lat,
+                double lon,
+                float distanceMeters,
+                boolean isPoiPin) {
+            this.name = name != null ? name : "";
+            this.category = category != null ? category : "";
+            this.address = address != null ? address : "";
+            this.rating = rating;
+            this.reviewCount = reviewCount;
+            this.openStatus = openStatus != null ? openStatus : "";
+            this.phone = phone != null ? phone : "";
             this.lat = lat;
             this.lon = lon;
             this.distanceMeters = distanceMeters;
+            this.isPoiPin = isPoiPin;
+        }
+    }
+
+    public static final class SearchResult {
+        public final String name;
+        public final String subtitle;
+        public final String category;
+        public final float rating;
+        public final int reviewCount;
+        public final String phone;
+        public final String openStatus;
+        public final double lat;
+        public final double lon;
+        public final float distanceMeters;
+        public final boolean isQuerySuggestion;
+
+        public SearchResult(String name, String subtitle, double lat, double lon, float distanceMeters) {
+            this(name, subtitle, "", 0f, 0, "", "", lat, lon, distanceMeters, false);
+        }
+
+        public SearchResult(
+                String name,
+                String subtitle,
+                String category,
+                float rating,
+                int reviewCount,
+                String phone,
+                String openStatus,
+                double lat,
+                double lon,
+                float distanceMeters,
+                boolean isQuerySuggestion) {
+            this.name = name != null ? name : "";
+            this.subtitle = subtitle != null ? subtitle : "";
+            this.category = category != null ? category : "";
+            this.rating = rating;
+            this.reviewCount = reviewCount;
+            this.phone = phone != null ? phone : "";
+            this.openStatus = openStatus != null ? openStatus : "";
+            this.lat = lat;
+            this.lon = lon;
+            this.distanceMeters = distanceMeters;
+            this.isQuerySuggestion = isQuerySuggestion;
         }
     }
 
@@ -216,13 +286,15 @@ public final class NativeRouteManager {
     private static final long REROUTE_COOLDOWN_MS = 14_000L;
     private static final double OFF_ROUTE_THRESHOLD_M = 85.0;
     private static final String USER_AGENT =
-            "DriveOS-Launcher/beta-gmap-14 (Android Automotive; https://github.com/aos2458/launcher-driver-os)";
+            "DriveOS-Launcher/beta-gmap-15 (Android Automotive; https://github.com/aos2458/launcher-driver-os)";
+    private static final String GMAP_WEB_UA =
+            "Mozilla/5.0 (Linux; Android 11; DriveOS beta-gmap-15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
 
     private final Context appCtx;
     private final RouteListener listener;
     private final NavVoiceGuide voiceGuide;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final ExecutorService netExec = Executors.newFixedThreadPool(2);
+    private final ExecutorService netExec = Executors.newFixedThreadPool(4);
     private final float[] distTmp = new float[1];
 
     // Real Google Maps Route Preferences (synced live from Navigation Setting)
@@ -387,6 +459,53 @@ public final class NativeRouteManager {
         } catch (Throwable ignored) {}
     }
 
+    /**
+     * Real-time Google Maps type-ahead autocomplete (handles Thai typos, abbreviations, partial names, and local POIs).
+     */
+    public void suggestPlacesAsync(
+            final String query,
+            final double nearLat,
+            final double nearLon,
+            final SearchCallback cb) {
+        if (cb == null) return;
+        final String clean = query != null ? query.trim() : "";
+        if (clean.isEmpty()) {
+            mainHandler.post(() -> cb.onSearchResults(loadRecentDestinations(nearLat, nearLon), ""));
+            return;
+        }
+        netExec.execute(() -> {
+            if (destroyed) return;
+            ArrayList<SearchResult> out = new ArrayList<>();
+            SearchResult coordMatch = tryParseDirectCoordinates(clean, nearLat, nearLon);
+            if (coordMatch != null) {
+                out.add(coordMatch);
+            }
+            try {
+                fetchGoogleSuggestResults(clean, nearLat, nearLon, out);
+            } catch (Throwable ignored) {}
+            if (out.isEmpty()) {
+                try {
+                    fetchGoogleMapsSearchResults(clean, nearLat, nearLon, 18000, 6, out);
+                } catch (Throwable ignored) {}
+            }
+            if (out.isEmpty()) {
+                try {
+                    fetchArcGisResults(clean, nearLat, nearLon, out);
+                } catch (Throwable ignored) {}
+            }
+            mainHandler.post(() -> {
+                if (!destroyed) cb.onSearchResults(out, "");
+            });
+        });
+    }
+
+    /**
+     * Full Google Maps-grade place search:
+     * 1. Direct lat/lon coordinate detection
+     * 2. Real Google Maps Place Search (fuzzy Thai/English, typos, abbreviations, local shops, ratings, hours, phones)
+     * 3. ArcGIS World GeocodeServer fallback
+     * 4. Photon + Nominatim OSM fallback
+     */
     public void searchPlacesAsync(
             final String query,
             final double nearLat,
@@ -402,24 +521,91 @@ public final class NativeRouteManager {
             if (destroyed) return;
             ArrayList<SearchResult> results = new ArrayList<>();
             String err = "";
+
+            SearchResult coordMatch = tryParseDirectCoordinates(clean, nearLat, nearLon);
+            if (coordMatch != null) {
+                results.add(coordMatch);
+            }
+
             try {
-                fetchPhotonResults(clean, nearLat, nearLon, results);
+                fetchGoogleMapsSearchResults(clean, nearLat, nearLon, 25000, 10, results);
             } catch (Throwable t) {
                 err = "ค้นหาไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ต";
             }
-            if (results.size() < 3) {
+
+            if (results.size() < 2) {
+                try {
+                    fetchGoogleSuggestDirectCoords(clean, nearLat, nearLon, results);
+                } catch (Throwable ignored) {}
+            }
+
+            if (results.size() < 2) {
+                try {
+                    fetchArcGisResults(clean, nearLat, nearLon, results);
+                    if (!results.isEmpty()) err = "";
+                } catch (Throwable ignored) {}
+            }
+
+            if (results.isEmpty()) {
+                try {
+                    fetchPhotonResults(clean, nearLat, nearLon, results);
+                    if (!results.isEmpty()) err = "";
+                } catch (Throwable ignored) {}
+            }
+
+            if (results.isEmpty()) {
                 try {
                     fetchNominatimResults(clean, nearLat, nearLon, results);
                     if (!results.isEmpty()) err = "";
                 } catch (Throwable t) {
-                    if (results.isEmpty() && err.isEmpty()) {
+                    if (err.isEmpty()) {
                         err = "ค้นหาไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ต";
                     }
                 }
             }
+
             final String finalErr = results.isEmpty() ? (err.isEmpty() ? "ไม่พบสถานที่ที่ค้นหา" : err) : "";
             mainHandler.post(() -> {
                 if (!destroyed) cb.onSearchResults(results, finalErr);
+            });
+        });
+    }
+
+    /**
+     * Long-press Google Maps pin inspection:
+     * Snaps to existing Google Maps POI pins at (pinLat, pinLon) via Google Maps reveal,
+     * enriches with real star rating, review count, live open/closed hours, and phone number!
+     */
+    public void inspectLocationAsync(
+            final double pinLat,
+            final double pinLon,
+            final int mapZoomInt,
+            final double carLat,
+            final double carLon,
+            final PlaceDetailsCallback cb) {
+        if (cb == null) return;
+        netExec.execute(() -> {
+            if (destroyed) return;
+            PlaceDetails resolved = null;
+            try {
+                resolved = fetchGooglePinRevealAndEnrich(pinLat, pinLon, mapZoomInt, carLat, carLon);
+            } catch (Throwable ignored) {}
+
+            if (resolved == null) {
+                try {
+                    resolved = fetchNominatimReversePlace(pinLat, pinLon, carLat, carLon);
+                } catch (Throwable ignored) {}
+            }
+
+            if (resolved == null) {
+                float[] dBuf = new float[1];
+                Location.distanceBetween(carLat, carLon, pinLat, pinLon, dBuf);
+                String coord = String.format(Locale.US, "%.5f, %.5f", pinLat, pinLon);
+                resolved = new PlaceDetails("หมุดที่เลือก", "", coord, 0f, 0, "", "", pinLat, pinLon, dBuf[0], false);
+            }
+            final PlaceDetails finalPlace = resolved;
+            mainHandler.post(() -> {
+                if (!destroyed) cb.onPlaceDetailsResolved(finalPlace);
             });
         });
     }
@@ -650,8 +836,386 @@ public final class NativeRouteManager {
     }
 
     // -------------------------------------------------------------------------
-    // JSON Parsers & HTTP Helpers
+    // Google Maps Live Search, Autocomplete, Pin Reveal & Fallback Parsers
     // -------------------------------------------------------------------------
+
+    private static SearchResult tryParseDirectCoordinates(String q, double nearLat, double nearLon) {
+        if (q == null) return null;
+        String norm = q.trim().replace(" ", ",");
+        String[] parts = norm.split(",+");
+        if (parts.length != 2) return null;
+        try {
+            double lat = Double.parseDouble(parts[0].trim());
+            double lon = Double.parseDouble(parts[1].trim());
+            if (lat < -85.0 || lat > 85.0 || lon < -180.0 || lon > 180.0) return null;
+            float[] buf = new float[1];
+            Location.distanceBetween(nearLat, nearLon, lat, lon, buf);
+            String label = String.format(Locale.US, "%.5f, %.5f", lat, lon);
+            return new SearchResult("พิกัด " + label, "ตำแหน่งพิกัด GPS", "พิกัด", 0f, 0, "", "", lat, lon, buf[0], false);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private void fetchGoogleSuggestResults(
+            String query, double nearLat, double nearLon, List<SearchResult> out) throws Exception {
+        String enc = URLEncoder.encode(query, "UTF-8");
+        String url = String.format(Locale.US,
+                "https://www.google.com/s?tbm=map&gs_ri=maps&suggest=p&authuser=0&hl=th&gl=th"
+                        + "&pb=!2i14!4m12!1m3!1d15000!2d%.6f!3d%.6f!2m3!1f0!2f0!3f0!3m2!1i1024!2i600!4f13.1"
+                        + "!7i8!10b1!12m1!1e1!16b0!17m1!3e1!20m1!2e1&q=%s",
+                nearLon, nearLat, enc);
+        String body = httpGetText(url, true);
+        JSONArray root = parseGmapJsonArray(body);
+        if (root == null || root.length() == 0) return;
+        JSONArray first = root.optJSONArray(0);
+        JSONArray items = (first != null && first.length() > 1) ? first.optJSONArray(1) : null;
+        if (items == null) return;
+        float[] buf = new float[1];
+        for (int i = 0; i < items.length() && out.size() < 8; i++) {
+            JSONArray it = items.optJSONArray(i);
+            JSONArray c = (it != null && it.length() > 22) ? it.optJSONArray(22) : null;
+            if (c == null) continue;
+            JSONArray titleArr = c.optJSONArray(1);
+            JSONArray fullArr = c.optJSONArray(0);
+            String title = (titleArr != null && titleArr.length() > 0) ? titleArr.optString(0, "").trim() : "";
+            if (title.isEmpty() && fullArr != null && fullArr.length() > 0) {
+                title = fullArr.optString(0, "").trim();
+            }
+            if (title.isEmpty()) continue;
+            JSONArray subArr = c.optJSONArray(2);
+            String sub = (subArr != null && subArr.length() > 0) ? subArr.optString(0, "").trim() : "";
+            JSONArray coordArr = (c.length() > 11) ? c.optJSONArray(11) : null;
+            double lat = Double.NaN;
+            double lon = Double.NaN;
+            if (coordArr != null && coordArr.length() > 3) {
+                lat = coordArr.optDouble(2, Double.NaN);
+                lon = coordArr.optDouble(3, Double.NaN);
+            }
+            if (!Double.isNaN(lat) && !Double.isNaN(lon)) {
+                if (isDuplicateNear(out, lat, lon)) continue;
+                Location.distanceBetween(nearLat, nearLon, lat, lon, buf);
+                out.add(new SearchResult(title, sub, "", 0f, 0, "", "", lat, lon, buf[0], false));
+            } else {
+                String cleanSub = "ดูสาขา".equals(sub) ? "ค้นหาสาขาใกล้เคียงทั้งหมด" : (sub.isEmpty() ? "แตะเพื่อค้นหาใน Google Maps" : sub);
+                out.add(new SearchResult(title, cleanSub, "", 0f, 0, "", "", Double.NaN, Double.NaN, -1f, true));
+            }
+        }
+    }
+
+    private void fetchGoogleSuggestDirectCoords(
+            String query, double nearLat, double nearLon, List<SearchResult> out) throws Exception {
+        ArrayList<SearchResult> tmp = new ArrayList<>();
+        fetchGoogleSuggestResults(query, nearLat, nearLon, tmp);
+        for (int i = 0; i < tmp.size(); i++) {
+            SearchResult r = tmp.get(i);
+            if (!r.isQuerySuggestion && !Double.isNaN(r.lat) && !Double.isNaN(r.lon)
+                    && !isDuplicateNear(out, r.lat, r.lon)) {
+                out.add(r);
+            }
+        }
+    }
+
+    private void fetchGoogleMapsSearchResults(
+            String query, double nearLat, double nearLon, int radiusMeters, int limit, List<SearchResult> out) throws Exception {
+        String enc = URLEncoder.encode(query, "UTF-8");
+        String url = String.format(Locale.US,
+                "https://www.google.com/search?tbm=map&authuser=0&hl=th&gl=th&q=%s"
+                        + "&pb=!4m12!1m3!1d%d!2d%.6f!3d%.6f!2m3!1f0!2f0!3f0!3m2!1i1024!2i600!4f13.1!7i%d!10b1",
+                enc, radiusMeters, nearLon, nearLat, limit);
+        String body = httpGetText(url, true);
+        JSONArray root = parseGmapJsonArray(body);
+        if (root == null || root.length() == 0) return;
+        JSONArray first = root.optJSONArray(0);
+        JSONArray items = (first != null && first.length() > 1) ? first.optJSONArray(1) : null;
+        if (items == null) return;
+        float[] buf = new float[1];
+        for (int i = 0; i < items.length(); i++) {
+            JSONArray it = items.optJSONArray(i);
+            JSONArray p = (it != null && it.length() > 14) ? it.optJSONArray(14) : null;
+            if (p == null) continue;
+            SearchResult r = parseGmapPlaceArray(p, nearLat, nearLon, buf);
+            if (r != null && !isDuplicateNear(out, r.lat, r.lon)) {
+                out.add(r);
+            }
+        }
+    }
+
+    private PlaceDetails fetchGooglePinRevealAndEnrich(
+            double pinLat, double pinLon, int mapZoomInt, double carLat, double carLon) throws Exception {
+        int safeZoom = Math.max(11, Math.min(20, mapZoomInt));
+        String url = String.format(Locale.US,
+                "https://www.google.com/maps/preview/reveal?authuser=0&hl=th&gl=th"
+                        + "&pb=!2m2!1d%.6f!2d%.6f!3m2!2d%.6f!3d%.6f!4m2!1i1024!2i600!5m1!2f%d",
+                pinLon, pinLat, pinLon, pinLat, safeZoom);
+        String body = httpGetText(url, true);
+        JSONArray root = parseGmapJsonArray(body);
+        if (root == null || root.length() == 0) return null;
+
+        String name = "";
+        String addr = "";
+        String cat = "";
+        double snappedLat = pinLat;
+        double snappedLon = pinLon;
+
+        JSONArray r0 = root.optJSONArray(0);
+        if (r0 != null) {
+            name = r0.optString(0, "").trim();
+            addr = r0.optString(1, "").trim();
+        }
+        JSONArray r1 = (root.length() > 1) ? root.optJSONArray(1) : null;
+        if (r1 != null && r1.length() > 2) {
+            JSONArray c1 = r1.optJSONArray(2);
+            if (c1 != null && c1.length() > 3) {
+                double la = c1.optDouble(2, Double.NaN);
+                double lo = c1.optDouble(3, Double.NaN);
+                if (!Double.isNaN(la) && !Double.isNaN(lo)) {
+                    snappedLat = la;
+                    snappedLon = lo;
+                }
+            }
+        }
+        JSONArray p = (root.length() > 2) ? root.optJSONArray(2) : null;
+        if (p != null) {
+            String pName = (p.length() > 11) ? p.optString(11, "").trim() : "";
+            if (!pName.isEmpty()) name = pName;
+            JSONArray cats = (p.length() > 13) ? p.optJSONArray(13) : null;
+            if (cats != null && cats.length() > 0) cat = cats.optString(0, "").trim();
+            String pAddr = (p.length() > 39) ? p.optString(39, "").trim() : "";
+            if (pAddr.isEmpty() && p.length() > 18) pAddr = p.optString(18, "").trim();
+            if (!pAddr.isEmpty()) addr = pAddr;
+            JSONArray pCoord = (p.length() > 9) ? p.optJSONArray(9) : null;
+            if (pCoord != null && pCoord.length() > 3) {
+                double la = pCoord.optDouble(2, Double.NaN);
+                double lo = pCoord.optDouble(3, Double.NaN);
+                if (!Double.isNaN(la) && !Double.isNaN(lo)) {
+                    snappedLat = la;
+                    snappedLon = lo;
+                }
+            }
+        }
+
+        boolean isPoiPin = !cat.isEmpty();
+        float rating = 0f;
+        int reviews = 0;
+        String phone = "";
+        String hours = "";
+
+        // Enrich real Google Maps POI pin with rating, reviews, live open/closed hours, and phone number!
+        if (!name.isEmpty()) {
+            try {
+                ArrayList<SearchResult> enriched = new ArrayList<>();
+                fetchGoogleMapsSearchResults(name, snappedLat, snappedLon, 1800, 4, enriched);
+                float[] checkDist = new float[1];
+                for (int i = 0; i < enriched.size(); i++) {
+                    SearchResult cand = enriched.get(i);
+                    Location.distanceBetween(snappedLat, snappedLon, cand.lat, cand.lon, checkDist);
+                    if (checkDist[0] <= 260f || cand.name.equalsIgnoreCase(name)) {
+                        if (!cand.name.isEmpty()) name = cand.name;
+                        if (!cand.category.isEmpty()) {
+                            cat = cand.category;
+                            isPoiPin = true;
+                        }
+                        if (!cand.subtitle.isEmpty()) addr = cand.subtitle;
+                        if (cand.rating > 0.1f) {
+                            rating = cand.rating;
+                            reviews = cand.reviewCount;
+                        }
+                        if (!cand.phone.isEmpty()) phone = cand.phone;
+                        if (!cand.openStatus.isEmpty()) hours = cand.openStatus;
+                        snappedLat = cand.lat;
+                        snappedLon = cand.lon;
+                        break;
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        if (name.isEmpty()) {
+            name = !addr.isEmpty() ? addr : String.format(Locale.US, "หมุดที่เลือก (%.5f, %.5f)", snappedLat, snappedLon);
+        }
+        float[] distBuf = new float[1];
+        Location.distanceBetween(carLat, carLon, snappedLat, snappedLon, distBuf);
+        return new PlaceDetails(name, cat, addr, rating, reviews, hours, phone, snappedLat, snappedLon, distBuf[0], isPoiPin);
+    }
+
+    private PlaceDetails fetchNominatimReversePlace(
+            double pinLat, double pinLon, double carLat, double carLon) throws Exception {
+        String url = String.format(Locale.US,
+                "https://nominatim.openstreetmap.org/reverse?lat=%.6f&lon=%.6f&format=json&accept-language=th,en&zoom=17",
+                pinLat, pinLon);
+        String body = httpGetText(url, false);
+        if (body == null || body.isEmpty()) return null;
+        JSONObject o = new JSONObject(body);
+        String disp = o.optString("display_name", "").trim();
+        String name = o.optString("name", "").trim();
+        JSONObject addrObj = o.optJSONObject("address");
+        if (name.isEmpty() && addrObj != null) {
+            name = firstNonEmpty(
+                    addrObj.optString("road", ""),
+                    addrObj.optString("suburb", ""),
+                    addrObj.optString("city_district", ""),
+                    addrObj.optString("town", ""),
+                    addrObj.optString("city", ""));
+        }
+        if (name.isEmpty() && !disp.isEmpty()) {
+            int comma = disp.indexOf(',');
+            name = (comma > 0) ? disp.substring(0, comma).trim() : disp;
+        }
+        if (name.isEmpty()) return null;
+        float[] distBuf = new float[1];
+        Location.distanceBetween(carLat, carLon, pinLat, pinLon, distBuf);
+        return new PlaceDetails(name, "", disp, 0f, 0, "", "", pinLat, pinLon, distBuf[0], false);
+    }
+
+    private static JSONArray parseGmapJsonArray(String raw) {
+        if (raw == null || raw.isEmpty()) return null;
+        String s = raw.trim();
+        if (s.startsWith(")]}'")) {
+            s = s.substring(4).trim();
+        }
+        if (!s.startsWith("[")) return null;
+        try {
+            return new JSONArray(s);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static SearchResult parseGmapPlaceArray(JSONArray p, double nearLat, double nearLon, float[] distBuf) {
+        if (p == null || p.length() < 12) return null;
+        JSONArray coords = (p.length() > 9) ? p.optJSONArray(9) : null;
+        if (coords == null || coords.length() < 4) return null;
+        double lat = coords.optDouble(2, Double.NaN);
+        double lon = coords.optDouble(3, Double.NaN);
+        if (Double.isNaN(lat) || Double.isNaN(lon)) return null;
+
+        String name = p.optString(11, "").trim();
+        if (name.isEmpty()) return null;
+
+        String addr = "";
+        if (p.length() > 39) addr = p.optString(39, "").trim();
+        if (addr.isEmpty() && p.length() > 18) addr = p.optString(18, "").trim();
+        if (addr.isEmpty() && p.length() > 2) {
+            JSONArray addrLines = p.optJSONArray(2);
+            if (addrLines != null) {
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < addrLines.length(); i++) {
+                    appendSep(sb, addrLines.optString(i, ""));
+                }
+                addr = sb.toString();
+            }
+        }
+        // Strip redundant duplicate place name prefix from Google's p[18] full address
+        if (addr.startsWith(name + " ")) {
+            addr = addr.substring(name.length()).trim();
+        }
+
+        String cat = "";
+        JSONArray cats = (p.length() > 13) ? p.optJSONArray(13) : null;
+        if (cats != null && cats.length() > 0) {
+            cat = cats.optString(0, "").trim();
+        }
+
+        float rating = 0f;
+        int reviews = 0;
+        JSONArray ratArr = (p.length() > 4) ? p.optJSONArray(4) : null;
+        if (ratArr != null) {
+            double rVal = (ratArr.length() > 7) ? ratArr.optDouble(7, 0.0) : 0.0;
+            if (!Double.isNaN(rVal) && rVal > 0.0 && rVal <= 5.0) {
+                rating = (float) rVal;
+            }
+            if (ratArr.length() > 8) {
+                reviews = Math.max(0, ratArr.optInt(8, 0));
+            }
+        }
+
+        String phone = "";
+        if (p.length() > 178) {
+            JSONArray phWrap = p.optJSONArray(178);
+            if (phWrap != null && phWrap.length() > 0) {
+                JSONArray ph0 = phWrap.optJSONArray(0);
+                if (ph0 != null && ph0.length() > 0) {
+                    phone = ph0.optString(0, "").trim();
+                }
+            }
+        }
+
+        String hours = "";
+        if (p.length() > 34) {
+            JSONArray hWrap = p.optJSONArray(34);
+            if (hWrap != null && hWrap.length() > 4) {
+                JSONArray h4 = hWrap.optJSONArray(4);
+                if (h4 != null) {
+                    for (int i = 0; i < h4.length(); i++) {
+                        String cand = h4.optString(i, "").trim();
+                        if (!cand.isEmpty()) {
+                            hours = cand;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if (hours.isEmpty() && p.length() > 203) {
+            hours = findOpenStatusText(p.optJSONArray(203));
+        }
+
+        Location.distanceBetween(nearLat, nearLon, lat, lon, distBuf);
+        return new SearchResult(name, addr, cat, rating, reviews, phone, hours, lat, lon, distBuf[0], false);
+    }
+
+    private static String findOpenStatusText(JSONArray arr) {
+        if (arr == null) return "";
+        for (int i = 0; i < arr.length(); i++) {
+            Object el = arr.opt(i);
+            if (el instanceof String) {
+                String s = ((String) el).trim();
+                if (s.startsWith("เปิด") || s.startsWith("ปิด") || s.startsWith("Open") || s.startsWith("Closed")) {
+                    return s;
+                }
+            } else if (el instanceof JSONArray) {
+                String found = findOpenStatusText((JSONArray) el);
+                if (!found.isEmpty()) return found;
+            }
+        }
+        return "";
+    }
+
+    private void fetchArcGisResults(
+            String query, double nearLat, double nearLon, List<SearchResult> out) throws Exception {
+        String enc = URLEncoder.encode(query, "UTF-8");
+        String url = String.format(Locale.US,
+                "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates"
+                        + "?SingleLine=%s&location=%.6f,%.6f&langCode=th&maxLocations=6&outFields=PlaceName,Place_addr,Type,Phone&f=json",
+                enc, nearLon, nearLat);
+        String body = httpGetText(url, false);
+        if (body == null || body.isEmpty()) return;
+        JSONObject root = new JSONObject(body);
+        JSONArray cands = root.optJSONArray("candidates");
+        if (cands == null) return;
+        float[] buf = new float[1];
+        for (int i = 0; i < cands.length(); i++) {
+            JSONObject c = cands.optJSONObject(i);
+            if (c == null) continue;
+            JSONObject loc = c.optJSONObject("location");
+            if (loc == null) continue;
+            double lat = loc.optDouble("y", Double.NaN);
+            double lon = loc.optDouble("x", Double.NaN);
+            if (Double.isNaN(lat) || Double.isNaN(lon)) continue;
+            JSONObject attrs = c.optJSONObject("attributes");
+            String name = (attrs != null) ? attrs.optString("PlaceName", "").trim() : "";
+            if (name.isEmpty()) name = c.optString("address", "").trim();
+            if (name.isEmpty()) continue;
+            String addr = (attrs != null) ? attrs.optString("Place_addr", "").trim() : "";
+            if (addr.isEmpty()) addr = c.optString("address", "").trim();
+            String type = (attrs != null) ? attrs.optString("Type", "").trim() : "";
+            String phone = (attrs != null) ? attrs.optString("Phone", "").trim() : "";
+            if (isDuplicateNear(out, lat, lon)) continue;
+            Location.distanceBetween(nearLat, nearLon, lat, lon, buf);
+            out.add(new SearchResult(name, addr, type, 0f, 0, phone, "", lat, lon, buf[0], false));
+        }
+    }
 
     private void fetchPhotonResults(
             String query, double nearLat, double nearLon, List<SearchResult> out) throws Exception {
@@ -868,9 +1432,11 @@ public final class NativeRouteManager {
     }
 
     private static boolean isDuplicateNear(List<SearchResult> list, double lat, double lon) {
+        if (Double.isNaN(lat) || Double.isNaN(lon)) return false;
         float[] buf = new float[1];
         for (int i = 0; i < list.size(); i++) {
             SearchResult r = list.get(i);
+            if (r.isQuerySuggestion || Double.isNaN(r.lat) || Double.isNaN(r.lon)) continue;
             Location.distanceBetween(r.lat, r.lon, lat, lon, buf);
             if (buf[0] < 80f) return true;
         }
@@ -893,6 +1459,10 @@ public final class NativeRouteManager {
     }
 
     private String httpGetText(String urlStr) throws Exception {
+        return httpGetText(urlStr, false);
+    }
+
+    private String httpGetText(String urlStr, boolean useGoogleBrowserHeaders) throws Exception {
         HttpURLConnection conn = null;
         InputStream in = null;
         try {
@@ -901,16 +1471,17 @@ public final class NativeRouteManager {
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(READ_TIMEOUT_MS);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", USER_AGENT);
-            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("User-Agent", useGoogleBrowserHeaders ? GMAP_WEB_UA : USER_AGENT);
+            conn.setRequestProperty("Accept", "*/*");
+            conn.setRequestProperty("Accept-Language", "th-TH,th;q=0.9,en;q=0.8");
             if (conn.getResponseCode() != 200) return null;
             in = conn.getInputStream();
             ByteArrayOutputStream bos = new ByteArrayOutputStream(8192);
-            byte[] buf = new byte[4096];
+            byte[] buf = new byte[8192];
             int read;
             while ((read = in.read(buf)) != -1) {
                 bos.write(buf, 0, read);
-                if (bos.size() > 512 * 1024) break;
+                if (bos.size() > 768 * 1024) break;
             }
             return bos.toString("UTF-8");
         } finally {

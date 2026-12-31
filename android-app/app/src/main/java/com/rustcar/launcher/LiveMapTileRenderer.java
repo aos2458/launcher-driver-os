@@ -43,7 +43,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import javax.net.ssl.SSLException;
 
 /**
- * Built-in Real Google Maps 60 FPS Automotive 3D Engine (beta gmap 14).
+ * Built-in Real Google Maps 60 FPS Automotive 3D Engine (beta gmap 15).
  * - Automotive-Native HiDPI Tile Scale (`300-600px`, matching Android Auto / CarPlay proportions 1:1!)
  * - Always-Crisp Retina `scale=2` (512x512) Google Maps tiles forced to `RGB_565` (512 KB/tile = 2x RAM efficiency!)
  * - Unified High-Capacity `ramCache` (Z11..Z19, up to 112+ Retina tiles -> ZERO LRU thrashing at Z11-Z14!)
@@ -84,7 +84,7 @@ public final class LiveMapTileRenderer {
     private static final long ZOOM_HOLD_MAX_MS = 850L;
     private static final float TILE_FADE_MS = 150f;
     private static final String USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 11; DriveOS beta-gmap-14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
+            "Mozilla/5.0 (Linux; Android 11; DriveOS beta-gmap-15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
 
     private static final class TileEntry {
         final Bitmap bmp;

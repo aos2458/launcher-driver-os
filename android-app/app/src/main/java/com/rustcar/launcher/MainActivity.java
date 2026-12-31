@@ -49,6 +49,7 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
     private NativeRouteManager nativeRouteManager;
     private TrafficIncidentManager trafficIncidentManager;
     private android.app.Dialog activeMapSearchDialog;
+    private android.app.Dialog activePlaceDetailsDialog;
     private android.app.Dialog activeTrafficReportDialog;
     private WallpaperProfileManager.Profile wallpaperProfile;
     private int liveWallpaperResPreset = WallpaperProfileManager.RES_AUTO;
@@ -154,6 +155,7 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             }
         });
         launcherView.setNativeRouteManager(nativeRouteManager, this::openDestinationSearchDialog);
+        launcherView.setMapLongPressListener(this::openPlaceDetailsDialog);
         trafficIncidentManager = new TrafficIncidentManager(this, () -> {
             if (launcherView != null) {
                 launcherView.invalidate();
@@ -334,6 +336,7 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         dismissVideoProgressDialog();
         dismissVideoWarningDialog();
         dismissMapSearchDialog();
+        dismissPlaceDetailsDialog();
         dismissTrafficReportDialog();
         unregisterSystemReceivers();
         if (liveWallpaperHost != null) {
@@ -981,6 +984,70 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
     private void dismissMapSearchDialog() {
         android.app.Dialog d = activeMapSearchDialog;
         activeMapSearchDialog = null;
+        if (d != null) {
+            try { d.dismiss(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void openPlaceDetailsDialog(final double pinLat, final double pinLon, final int zoomInt) {
+        if (isFinishing() || isDestroyed() || nativeRouteManager == null || systemBridge == null) return;
+        dismissPlaceDetailsDialog();
+        final double curLat = systemBridge.getLastLat();
+        final double curLon = systemBridge.getLastLon();
+        activePlaceDetailsDialog = PlaceDetailsDialog.show(
+                this,
+                nativeRouteManager,
+                pinLat,
+                pinLon,
+                zoomInt,
+                curLat,
+                curLon,
+                new PlaceDetailsDialog.Callback() {
+                    @Override
+                    public void onNavigateToPlace(NativeRouteManager.PlaceDetails place) {
+                        if (place == null || nativeRouteManager == null || systemBridge == null) return;
+                        double fromLat = systemBridge.getLastLat();
+                        double fromLon = systemBridge.getLastLon();
+                        nativeRouteManager.navigateToPlace(
+                                fromLat, fromLon, place.lat, place.lon, place.name, place.address, true);
+                        if (liveMapTileRenderer != null) {
+                            liveMapTileRenderer.getPage3Camera().focusForNavigation(fromLat, fromLon, 15.5f);
+                            liveMapTileRenderer.getMiniCamera().focusForNavigation(fromLat, fromLon, 14.5f);
+                        }
+                        if (launcherView != null) {
+                            launcherView.kickAnimation();
+                            launcherView.invalidate();
+                        }
+                    }
+
+                    @Override
+                    public void onDialPhone(String phoneNumber) {
+                        if (phoneNumber == null || phoneNumber.trim().isEmpty()) return;
+                        try {
+                            String digits = phoneNumber.replaceAll("[^0-9+*#]", "");
+                            if (!digits.isEmpty()) {
+                                android.content.Intent dial = new android.content.Intent(
+                                        android.content.Intent.ACTION_DIAL,
+                                        android.net.Uri.parse("tel:" + digits));
+                                dial.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                                startActivity(dial);
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+
+                    @Override
+                    public void onOpenInExternalMap(NativeRouteManager.PlaceDetails place) {
+                        if (place == null || systemBridge == null) return;
+                        String mapPkg = (launcherView != null) ? launcherView.getConfiguredMapPackage() : "";
+                        systemBridge.launchMapAppWithDestination(
+                                MainActivity.this, mapPkg, null, place.lat, place.lon, place.name);
+                    }
+                });
+    }
+
+    private void dismissPlaceDetailsDialog() {
+        android.app.Dialog d = activePlaceDetailsDialog;
+        activePlaceDetailsDialog = null;
         if (d != null) {
             try { d.dismiss(); } catch (Throwable ignored) {}
         }
