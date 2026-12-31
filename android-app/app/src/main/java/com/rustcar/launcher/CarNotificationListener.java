@@ -226,28 +226,58 @@ public class CarNotificationListener extends NotificationListenerService {
      * Used as fallback when MediaMetadata omits raw Bitmap/URI artwork (common in Chrome, YouTube, JOOX, etc.).
      */
     public static Bitmap findNotificationArtwork(Context ctx, String targetPkg) {
+        return findNotificationArtwork(ctx, targetPkg, "");
+    }
+
+    /**
+     * Extracts album artwork / video thumbnail from an active notification posted by targetPkg.
+     * When expectedTitle is provided, prefers a notification matching that title so track switches
+     * NEVER latch onto the previous song's stale notification cover!
+     */
+    public static Bitmap findNotificationArtwork(Context ctx, String targetPkg, String expectedTitle) {
         CarNotificationListener inst = sInstance;
         if (inst == null || !sConnected || targetPkg == null || targetPkg.isEmpty()) {
             return null;
         }
+        String want = expectedTitle != null ? expectedTitle.trim() : "";
+        String wantLow = want.toLowerCase(Locale.US);
         try {
             StatusBarNotification[] list = inst.getActiveNotifications();
             if (list == null) return null;
-            Bitmap fallback = null;
+            Bitmap titleMatched = null;
+            Bitmap mediaFallback = null;
+            Bitmap anyFallback = null;
             for (StatusBarNotification sbn : list) {
                 if (sbn == null || !targetPkg.equals(sbn.getPackageName())) continue;
                 Notification n = sbn.getNotification();
                 if (n == null) continue;
-                Bitmap art = extractArtworkFromNotification(ctx, n);
+                Bitmap art = extractArtworkFromNotification(ctx, targetPkg, n);
                 if (art == null) continue;
-                if (isMediaNotification(n)) {
-                    return art;
+                boolean isMedia = isMediaNotification(n);
+                if (!wantLow.isEmpty() && n.extras != null) {
+                    String nTitle = firstNonEmpty(
+                            charSeqToString(n.extras.getCharSequence(Notification.EXTRA_TITLE)),
+                            charSeqToString(n.extras.getCharSequence(Notification.EXTRA_TITLE_BIG)));
+                    if (!nTitle.isEmpty()) {
+                        String nLow = nTitle.toLowerCase(Locale.US);
+                        if (nLow.equals(wantLow) || nLow.contains(wantLow) || wantLow.contains(nLow)) {
+                            titleMatched = art;
+                            if (isMedia) return art;
+                        } else if (isMedia) {
+                            // Explicitly belongs to a different/previous track title — skip stale cover
+                            continue;
+                        }
+                    }
                 }
-                if (fallback == null) {
-                    fallback = art;
+                if (isMedia && mediaFallback == null) {
+                    mediaFallback = art;
+                } else if (anyFallback == null) {
+                    anyFallback = art;
                 }
             }
-            return fallback;
+            if (titleMatched != null) return titleMatched;
+            if (mediaFallback != null) return mediaFallback;
+            return anyFallback;
         } catch (Throwable ignored) {
             return null;
         }
@@ -466,7 +496,7 @@ public class CarNotificationListener extends NotificationListenerService {
             return null;
         }
 
-        Bitmap art = extractArtworkFromNotification(ctx, n);
+        Bitmap art = extractArtworkFromNotification(ctx, pkg, n);
         return new MediaNotificationInfo(
                 pkg,
                 title,
@@ -608,7 +638,7 @@ public class CarNotificationListener extends NotificationListenerService {
     }
 
     @SuppressWarnings("deprecation")
-    private static Bitmap extractArtworkFromNotification(Context ctx, Notification n) {
+    private static Bitmap extractArtworkFromNotification(Context ctx, String sourcePkg, Notification n) {
         if (n == null) return null;
         Bundle ex = n.extras;
         if (ex != null) {
@@ -623,7 +653,7 @@ public class CarNotificationListener extends NotificationListenerService {
                 if (big instanceof Bitmap && !((Bitmap) big).isRecycled()) {
                     return (Bitmap) big;
                 } else if (big instanceof Icon && ctx != null) {
-                    Bitmap b = iconToBitmap(ctx, (Icon) big);
+                    Bitmap b = iconToBitmap(ctx, sourcePkg, (Icon) big);
                     if (b != null) return b;
                 }
             } catch (Throwable ignored) {}
@@ -632,7 +662,7 @@ public class CarNotificationListener extends NotificationListenerService {
                 if (lg instanceof Bitmap && !((Bitmap) lg).isRecycled()) {
                     return (Bitmap) lg;
                 } else if (lg instanceof Icon && ctx != null) {
-                    Bitmap b = iconToBitmap(ctx, (Icon) lg);
+                    Bitmap b = iconToBitmap(ctx, sourcePkg, (Icon) lg);
                     if (b != null) return b;
                 }
             } catch (Throwable ignored) {}
@@ -640,7 +670,7 @@ public class CarNotificationListener extends NotificationListenerService {
         try {
             Icon icon = n.getLargeIcon();
             if (icon != null && ctx != null) {
-                return iconToBitmap(ctx, icon);
+                return iconToBitmap(ctx, sourcePkg, icon);
             }
         } catch (Throwable ignored) {}
         return null;
@@ -819,9 +849,19 @@ public class CarNotificationListener extends NotificationListenerService {
         return -1;
     }
 
-    private static Bitmap iconToBitmap(Context ctx, Icon icon) {
+    private static Bitmap iconToBitmap(Context ctx, String sourcePkg, Icon icon) {
+        if (ctx == null || icon == null) return null;
         try {
-            Drawable d = icon.loadDrawable(ctx);
+            Drawable d = null;
+            try {
+                d = icon.loadDrawable(ctx);
+            } catch (Throwable ignored) {}
+            if (d == null && sourcePkg != null && !sourcePkg.isEmpty()) {
+                try {
+                    Context pkgCtx = ctx.createPackageContext(sourcePkg, Context.CONTEXT_IGNORE_SECURITY);
+                    d = icon.loadDrawable(pkgCtx);
+                } catch (Throwable ignored) {}
+            }
             if (d == null) return null;
             if (d instanceof BitmapDrawable) {
                 Bitmap b = ((BitmapDrawable) d).getBitmap();

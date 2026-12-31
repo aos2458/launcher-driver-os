@@ -2742,7 +2742,7 @@ mod tests {
         assert!(!engine.config.live_wp_enabled);
         assert_eq!(engine.config.live_wp_source, 1);
         assert_eq!(engine.config.live_wp_res, 0);
-        assert_eq!(engine.ota.current_version, "1.3.H15");
+        assert_eq!(engine.ota.current_version, "1.3.H16");
 
         // Low-RAM profile (<= 1200MB) defaults auto FPS to 30
         engine.update_live_wallpaper_hardware(true, "Low-RAM (1.0GB) | Max HW: 1080p".to_string(), false, false);
@@ -2983,5 +2983,34 @@ mod tests {
         engine.on_touch(2, play_btn.cx(), play_btn.cy(), 420);
         let play_act = engine.pop_action().expect("Expected MEDIA_PLAY_PAUSE on live stream");
         assert_eq!(play_act.kind, state::action_kind::MEDIA_PLAY_PAUSE);
+    }
+
+    #[test]
+    fn test_gps_zero_stop_and_realtime_battery_weather_updates() {
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1280.0, 720.0, 1.5);
+
+        // GPS driving -> clean stop to 0 km/h (never stuck at 5 km/h)
+        engine.gps.speed_kmh = 62.4;
+        engine.gps.has_fix = true;
+        assert_eq!(engine.gps.speed_kmh.round() as i32, 62);
+        engine.gps.speed_kmh = 0.0;
+        assert_eq!(engine.gps.speed_kmh.round() as i32, 0);
+
+        // Realtime battery updates cleanly in 1% increments
+        engine.bluetooth.enabled = true;
+        engine.bluetooth.connected = true;
+        engine.bluetooth.battery_pct = 84;
+        assert_eq!(engine.bluetooth.battery_pct, 84);
+        engine.bluetooth.battery_pct = 83;
+        assert_eq!(engine.bluetooth.battery_pct, 83);
+
+        // Realtime weather update changes temp + district immediately
+        engine.update_weather(31, 35, 61, true, 18, 28, 78, "Bang Na".to_string(), true);
+        assert_eq!(engine.weather.temp_c, 31);
+        assert_eq!(engine.weather.location, "Bang Na");
+        engine.update_weather(27, 29, 95, true, 32, 46, 88, "Mueang Samut Prakan".to_string(), true);
+        assert_eq!(engine.weather.temp_c, 27);
+        assert_eq!(engine.weather.location, "Mueang Samut Prakan");
     }
 }

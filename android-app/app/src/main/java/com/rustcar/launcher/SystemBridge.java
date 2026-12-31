@@ -317,11 +317,31 @@ public final class SystemBridge {
     private volatile String currentArtKey = "";
     private volatile boolean currentArtIsReal = false;
     private volatile long currentArtRequestId = 0L;
+    private volatile String currentArtRetryKey = "";
+    private volatile int currentArtRetryCount = 0;
+
+    // Track-change & seek-grace state so streaming progress bar NEVER drifts or sticks at track end!
+    private volatile String currentMediaTrackKey = "";
+    private volatile long currentTrackStartElapsedMs = 0L;
+    private volatile String lastSeekTrackKey = "";
+    private volatile long lastSeekTargetMs = -1L;
+    private volatile long lastSeekElapsedMs = 0L;
+    private static final long SEEK_GRACE_WINDOW_MS = 2_200L;
+    private static final long MEDIA_TICK_INTERVAL_MS = 500L;
 
     private final Runnable mediaRefreshDebouncedRunnable = new Runnable() {
         @Override
         public void run() {
             refreshMediaController();
+        }
+    };
+
+    private final Runnable artRetryRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!isResumed || displayBlackout || currentArtIsReal) return;
+            if (displayedMediaSource == MEDIA_SRC_NONE) return;
+            pushCurrentMediaState();
         }
     };
 
@@ -358,9 +378,12 @@ public final class SystemBridge {
             String album = firstNonEmpty(
                     safeStr(intent.getStringExtra("album")),
                     safeStr(intent.getStringExtra("ALBUM_NAME")));
+            boolean bcTrackChanged = !track.isEmpty() && !track.equals(bcTitle);
             if (!track.isEmpty()) bcTitle = track;
             if (!artist.isEmpty()) bcArtist = artist;
+            else if (bcTrackChanged) bcArtist = "";
             if (!album.isEmpty()) bcAlbum = album;
+            else if (bcTrackChanged) bcAlbum = "";
             if (intent.hasExtra("playing")) {
                 bcPlaying = intent.getBooleanExtra("playing", bcPlaying);
             } else if (intent.hasExtra("isplaying")) {
@@ -373,10 +396,14 @@ public final class SystemBridge {
             long dur = intent.getLongExtra("duration", 0L);
             if (dur <= 0L) dur = intent.getIntExtra("duration", 0);
             if (dur > 0L && dur <= MAX_VALID_MEDIA_DURATION_MS) bcDurationMs = dur;
+            else if (bcTrackChanged) bcDurationMs = 0L;
             long pos = intent.getLongExtra("position", -1L);
             if (pos < 0L) pos = intent.getIntExtra("position", -1);
             if (pos >= 0L) {
                 bcPositionMs = pos;
+                bcUpdateElapsedMs = SystemClock.elapsedRealtime();
+            } else if (bcTrackChanged) {
+                bcPositionMs = 0L;
                 bcUpdateElapsedMs = SystemClock.elapsedRealtime();
             }
             String extraPkg = firstNonEmpty(
@@ -412,35 +439,85 @@ public final class SystemBridge {
         }
     };
 
-    // Lightweight 1-second progress ticker active ONLY while a track is playing on foreground screen
+    // Lightweight 500ms progress ticker active ONLY while a track is playing on foreground screen
     private final Runnable mediaProgressTicker = new Runnable() {
         @Override
         public void run() {
-            if (!isResumed) return;
+            if (!isResumed || displayBlackout) return;
             if (pushProgressOnlyIfPlaying()) {
-                mainHandler.postDelayed(this, 1000L);
+                mainHandler.postDelayed(this, MEDIA_TICK_INTERVAL_MS);
             }
         }
     };
 
-    // GPS & Automotive Power-Aware Weather Sync
-    // Syncs on startup / ACC ON / Screen ON + every 50 minutes (within 45-60 min target),
+    // Lightweight foreground realtime telemetry ticker (Battery % + Signal live sync; 0% CPU when paused/off)
+    private static final long LIVE_TELEMETRY_TICK_STD_MS = 5_000L;
+    private static final long LIVE_TELEMETRY_TICK_CAR_MS = 8_000L;
+    private final Runnable liveTelemetryTicker = new Runnable() {
+        @Override
+        public void run() {
+            if (!isResumed || displayBlackout || !isDeviceScreenInteractive()) return;
+            if (!EditionConfig.IS_CAR_STEREO) {
+                if (localTelemetry != null) {
+                    bgExec.execute(() -> {
+                        if (localTelemetry.refreshNow()) {
+                            refreshBluetoothAsync();
+                        }
+                    });
+                }
+            } else {
+                refreshBluetoothAsync();
+            }
+            mainHandler.postDelayed(this, EditionConfig.IS_CAR_STEREO
+                    ? LIVE_TELEMETRY_TICK_CAR_MS : LIVE_TELEMETRY_TICK_STD_MS);
+        }
+    };
+
+    // Realtime GPS & Automotive Power-Aware Weather Sync
+    // Updates every 5 minutes OR whenever vehicle moves >= 2 km while screen is ON,
     // and STOPS immediately on ACC OFF / Screen OFF / Shutdown / Display Blackout.
-    private static final long WEATHER_SYNC_INTERVAL_MS = 50L * 60L * 1000L;
-    private static final long WEATHER_WAKE_DEBOUNCE_MS = 60L * 1000L;
-    private static final long WEATHER_RETRY_COOLDOWN_MS = 60L * 1000L;
+    private static final long WEATHER_SYNC_INTERVAL_MS = 5L * 60L * 1000L;
+    private static final long WEATHER_WAKE_DEBOUNCE_MS = 15L * 1000L;
+    private static final long WEATHER_RETRY_COOLDOWN_MS = 15L * 1000L;
+    private static final long WEATHER_DISTANCE_MIN_GAP_MS = 45L * 1000L;
+    private static final float WEATHER_DISTANCE_TRIGGER_M = 2_000f;
+    private static final long GPS_ZERO_WATCHDOG_MS = 3_000L;
     private LocationManager locationManager;
     private double lastLat = 13.7563; // Default Bangkok fallback if GPS + IP-Geo both unavailable
     private double lastLon = 100.5018;
+    private volatile double lastWeatherLat = Double.NaN;
+    private volatile double lastWeatherLon = Double.NaN;
+    private final float[] weatherDistBuf = new float[1];
+    private final float[] gpsMoveDistBuf = new float[1];
     private volatile boolean hasGpsCoords = false;
     private volatile boolean hasIpGeoCoords = false;
     private volatile String ipGeoCity = "";
+    private volatile long lastGpsFixElapsedMs = 0L;
+    private volatile double prevGpsSpeedLat = Double.NaN;
+    private volatile double prevGpsSpeedLon = Double.NaN;
+    private volatile long prevGpsSpeedFixMs = 0L;
+    private volatile float smoothedGpsSpeedKmh = 0f;
+    private volatile float lastGpsBearing = 0f;
+    private volatile int gpsLowDisplacementStreak = 0;
     private volatile boolean weatherSyncedOnce = false;
     private volatile boolean weatherOfflineToastShown = false;
     private volatile boolean weatherFetchedWithRealGps = false;
     private volatile boolean weatherSyncAllowed = true;
     private volatile boolean displayBlackout = false;
     private volatile boolean powerReceiverRegistered = false;
+
+    private final Runnable gpsSpeedZeroWatchdogRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (smoothedGpsSpeedKmh > 0f) {
+                smoothedGpsSpeedKmh = 0f;
+                gpsLowDisplacementStreak = 0;
+                String coords = String.format(Locale.US, "%.4f, %.4f", lastLat, lastLon);
+                NativeBridge.nativeUpdateGps(0f, lastGpsBearing, hasGpsCoords, coords);
+                listener.onSystemStateUpdated();
+            }
+        }
+    };
     private static final long ACC_WAKE_GUARD_WINDOW_MS = 16_000L;
     private static final long ACC_WAKE_GUARD_TICK_MS = 700L;
     private static final int ACC_WAKE_MAX_ATTEMPTS = 12;
@@ -597,33 +674,161 @@ public final class SystemBridge {
         }
     };
 
-    private final LocationListener locationListener = new LocationListener() {
+    /**
+     * Authoritative GPS hardware speedometer listener (minDistance = 0f so stopped vehicles ALWAYS
+     * receive zero-speed fixes!). Filters Doppler drift, checks speed accuracy & physical movement
+     * at low speeds (< 7.5 km/h), and snaps cleanly to 0 km/h with a 3s silence watchdog.
+     */
+    private final LocationListener gpsLocationListener = new LocationListener() {
         @Override
         public void onLocationChanged(Location loc) {
             if (loc == null) return;
+            long nowMono = SystemClock.elapsedRealtime();
+
+            // Reject stale cached fixes (> 5s old) from corrupting live speed
+            long fixAgeMs = 0L;
+            try {
+                long fixNs = loc.getElapsedRealtimeNanos();
+                if (fixNs > 0L) {
+                    fixAgeMs = Math.max(0L, (SystemClock.elapsedRealtimeNanos() - fixNs) / 1_000_000L);
+                }
+            } catch (Throwable ignored) {}
+
+            double lat = loc.getLatitude();
+            double lon = loc.getLongitude();
+            lastLat = lat;
+            lastLon = lon;
+            hasGpsCoords = true;
+            lastGpsFixElapsedMs = nowMono;
+
+            float accuracy = loc.hasAccuracy() ? loc.getAccuracy() : 15f;
+            float bearing = loc.hasBearing() ? loc.getBearing() : lastGpsBearing;
+            if (loc.hasBearing()) lastGpsBearing = bearing;
+
+            if (fixAgeMs <= 5_000L && accuracy <= 50f) {
+                float rawKmh = loc.hasSpeed() ? (loc.getSpeed() * 3.6f) : -1f;
+
+                // Measure real physical displacement speed since last fresh GPS fix
+                float dispKmh = -1f;
+                long dtMs = nowMono - prevGpsSpeedFixMs;
+                if (!Double.isNaN(prevGpsSpeedLat) && dtMs >= 400L && dtMs <= 5_000L) {
+                    Location.distanceBetween(prevGpsSpeedLat, prevGpsSpeedLon, lat, lon, gpsMoveDistBuf);
+                    float distM = Math.max(0f, gpsMoveDistBuf[0]);
+                    dispKmh = (distM / (dtMs / 1000f)) * 3.6f;
+                    if (rawKmh < 0f) {
+                        rawKmh = (distM > Math.max(accuracy * 0.75f, 3.5f)) ? dispKmh : 0f;
+                    }
+                } else if (rawKmh < 0f) {
+                    rawKmh = 0f;
+                }
+                prevGpsSpeedLat = lat;
+                prevGpsSpeedLon = lon;
+                prevGpsSpeedFixMs = nowMono;
+
+                // 1. Stationary Doppler jitter clamp (< 2.5 km/h always 0)
+                if (rawKmh < 2.5f) {
+                    rawKmh = 0f;
+                }
+
+                // 2. API 26+ speed-accuracy error-bar check: if speed < 85% of GPS speed error while < 7 km/h -> parked!
+                if (rawKmh > 0f && rawKmh < 7.0f && Build.VERSION.SDK_INT >= 26) {
+                    try {
+                        if (loc.hasSpeedAccuracy()) {
+                            float accMps = loc.getSpeedAccuracyMetersPerSecond();
+                            if (accMps > 0f && loc.getSpeed() < accMps * 0.85f) {
+                                rawKmh = 0f;
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                }
+
+                // 3. Low-speed displacement cross-check: kills persistent 3-5 km/h parked multipath creep!
+                if (rawKmh > 0f && rawKmh < 7.5f && dispKmh >= 0f && dispKmh < 2.0f) {
+                    gpsLowDisplacementStreak++;
+                    if (gpsLowDisplacementStreak >= 2 || rawKmh < 4.0f) {
+                        rawKmh = 0f;
+                    }
+                } else if (rawKmh >= 7.5f || (dispKmh >= 3.0f)) {
+                    gpsLowDisplacementStreak = 0;
+                }
+
+                // 4. Reject impossible GPS glitch spikes
+                boolean impossibleSpike = (rawKmh > 260f)
+                        || (accuracy > 25f && smoothedGpsSpeedKmh < 5f && rawKmh > 60f);
+                if (!impossibleSpike) {
+                    if (rawKmh <= 0f) {
+                        // Instant drop to 0 km/h when stopped (zero EMA tail sticking at 5!)
+                        smoothedGpsSpeedKmh = 0f;
+                        gpsLowDisplacementStreak = 0;
+                    } else if (smoothedGpsSpeedKmh <= 0.5f || Math.abs(rawKmh - smoothedGpsSpeedKmh) > 15f) {
+                        smoothedGpsSpeedKmh = rawKmh;
+                    } else {
+                        smoothedGpsSpeedKmh = smoothedGpsSpeedKmh * 0.35f + rawKmh * 0.65f;
+                        if (smoothedGpsSpeedKmh < 2.0f) smoothedGpsSpeedKmh = 0f;
+                    }
+                }
+
+                mainHandler.removeCallbacks(gpsSpeedZeroWatchdogRunnable);
+                if (smoothedGpsSpeedKmh > 0f) {
+                    mainHandler.postDelayed(gpsSpeedZeroWatchdogRunnable, GPS_ZERO_WATCHDOG_MS);
+                }
+            }
+
+            String coords = String.format(Locale.US, "%.4f, %.4f", lastLat, lastLon);
+            NativeBridge.nativeUpdateGps(smoothedGpsSpeedKmh, lastGpsBearing, true, coords);
+            listener.onSystemStateUpdated();
+            maybeRefreshRealtimeWeatherFromLocation();
+        }
+
+        @Override public void onStatusChanged(String provider, int status, Bundle extras) {}
+        @Override public void onProviderEnabled(String provider) {}
+        @Override public void onProviderDisabled(String provider) {
+            smoothedGpsSpeedKmh = 0f;
+            mainHandler.removeCallbacks(gpsSpeedZeroWatchdogRunnable);
+            String coords = String.format(Locale.US, "%.4f, %.4f", lastLat, lastLon);
+            NativeBridge.nativeUpdateGps(0f, lastGpsBearing, false, coords);
+            listener.onSystemStateUpdated();
+        }
+    };
+
+    /**
+     * Coarse Network/Passive location listener used ONLY for weather/city positioning when
+     * hardware GPS has no recent fix — NEVER contaminates live speedometer speed!
+     */
+    private final LocationListener networkLocationListener = new LocationListener() {
+        @Override
+        public void onLocationChanged(Location loc) {
+            if (loc == null) return;
+            long nowMono = SystemClock.elapsedRealtime();
+            if (hasGpsCoords && (nowMono - lastGpsFixElapsedMs) < 20_000L) {
+                return; // Hardware GPS is live and far more accurate
+            }
             lastLat = loc.getLatitude();
             lastLon = loc.getLongitude();
             hasGpsCoords = true;
-            float speedKmh = loc.hasSpeed() ? (loc.getSpeed() * 3.6f) : 0f;
-            if (speedKmh < 1.2f) speedKmh = 0f; // Filter GPS drift when parked
-            float bearing = loc.hasBearing() ? loc.getBearing() : 0f;
-            String coords = String.format(Locale.US, "%.4f, %.4f", lastLat, lastLon);
-            NativeBridge.nativeUpdateGps(speedKmh, bearing, true, coords);
-            listener.onSystemStateUpdated();
-            if (weatherSyncAllowed && !displayBlackout && isDeviceScreenInteractive()) {
-                long elapsed = System.currentTimeMillis() - lastWeatherFetchMs;
-                if (!weatherFetchedWithRealGps || elapsed >= WEATHER_SYNC_INTERVAL_MS) {
-                    boolean upgradeGpsOnce = weatherSyncedOnce && !weatherFetchedWithRealGps;
-                    refreshWeatherAsync(upgradeGpsOnce, false);
-                    scheduleNextWeatherSync();
-                }
-            }
+            maybeRefreshRealtimeWeatherFromLocation();
         }
 
         @Override public void onStatusChanged(String provider, int status, Bundle extras) {}
         @Override public void onProviderEnabled(String provider) {}
         @Override public void onProviderDisabled(String provider) {}
     };
+
+    private void maybeRefreshRealtimeWeatherFromLocation() {
+        if (!weatherSyncAllowed || displayBlackout || !isDeviceScreenInteractive()) return;
+        long elapsed = System.currentTimeMillis() - lastWeatherFetchMs;
+        boolean movedFar = false;
+        if (!Double.isNaN(lastWeatherLat) && !Double.isNaN(lastWeatherLon)) {
+            Location.distanceBetween(lastWeatherLat, lastWeatherLon, lastLat, lastLon, weatherDistBuf);
+            movedFar = (weatherDistBuf[0] >= WEATHER_DISTANCE_TRIGGER_M)
+                    && (elapsed >= WEATHER_DISTANCE_MIN_GAP_MS);
+        }
+        if (!weatherFetchedWithRealGps || elapsed >= WEATHER_SYNC_INTERVAL_MS || movedFar) {
+            boolean forceUpgrade = (weatherSyncedOnce && !weatherFetchedWithRealGps) || movedFar;
+            refreshWeatherAsync(forceUpgrade, false);
+            scheduleNextWeatherSync();
+        }
+    }
 
     // Real Bluetooth Connected Device Telemetry (Battery % + HFP Cellular / BLE RSSI Signal)
     private static final String ACTION_BT_BATTERY_CHANGED = "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED";
@@ -637,8 +842,31 @@ public final class SystemBridge {
     private static final UUID UUID_BATTERY_LEVEL_CHAR = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb");
 
     private final ConcurrentHashMap<String, Integer> btBatteryByAddr = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Boolean> btBatteryExactByAddr = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Long> btBatteryUpdatedMsByAddr = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Integer> btHfpSignalByAddr = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Integer> btRssiSignalByAddr = new ConcurrentHashMap<>();
+
+    private void recordBtBattery(String addr, int pct, boolean exact1Pct) {
+        if (addr == null || addr.isEmpty() || pct < 0 || pct > 100) return;
+        long now = SystemClock.elapsedRealtime();
+        Boolean prevExact = btBatteryExactByAddr.get(addr);
+        Long prevMs = btBatteryUpdatedMsByAddr.get(addr);
+        // Never overwrite a fresh (< 90s) exact 1% battery reading with a coarse 20%-step HFP reading!
+        if (!exact1Pct && Boolean.TRUE.equals(prevExact) && prevMs != null && (now - prevMs) < 90_000L) {
+            return;
+        }
+        btBatteryByAddr.put(addr, pct);
+        btBatteryExactByAddr.put(addr, exact1Pct);
+        btBatteryUpdatedMsByAddr.put(addr, now);
+    }
+
+    private void clearBtBatteryForAddr(String addr) {
+        if (addr == null || addr.isEmpty()) return;
+        btBatteryByAddr.remove(addr);
+        btBatteryExactByAddr.remove(addr);
+        btBatteryUpdatedMsByAddr.remove(addr);
+    }
     private static final long BT_CONNECTED_BANNER_MS = 1500L;
     private volatile boolean btTelemetryReceiverRegistered = false;
     private volatile boolean lastBtConnected = false;
@@ -693,15 +921,17 @@ public final class SystemBridge {
             if (ACTION_BT_BATTERY_CHANGED.equals(act)) {
                 int lvl = intent.getIntExtra(EXTRA_BT_BATTERY_LEVEL, -1);
                 if (!addr.isEmpty()) {
-                    if (lvl >= 0 && lvl <= 100) btBatteryByAddr.put(addr, lvl);
-                    else btBatteryByAddr.remove(addr);
+                    if (lvl >= 0 && lvl <= 100) recordBtBattery(addr, lvl, true);
+                    else clearBtBatteryForAddr(addr);
                 }
                 refreshBluetoothAsync();
             } else if (BluetoothHeadset.ACTION_VENDOR_SPECIFIC_HEADSET_EVENT.equals(act)) {
                 boolean updated = false;
                 int parsedBat = parseVendorHeadsetBattery(intent);
                 if (parsedBat >= 0 && !addr.isEmpty()) {
-                    btBatteryByAddr.put(addr, parsedBat);
+                    String cmd = safeStr(intent.getStringExtra(BluetoothHeadset.EXTRA_VENDOR_SPECIFIC_HEADSET_EVENT_CMD));
+                    boolean exact = "+BIEV".equalsIgnoreCase(cmd);
+                    recordBtBattery(addr, parsedBat, exact);
                     updated = true;
                 }
                 int parsedSig = parseVendorHeadsetSignal(intent);
@@ -717,10 +947,10 @@ public final class SystemBridge {
                 if (intent.hasExtra(EXTRA_HFP_CLIENT_BATTERY)) {
                     int bLvl = intent.getIntExtra(EXTRA_HFP_CLIENT_BATTERY, -1);
                     if (bLvl >= 0 && bLvl <= 5 && !addr.isEmpty()) {
-                        btBatteryByAddr.put(addr, bLvl * 20);
+                        recordBtBattery(addr, bLvl * 20, false);
                         updated = true;
                     } else if (bLvl > 5 && bLvl <= 100 && !addr.isEmpty()) {
-                        btBatteryByAddr.put(addr, bLvl);
+                        recordBtBattery(addr, bLvl, true);
                         updated = true;
                     }
                 }
@@ -770,7 +1000,7 @@ public final class SystemBridge {
                     lastStandardBtName = "";
                 }
                 if (!addr.isEmpty()) {
-                    btBatteryByAddr.remove(addr);
+                    clearBtBatteryForAddr(addr);
                     btHfpSignalByAddr.remove(addr);
                     btRssiSignalByAddr.remove(addr);
                     if (addr.equals(lastGattProbeAddr)) {
@@ -808,7 +1038,7 @@ public final class SystemBridge {
                             lastStandardBtName = "";
                         }
                         if (!addr.isEmpty()) {
-                            btBatteryByAddr.remove(addr);
+                            clearBtBatteryForAddr(addr);
                             btHfpSignalByAddr.remove(addr);
                             btRssiSignalByAddr.remove(addr);
                         }
@@ -1224,9 +1454,18 @@ public final class SystemBridge {
         callAudioRecovery.onLauncherResumed(phoneLinkFgFlag);
         startLocationUpdates();
         startWeatherSync(true);
+        scheduleLiveTelemetryTicker();
         syncVolumeToRust(false);
         otaUpdater.pushCurrentState();
         scheduleOtaAutoCheck(1_500L);
+    }
+
+    private void scheduleLiveTelemetryTicker() {
+        mainHandler.removeCallbacks(liveTelemetryTicker);
+        if (isResumed && !displayBlackout && isDeviceScreenInteractive()) {
+            mainHandler.postDelayed(liveTelemetryTicker, EditionConfig.IS_CAR_STEREO
+                    ? LIVE_TELEMETRY_TICK_CAR_MS : LIVE_TELEMETRY_TICK_STD_MS);
+        }
     }
 
     public void resume() {
@@ -1266,6 +1505,7 @@ public final class SystemBridge {
             weatherSyncAllowed = true;
             startLocationUpdates();
             scheduleNextWeatherSync();
+            scheduleLiveTelemetryTicker();
             if (!weatherSyncedOnce
                     || lastWeatherFetchMs == 0L
                     || (System.currentTimeMillis() - lastWeatherFetchMs) >= WEATHER_SYNC_INTERVAL_MS) {
@@ -1319,6 +1559,8 @@ public final class SystemBridge {
     public void pause() {
         isResumed = false;
         mainHandler.removeCallbacks(mediaProgressTicker);
+        mainHandler.removeCallbacks(artRetryRunnable);
+        mainHandler.removeCallbacks(liveTelemetryTicker);
         mainHandler.removeCallbacks(otaAutoCheckRunnable);
         mainHandler.removeCallbacks(carBtKeepaliveRunnable);
         closeActiveBtGatt();
@@ -1397,6 +1639,9 @@ public final class SystemBridge {
         displayBlackout = blackout;
         if (blackout) {
             mainHandler.removeCallbacks(mediaProgressTicker);
+            mainHandler.removeCallbacks(artRetryRunnable);
+            mainHandler.removeCallbacks(liveTelemetryTicker);
+            mainHandler.removeCallbacks(gpsSpeedZeroWatchdogRunnable);
             mainHandler.removeCallbacks(otaAutoCheckRunnable);
             mainHandler.removeCallbacks(carBtKeepaliveRunnable);
             closeActiveBtGatt();
@@ -1414,6 +1659,7 @@ public final class SystemBridge {
             weatherSyncAllowed = true;
             startLocationUpdates();
             scheduleNextWeatherSync();
+            scheduleLiveTelemetryTicker();
             if (!weatherSyncedOnce
                     || lastWeatherFetchMs == 0L
                     || (System.currentTimeMillis() - lastWeatherFetchMs) >= WEATHER_SYNC_INTERVAL_MS) {
@@ -1430,6 +1676,9 @@ public final class SystemBridge {
         isResumed = false;
         accWakeGuardUntilMs = 0L;
         mainHandler.removeCallbacks(mediaProgressTicker);
+        mainHandler.removeCallbacks(artRetryRunnable);
+        mainHandler.removeCallbacks(liveTelemetryTicker);
+        mainHandler.removeCallbacks(gpsSpeedZeroWatchdogRunnable);
         mainHandler.removeCallbacks(mediaRefreshDebouncedRunnable);
         mainHandler.removeCallbacks(delayedAppsRefreshRunnable);
         mainHandler.removeCallbacks(returnToHomeIfGuardedRunnable);
@@ -3239,7 +3488,16 @@ public final class SystemBridge {
             activeMediaNotification = mcNotif;
             updateCarLocalPlayingFlag(mcPlaying && !isOemBluetoothPackage(pkg));
 
-            long livePosMs = computeLivePositionMs(ps, duration);
+            String trackKey = pkg + "|" + title + "|" + duration;
+            if (!trackKey.equals(currentMediaTrackKey)) {
+                currentMediaTrackKey = trackKey;
+                currentTrackStartElapsedMs = SystemClock.elapsedRealtime();
+                if (!trackKey.equals(lastSeekTrackKey)) {
+                    lastSeekTargetMs = -1L;
+                }
+            }
+
+            long livePosMs = computeLivePositionMs(ps, duration, trackKey);
             float progress = duration > 0L
                     ? Math.max(0f, Math.min(1f, (float) livePosMs / (float) duration))
                     : 0f;
@@ -3253,7 +3511,7 @@ public final class SystemBridge {
             listener.onSystemStateUpdated();
 
             if (isResumed && isStateStrictlyPlaying(ps) && duration > 0L) {
-                mainHandler.postDelayed(mediaProgressTicker, 1000L);
+                mainHandler.postDelayed(mediaProgressTicker, MEDIA_TICK_INTERVAL_MS);
             }
             return;
         }
@@ -3315,7 +3573,7 @@ public final class SystemBridge {
             }
             listener.onSystemStateUpdated();
             if (isResumed && playing && dur > 0L) {
-                mainHandler.postDelayed(mediaProgressTicker, 1000L);
+                mainHandler.postDelayed(mediaProgressTicker, MEDIA_TICK_INTERVAL_MS);
             }
             return;
         }
@@ -3342,7 +3600,7 @@ public final class SystemBridge {
             resolveAlbumArtAsync(bcPackage, bcTitle, null, null, null);
             listener.onSystemStateUpdated();
             if (isResumed && playing && dur > 0L) {
-                mainHandler.postDelayed(mediaProgressTicker, 1000L);
+                mainHandler.postDelayed(mediaProgressTicker, MEDIA_TICK_INTERVAL_MS);
             }
             return;
         }
@@ -3459,7 +3717,13 @@ public final class SystemBridge {
                         && !appLbl.equalsIgnoreCase(title) && !appLbl.equalsIgnoreCase(artist)) {
                     album = appLbl;
                 }
-                long livePosMs = computeLivePositionMs(ps, duration);
+                String trackKey = pkg + "|" + title + "|" + duration;
+                if (!trackKey.equals(currentMediaTrackKey)) {
+                    // Track changed while ticking -> run full media+artwork refresh immediately!
+                    pushCurrentMediaState();
+                    return false;
+                }
+                long livePosMs = computeLivePositionMs(ps, duration, trackKey);
                 float progress = Math.max(0f, Math.min(1f, (float) livePosMs / (float) duration));
                 NativeBridge.nativeUpdateMedia(title, artist, album, pkg, true, progress, livePosMs, duration);
                 listener.onSystemStateUpdated();
@@ -3531,11 +3795,19 @@ public final class SystemBridge {
         }
 
         final String key = safeStr(pkg) + "|" + safeStr(title) + "|" + artUri;
+        final String trackIdentity = safeStr(pkg) + "|" + safeStr(title);
+        if (!trackIdentity.equals(currentArtRetryKey)) {
+            currentArtRetryKey = trackIdentity;
+            currentArtRetryCount = 0;
+            mainHandler.removeCallbacks(artRetryRunnable);
+        }
+
         if (directBmp != null && !directBmp.isRecycled()) {
             Bitmap sq = cropSquareBitmap(directBmp, 320);
             if (sq != null) {
                 currentArtKey = key;
                 currentArtIsReal = true;
+                mainHandler.removeCallbacks(artRetryRunnable);
                 albumArtCache.put(key, sq);
                 listener.onAlbumArtUpdated(sq);
                 return;
@@ -3546,19 +3818,9 @@ public final class SystemBridge {
         if (cached != null && !cached.isRecycled()) {
             currentArtKey = key;
             currentArtIsReal = true;
+            mainHandler.removeCallbacks(artRetryRunnable);
             listener.onAlbumArtUpdated(cached);
             return;
-        }
-
-        if (notifArt != null && !notifArt.isRecycled() && artUri.isEmpty()) {
-            Bitmap sq = cropSquareBitmap(notifArt, 320);
-            if (sq != null) {
-                currentArtKey = key;
-                currentArtIsReal = true;
-                albumArtCache.put(key, sq);
-                listener.onAlbumArtUpdated(sq);
-                return;
-            }
         }
 
         // Only short-circuit when real cover art / thumbnail is already displayed for this key;
@@ -3577,19 +3839,20 @@ public final class SystemBridge {
                 loaded = loadArtworkFromUri(finalArtUri, 320);
                 if (loaded != null) isReal = true;
             }
-            if (loaded == null && notifArt != null && !notifArt.isRecycled()) {
-                loaded = cropSquareBitmap(notifArt, 320);
-                if (loaded != null) isReal = true;
-            }
             if (loaded == null && pkg != null && !pkg.isEmpty()) {
-                Bitmap nArt = CarNotificationListener.findNotificationArtwork(appCtx, pkg);
+                // Title-matched notification artwork avoids latching onto the previous song's cover!
+                Bitmap nArt = CarNotificationListener.findNotificationArtwork(appCtx, pkg, title);
                 if (nArt != null && !nArt.isRecycled()) {
                     loaded = cropSquareBitmap(nArt, 320);
                     if (loaded != null) isReal = true;
                 }
             }
+            if (loaded == null && notifArt != null && !notifArt.isRecycled()) {
+                loaded = cropSquareBitmap(notifArt, 320);
+                if (loaded != null) isReal = true;
+            }
             if (loaded == null && pkg != null && !pkg.isEmpty()) {
-                // Clean app-icon fallback when a background video/radio app exposes zero artwork
+                // Clean app-icon fallback while real streaming art is still loading
                 loaded = renderFallbackAppIconArt(pkg, 320);
                 isReal = false;
             }
@@ -3601,10 +3864,21 @@ public final class SystemBridge {
                 if (finalBmp != null && !finalBmp.isRecycled()) {
                     if (finalIsReal) {
                         albumArtCache.put(key, finalBmp);
+                        mainHandler.removeCallbacks(artRetryRunnable);
                     }
                     listener.onAlbumArtUpdated(finalBmp);
                 } else {
                     listener.onAlbumArtUpdated(null);
+                }
+                // Streaming apps (Spotify, YouTube Music, Apple Music, JOOX, Chrome) frequently populate
+                // MediaMetadata artwork / notification cover 300-2000ms AFTER track title changes!
+                // Schedule up to 2 lightweight retries so real album art ALWAYS lands reliably.
+                if (!finalIsReal && isResumed && !displayBlackout
+                        && trackIdentity.equals(currentArtRetryKey) && currentArtRetryCount < 2) {
+                    currentArtRetryCount++;
+                    long delayMs = (currentArtRetryCount == 1) ? 900L : 2_200L;
+                    mainHandler.removeCallbacks(artRetryRunnable);
+                    mainHandler.postDelayed(artRetryRunnable, delayMs);
                 }
             });
         });
@@ -3632,25 +3906,16 @@ public final class SystemBridge {
         if (uriStr == null || uriStr.isEmpty()) return null;
         try {
             if (uriStr.startsWith("http://") || uriStr.startsWith("https://")) {
-                HttpURLConnection conn = null;
-                try {
-                    conn = (HttpURLConnection) new URL(uriStr).openConnection();
-                    conn.setConnectTimeout(4500);
-                    conn.setReadTimeout(4500);
-                    conn.setInstanceFollowRedirects(true);
-                    conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36");
-                    conn.setRequestProperty("Accept", "image/*");
-                    if (conn.getResponseCode() == 200) {
-                        try (InputStream is = conn.getInputStream()) {
-                            byte[] bytes = readBoundedBytes(is, 4 * 1024 * 1024);
-                            if (bytes != null && bytes.length > 0) {
-                                return decodeSampledSquareBytes(bytes, targetSize);
-                            }
-                        }
+                // Manual cross-scheme redirect follower (Java HttpURLConnection drops http <-> https redirects!)
+                // + legacy Android 7.1-9 TLS fallback + 1 quick retry on transient car 4G jitter.
+                for (int attempt = 0; attempt < 2; attempt++) {
+                    Bitmap bmp = downloadHttpArtworkFollowingRedirects(uriStr, targetSize);
+                    if (bmp != null) return bmp;
+                    if (attempt == 0) {
+                        SystemClock.sleep(450L);
                     }
-                } finally {
-                    if (conn != null) conn.disconnect();
                 }
+                return null;
             } else if (uriStr.startsWith("/") || uriStr.startsWith("file://")) {
                 String path = uriStr.startsWith("file://") ? Uri.parse(uriStr).getPath() : uriStr;
                 if (path == null || path.isEmpty()) return null;
@@ -3687,6 +3952,73 @@ public final class SystemBridge {
             }
         } catch (Throwable ignored) {}
         return null;
+    }
+
+    private Bitmap downloadHttpArtworkFollowingRedirects(String initialUrl, int targetSize) {
+        String currentUrl = initialUrl;
+        for (int hop = 0; hop < 4; hop++) {
+            HttpURLConnection conn = null;
+            try {
+                conn = openArtworkHttpWithTlsFallback(currentUrl);
+                if (conn == null) return null;
+                int code = conn.getResponseCode();
+                if (code == HttpURLConnection.HTTP_MOVED_PERM
+                        || code == HttpURLConnection.HTTP_MOVED_TEMP
+                        || code == HttpURLConnection.HTTP_SEE_OTHER
+                        || code == 307 || code == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    if (loc == null || loc.trim().isEmpty()) return null;
+                    currentUrl = new URL(new URL(currentUrl), loc.trim()).toString();
+                    continue;
+                }
+                if (code == HttpURLConnection.HTTP_OK) {
+                    try (InputStream is = conn.getInputStream()) {
+                        byte[] bytes = readBoundedBytes(is, 4 * 1024 * 1024);
+                        if (bytes != null && bytes.length > 0) {
+                            return decodeSampledSquareBytes(bytes, targetSize);
+                        }
+                    }
+                }
+                return null;
+            } catch (Throwable ignored) {
+                return null;
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+        return null;
+    }
+
+    private HttpURLConnection openArtworkHttpWithTlsFallback(String urlStr) throws IOException {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setConnectTimeout(5500);
+            conn.setReadTimeout(5500);
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36");
+            conn.setRequestProperty("Accept", "image/*");
+            conn.getResponseCode();
+            return conn;
+        } catch (IOException ioEx) {
+            if (!isTlsFailure(ioEx) || !urlStr.startsWith("https://")) {
+                if (conn != null) {
+                    try { conn.disconnect(); } catch (Throwable ignored) {}
+                }
+                throw ioEx;
+            }
+            if (conn != null) {
+                try { conn.disconnect(); } catch (Throwable ignored) {}
+            }
+            HttpURLConnection httpConn = (HttpURLConnection) new URL("http://" + urlStr.substring(8)).openConnection();
+            httpConn.setConnectTimeout(5500);
+            httpConn.setReadTimeout(5500);
+            httpConn.setInstanceFollowRedirects(false);
+            httpConn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36");
+            httpConn.setRequestProperty("Accept", "image/*");
+            httpConn.getResponseCode();
+            return httpConn;
+        }
     }
 
     private static byte[] readBoundedBytes(InputStream is, int maxBytes) throws IOException {
@@ -3783,19 +4115,65 @@ public final class SystemBridge {
         return cs == null ? "" : cs.toString().trim();
     }
 
-    private static long computeLivePositionMs(PlaybackState ps, long duration) {
+    private long computeLivePositionMs(PlaybackState ps, long duration, String trackKey) {
         if (ps == null) return 0L;
-        long pos = Math.max(0L, ps.getPosition());
-        if (ps.getState() == PlaybackState.STATE_PLAYING && ps.getLastPositionUpdateTime() > 0L) {
-            long elapsed = Math.max(0L, SystemClock.elapsedRealtime() - ps.getLastPositionUpdateTime());
-            float speed = ps.getPlaybackSpeed();
-            if (speed <= 0f) speed = 1f;
+        long nowMono = SystemClock.elapsedRealtime();
+        long lastUpdate = ps.getLastPositionUpdateTime();
+        float speed = ps.getPlaybackSpeed();
+        if (speed <= 0f) speed = 1f;
+        boolean strictlyPlaying = (ps.getState() == PlaybackState.STATE_PLAYING);
+
+        // 1. User Seek Grace Window: while streaming app buffers after seekTo(target) and hasn't emitted
+        //    a fresh PlaybackState yet (lastUpdate < lastSeekElapsedMs), keep scrub bar locked accurately
+        //    on user's target instead of snapping back to stale pre-seek position!
+        if (lastSeekTargetMs >= 0L
+                && trackKey != null && trackKey.equals(lastSeekTrackKey)
+                && (nowMono - lastSeekElapsedMs) < SEEK_GRACE_WINDOW_MS) {
+            if (lastUpdate <= 0L || lastUpdate < lastSeekElapsedMs) {
+                long est = lastSeekTargetMs;
+                if (strictlyPlaying) {
+                    est += Math.round(Math.max(0L, nowMono - lastSeekElapsedMs) * speed);
+                }
+                if (duration > 0L) est = Math.min(est, duration);
+                return Math.max(0L, est);
+            } else {
+                // App acknowledged seek with a fresh PlaybackState!
+                lastSeekTargetMs = -1L;
+            }
+        }
+
+        // 2. Stale-Previous-Track Guard: Spotify / YouTube Music / JOOX / Chrome often advance to Track 2
+        //    via onMetadataChanged WITHOUT updating PlaybackState (leaving lastUpdate from Track 1 minutes ago!).
+        //    Detect stale timestamp and extrapolate cleanly from Track 2's start instead of sticking at duration!
+        if (currentTrackStartElapsedMs > 0L
+                && trackKey != null && trackKey.equals(currentMediaTrackKey)
+                && lastUpdate > 0L
+                && lastUpdate < (currentTrackStartElapsedMs - 1_500L)) {
+            long est = strictlyPlaying
+                    ? Math.round(Math.max(0L, nowMono - currentTrackStartElapsedMs) * speed)
+                    : 0L;
+            if (duration > 0L) est = Math.min(est, duration);
+            return Math.max(0L, est);
+        }
+
+        long rawPos = ps.getPosition();
+        if (rawPos == PlaybackState.PLAYBACK_POSITION_UNKNOWN || rawPos < 0L) {
+            long est = (strictlyPlaying && currentTrackStartElapsedMs > 0L)
+                    ? Math.round(Math.max(0L, nowMono - currentTrackStartElapsedMs) * speed)
+                    : 0L;
+            if (duration > 0L) est = Math.min(est, duration);
+            return Math.max(0L, est);
+        }
+
+        long pos = rawPos;
+        if (strictlyPlaying && lastUpdate > 0L) {
+            long elapsed = Math.max(0L, nowMono - lastUpdate);
             pos += Math.round(elapsed * speed);
         }
         if (duration > 0L) {
             pos = Math.min(pos, duration);
         }
-        return pos;
+        return Math.max(0L, pos);
     }
 
     private static String extractMetaTitle(MediaMetadata meta) {
@@ -3883,6 +4261,10 @@ public final class SystemBridge {
         long target = Math.max(0L, positionMs);
         if (displayedMediaSource == MEDIA_SRC_SESSION && activeMediaController != null) {
             try {
+                lastSeekTrackKey = currentMediaTrackKey;
+                lastSeekTargetMs = target;
+                lastSeekElapsedMs = SystemClock.elapsedRealtime();
+
                 MediaController.TransportControls tc = activeMediaController.getTransportControls();
                 tc.seekTo(target);
                 PlaybackState ps = activeMediaController.getPlaybackState();
@@ -3891,7 +4273,10 @@ public final class SystemBridge {
                         || ps.getState() == PlaybackState.STATE_NONE)) {
                     tc.play();
                 }
-                mainHandler.postDelayed(this::pushCurrentMediaState, 220);
+                // Immediate optimistic UI update + delayed syncs after streaming app settles seek buffer
+                pushCurrentMediaState();
+                mainHandler.postDelayed(this::pushCurrentMediaState, 650);
+                mainHandler.postDelayed(this::pushCurrentMediaState, 1600);
                 return;
             } catch (Throwable ignored) {}
         }
@@ -3912,7 +4297,7 @@ public final class SystemBridge {
             MediaMetadata meta = mc.getMetadata();
             long actions = ps != null ? ps.getActions() : 0L;
             long dur = sanitizeDurationMs(meta != null ? meta.getLong(MediaMetadata.METADATA_KEY_DURATION) : 0L);
-            long livePos = computeLivePositionMs(ps, dur);
+            long livePos = computeLivePositionMs(ps, dur, currentMediaTrackKey);
 
             if (action == NativeBridge.ACTION_MEDIA_PLAY_PAUSE) {
                 boolean playing = isControllerEffectivelyPlaying(mc, notif, isSystemMediaAudioActive());
@@ -4315,12 +4700,14 @@ public final class SystemBridge {
             return;
         }
         long now = SystemClock.elapsedRealtime();
-        boolean hasBat = btBatteryByAddr.containsKey(addr);
+        boolean hasExactBat = Boolean.TRUE.equals(btBatteryExactByAddr.get(addr));
+        Long batMs = btBatteryUpdatedMsByAddr.get(addr);
+        boolean freshExactBat = hasExactBat && batMs != null && (now - batMs) < 15_000L;
         boolean hasSig = btHfpSignalByAddr.containsKey(addr) || btRssiSignalByAddr.containsKey(addr);
-        if (hasBat && hasSig && addr.equals(lastGattProbeAddr) && (now - lastGattProbeMs) < 30000L) {
+        if (freshExactBat && hasSig && addr.equals(lastGattProbeAddr) && (now - lastGattProbeMs) < 20_000L) {
             return;
         }
-        if (addr.equals(lastGattProbeAddr) && (now - lastGattProbeMs) < 20000L) {
+        if (addr.equals(lastGattProbeAddr) && (now - lastGattProbeMs) < 15_000L) {
             return;
         }
         lastGattProbeAddr = addr;
@@ -4391,7 +4778,7 @@ public final class SystemBridge {
                             if (val != null && val.length > 0) {
                                 int pct = val[0] & 0xFF;
                                 if (pct <= 100) {
-                                    btBatteryByAddr.put(addr, pct);
+                                    recordBtBattery(addr, pct, true);
                                     refreshBluetoothAsync();
                                 }
                             }
@@ -4692,10 +5079,15 @@ public final class SystemBridge {
                 String lookupAddr = (connectedDev != null)
                         ? CarStereoBridge.normalizeMac(connectedDev.getAddress())
                         : devAddr;
+                boolean batIsFreshExact1Pct = false;
                 if (!lookupAddr.isEmpty()) {
-                    if (batPct < 0) {
-                        Integer cachedBat = btBatteryByAddr.get(lookupAddr);
-                        if (cachedBat != null) batPct = cachedBat;
+                    Integer cachedBat = btBatteryByAddr.get(lookupAddr);
+                    boolean cachedExact = Boolean.TRUE.equals(btBatteryExactByAddr.get(lookupAddr));
+                    Long cachedMs = btBatteryUpdatedMsByAddr.get(lookupAddr);
+                    boolean cachedFresh = (cachedMs != null && (nowMono - cachedMs) < 120_000L);
+                    if (cachedBat != null && (batPct < 0 || (cachedExact && cachedFresh))) {
+                        batPct = cachedBat;
+                        batIsFreshExact1Pct = cachedExact && (cachedMs != null && (nowMono - cachedMs) < 20_000L);
                     }
                     if (sigBars < 0) {
                         Integer hfpSig = btHfpSignalByAddr.get(lookupAddr);
@@ -4704,13 +5096,16 @@ public final class SystemBridge {
                         else if (rssiSig != null) sigBars = rssiSig;
                     }
                 }
-                if (batPct < 0 && connectedDev != null) {
+                if (!batIsFreshExact1Pct && connectedDev != null) {
                     int hiddenBat = CarStereoBridge.readHiddenDeviceBatteryLevel(connectedDev);
                     if (hiddenBat >= 0) batPct = hiddenBat;
                 }
                 PhoneBridgeReceiver.Snapshot brSnap = carStereoBridge.getPhoneBridgeSnapshot();
                 if (brSnap.fresh) {
-                    if (brSnap.batteryPct >= 0) batPct = brSnap.batteryPct;
+                    if (brSnap.batteryPct >= 0) {
+                        batPct = brSnap.batteryPct;
+                        batIsFreshExact1Pct = true;
+                    }
                     if (brSnap.signalBars >= 0) sigBars = brSnap.signalBars;
                     if (CarStereoBridge.isPlaceholderBtName(devName)
                             && !CarStereoBridge.isPlaceholderBtName(brSnap.deviceName)) {
@@ -4724,7 +5119,7 @@ public final class SystemBridge {
                 }
                 // Show "Phone Connected" briefly for 1.5s on initial connect, then reveal real device name!
                 String displayBtName = (nowMono < btConnectedBannerUntilMs) ? "Phone Connected" : devName;
-                if (enabled && connectedDev != null && (batPct < 0 || sigBars < 0)) {
+                if (enabled && connectedDev != null && (!batIsFreshExact1Pct || sigBars < 0)) {
                     probeBleGattTelemetryIfNeeded(connectedDev);
                 }
 
@@ -4748,6 +5143,9 @@ public final class SystemBridge {
      */
     @SuppressLint("MissingPermission")
     private void refreshStandardAndroidDeviceAndBluetooth() {
+        if (localTelemetry != null) {
+            localTelemetry.refreshBatteryNow();
+        }
         int localBat = (localTelemetry != null) ? localTelemetry.getBatteryPct() : -1;
         int localSig = (localTelemetry != null) ? localTelemetry.getSignalBars() : -1;
 
@@ -5208,8 +5606,11 @@ public final class SystemBridge {
 
             NativeBridge.nativeUpdateWifi(true, connected, level);
             mainHandler.post(listener::onSystemStateUpdated);
-            if (connected && !weatherSyncedOnce && weatherSyncAllowed && !displayBlackout) {
-                refreshWeatherAsync(false);
+            if (connected && weatherSyncAllowed && !displayBlackout && isDeviceScreenInteractive()) {
+                long elapsed = System.currentTimeMillis() - lastWeatherFetchMs;
+                if (!weatherSyncedOnce || lastWeatherFetchMs == 0L || elapsed >= 120_000L) {
+                    refreshWeatherAsync(!weatherSyncedOnce, false);
+                }
             }
         });
     }
@@ -5305,6 +5706,9 @@ public final class SystemBridge {
 
     private void onPowerOrScreenOff() {
         mainHandler.removeCallbacks(mediaProgressTicker);
+        mainHandler.removeCallbacks(artRetryRunnable);
+        mainHandler.removeCallbacks(liveTelemetryTicker);
+        mainHandler.removeCallbacks(gpsSpeedZeroWatchdogRunnable);
         mainHandler.removeCallbacks(otaAutoCheckRunnable);
         carStereoBridge.onLauncherPause();
         if (EditionConfig.IS_CAR_STEREO) {
@@ -5323,14 +5727,16 @@ public final class SystemBridge {
             BtAudioKeepAliveService.onExternalAccOrScreenOn(appCtx);
         }
         startLocationUpdates();
-        // Sync weather on ignition/screen wake (with 60s anti-bounce guard) + schedule every 50 min
+        // Realtime weather sync on ignition/screen wake (15s anti-bounce) + schedule every 5 min
         long elapsed = System.currentTimeMillis() - lastWeatherFetchMs;
         if (lastWeatherFetchMs == 0L || elapsed >= WEATHER_WAKE_DEBOUNCE_MS) {
             refreshWeatherAsync(true, false);
         }
         scheduleNextWeatherSync();
+        scheduleLiveTelemetryTicker();
         if (isResumed) {
             refreshMediaController();
+            refreshBluetoothAsync();
             refreshWifiAsync();
             scheduleOtaAutoCheck(1_500L);
             mainHandler.post(() -> listener.onPowerStateChanged(true));
@@ -5371,9 +5777,14 @@ public final class SystemBridge {
     }
 
     private void pauseLocationUpdates() {
+        mainHandler.removeCallbacks(gpsSpeedZeroWatchdogRunnable);
+        smoothedGpsSpeedKmh = 0f;
+        gpsLowDisplacementStreak = 0;
+        prevGpsSpeedFixMs = 0L;
         try {
             if (locationManager != null) {
-                locationManager.removeUpdates(locationListener);
+                locationManager.removeUpdates(gpsLocationListener);
+                locationManager.removeUpdates(networkLocationListener);
             }
         } catch (Throwable ignored) {}
     }
@@ -5388,15 +5799,23 @@ public final class SystemBridge {
         if (!fine && !coarse) return;
 
         try {
+            // CRITICAL: minDistance MUST be 0f for GPS_PROVIDER so stopped vehicles still receive
+            // 0 km/h fixes instead of freezing on the last moving fix (e.g. 5 km/h)!
             if (fine && locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1200L, 2f, locationListener, Looper.getMainLooper());
+                locationManager.removeUpdates(gpsLocationListener);
+                locationManager.requestLocationUpdates(
+                        LocationManager.GPS_PROVIDER, 500L, 0f, gpsLocationListener, Looper.getMainLooper());
             }
+            locationManager.removeUpdates(networkLocationListener);
             if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 30000L, 200f, locationListener, Looper.getMainLooper());
+                locationManager.requestLocationUpdates(
+                        LocationManager.NETWORK_PROVIDER, 20_000L, 100f, networkLocationListener, Looper.getMainLooper());
             }
             if (fine && locationManager.isProviderEnabled(LocationManager.PASSIVE_PROVIDER)) {
-                locationManager.requestLocationUpdates(LocationManager.PASSIVE_PROVIDER, 15000L, 50f, locationListener, Looper.getMainLooper());
+                locationManager.requestLocationUpdates(
+                        LocationManager.PASSIVE_PROVIDER, 15_000L, 100f, networkLocationListener, Looper.getMainLooper());
             }
+            // Seed weather lat/lon from last known location ONLY (NEVER feed stale cached speed to speedometer!)
             Location bestLast = null;
             List<String> providers = locationManager.getProviders(true);
             if (providers != null) {
@@ -5410,7 +5829,10 @@ public final class SystemBridge {
                 }
             }
             if (bestLast != null) {
-                locationListener.onLocationChanged(bestLast);
+                lastLat = bestLast.getLatitude();
+                lastLon = bestLast.getLongitude();
+                hasGpsCoords = true;
+                maybeRefreshRealtimeWeatherFromLocation();
             }
         } catch (Throwable ignored) {}
     }
@@ -5474,6 +5896,8 @@ public final class SystemBridge {
 
                     String city = resolveCityName(lat, lon);
                     lastWeatherFetchMs = System.currentTimeMillis();
+                    lastWeatherLat = lat;
+                    lastWeatherLon = lon;
                     weatherSyncedOnce = true;
                     if (fetchedWithGps) {
                         weatherFetchedWithRealGps = true;

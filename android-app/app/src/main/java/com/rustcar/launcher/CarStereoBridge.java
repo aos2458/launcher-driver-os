@@ -3081,9 +3081,10 @@ public final class CarStereoBridge {
                         if (hfpClientProxy != null) {
                             readHfpClientAgEvents(hfpClientProxy, remote, out);
                         }
-                        if (out.batteryPct < 0) {
-                            int b = readHiddenDeviceBatteryLevel(remote);
-                            if (b >= 0) out.batteryPct = b;
+                        // Live BluetoothDevice.getBatteryLevel() is fresher than stale cached OEM/HFP values
+                        int liveHiddenBat = readHiddenDeviceBatteryLevel(remote);
+                        if (liveHiddenBat >= 0) {
+                            out.batteryPct = liveHiddenBat;
                         }
                         if (out.deviceName.isEmpty()) {
                             String n = safeDevName(remote);
@@ -4420,12 +4421,25 @@ public final class CarStereoBridge {
         if (title.isEmpty() && artist.isEmpty() && !hasPlayField && dur < 0L) {
             return;
         }
+        boolean trackChanged = !title.isEmpty() && !title.equals(oemMediaTitle);
         if (!title.isEmpty()) oemMediaTitle = title;
         if (!artist.isEmpty()) oemMediaArtist = artist;
+        else if (trackChanged) oemMediaArtist = "";
         if (!album.isEmpty()) oemMediaAlbum = album;
+        else if (trackChanged) oemMediaAlbum = "";
         oemMediaPlaying = playing;
-        if (dur > 0L) oemMediaDurationMs = (dur < 10000L) ? dur * 1000L : dur;
-        if (pos >= 0L) oemMediaPositionMs = (oemMediaDurationMs > 0L && pos < 10000L && pos * 1000L <= oemMediaDurationMs) ? pos * 1000L : pos;
+        if (dur > 0L) {
+            oemMediaDurationMs = (dur < 10000L) ? dur * 1000L : dur;
+        } else if (trackChanged) {
+            oemMediaDurationMs = 0L;
+        }
+        if (pos >= 0L) {
+            oemMediaPositionMs = (oemMediaDurationMs > 0L && pos < 10000L && pos * 1000L <= oemMediaDurationMs)
+                    ? pos * 1000L : pos;
+        } else if (trackChanged) {
+            // Reset elapsed position to 0 on track change so BT Audio never sticks at previous track's end!
+            oemMediaPositionMs = 0L;
+        }
         oemMediaUpdateElapsedMs = SystemClock.elapsedRealtime();
 
         pushOemBtMediaUpdate();
