@@ -2742,7 +2742,7 @@ mod tests {
         assert!(!engine.config.live_wp_enabled);
         assert_eq!(engine.config.live_wp_source, 1);
         assert_eq!(engine.config.live_wp_res, 0);
-        assert_eq!(engine.ota.current_version, "1.3.H14");
+        assert_eq!(engine.ota.current_version, "1.3.H15");
 
         // Low-RAM profile (<= 1200MB) defaults auto FPS to 30
         engine.update_live_wallpaper_hardware(true, "Low-RAM (1.0GB) | Max HW: 1080p".to_string(), false, false);
@@ -2926,5 +2926,62 @@ mod tests {
         let call_act = engine.pop_action().expect("Expected LAUNCH_PHONE");
         assert_eq!(call_act.kind, state::action_kind::LAUNCH_PHONE);
         assert_eq!(call_act.arg, "com.atc.bthf");
+    }
+
+    #[test]
+    fn test_universal_background_video_and_livestream_media_controls() {
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1280.0, 720.0, 1.5);
+
+        // 1. Long background video (1h 32m 15s = 5,535,000 ms, e.g. YouTube / VLC / MX Player)
+        while engine.pop_action().is_some() {}
+        engine.media.title = "4K Night Highway Drive Chill Mix".to_string();
+        engine.media.artist = "Car Audio Channel".to_string();
+        engine.media.album = "YouTube".to_string();
+        engine.media.package_name = "com.google.android.youtube".to_string();
+        engine.media.is_playing = true;
+        engine.media.duration_ms = 5_535_000;
+        engine.media.position_ms = 1_200_000;
+        engine.media.progress = 1_200_000.0 / 5_535_000.0;
+        assert!(engine.can_seek_media());
+
+        // Scrub to ~50% of 1h32m video emits accurate MEDIA_SEEK target
+        let bar = engine.layout.media_progress;
+        engine.on_touch(0, bar.cx(), bar.cy(), 100);
+        assert!(engine.is_media_seeking());
+        engine.on_touch(2, bar.cx(), bar.cy(), 140);
+        let seek_act = engine.pop_action().expect("Expected MEDIA_SEEK for background video");
+        assert_eq!(seek_act.kind, state::action_kind::MEDIA_SEEK);
+        let seek_ms: i64 = seek_act.arg.parse().expect("Numeric seek ms");
+        assert!((seek_ms - 2_767_500).abs() < 80_000, "unexpected video seek target: {}", seek_ms);
+
+        // Tapping album art opens the exact background video package
+        let art = engine.layout.album_art;
+        engine.on_touch(0, art.cx(), art.cy(), 200);
+        engine.on_touch(2, art.cx(), art.cy(), 220);
+        let open_act = engine.pop_action().expect("Expected OPEN_MEDIA_APP");
+        assert_eq!(open_act.kind, state::action_kind::OPEN_MEDIA_APP);
+        assert_eq!(open_act.arg, "com.google.android.youtube");
+
+        // 2. Live video / radio stream (duration_ms == 0): seek disabled, transport controls & art open still active
+        engine.media.title = "Live News Stream".to_string();
+        engine.media.artist = "Twitch".to_string();
+        engine.media.package_name = "tv.twitch.android.app".to_string();
+        engine.media.is_playing = true;
+        engine.media.duration_ms = 0;
+        engine.media.position_ms = 0;
+        engine.media.progress = 0.0;
+        assert!(!engine.can_seek_media());
+
+        engine.on_touch(0, bar.cx(), bar.cy(), 300);
+        assert!(!engine.is_media_seeking());
+        engine.on_touch(2, bar.cx(), bar.cy(), 320);
+        assert!(engine.pop_action().is_none());
+
+        let play_btn = engine.layout.media_play_btn;
+        engine.on_touch(0, play_btn.cx(), play_btn.cy(), 400);
+        engine.on_touch(2, play_btn.cx(), play_btn.cy(), 420);
+        let play_act = engine.pop_action().expect("Expected MEDIA_PLAY_PAUSE on live stream");
+        assert_eq!(play_act.kind, state::action_kind::MEDIA_PLAY_PAUSE);
     }
 }
