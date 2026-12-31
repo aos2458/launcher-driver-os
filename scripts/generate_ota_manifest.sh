@@ -9,8 +9,8 @@ STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-beta-gmap-14-android7.1+.
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta gmap 14 (Car Stereo Edition): Redesigned Map HUD, Icons & Traffic Report Cockpit in unified Kenwood + Pioneer architectural smoked-glass style matching Home Launcher widgets (vertical docked 5-slot instrument rail with bespoke vector glyphs, unified digital speed+telemetry bar, square-rounded smoked-glass search/fullscreen/traffic modules, and redesigned Traffic Report & Search modals)}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta gmap 14 (Standard Edition): Redesigned Map HUD, Icons & Traffic Report Cockpit in unified Kenwood + Pioneer architectural smoked-glass style matching Home Launcher widgets (vertical docked 5-slot instrument rail with bespoke vector glyphs, unified digital speed+telemetry bar, square-rounded smoked-glass search/fullscreen/traffic modules, and redesigned Traffic Report & Search modals)}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta gmap 14 (Car Stereo Edition): Complete Kenwood + Pioneer Architectural Map UI Redesign matching Home Widgets 1:1 — unified vertical glass instrument rail, integrated Speed+Telemetry pod, bespoke geometric automotive vectors across all map buttons/pins, and full smoked-glass Traffic Report & Destination Search cockpits}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta gmap 14 (Standard Edition): Complete Kenwood + Pioneer Architectural Map UI Redesign matching Home Widgets 1:1 — unified vertical glass instrument rail, integrated Speed+Telemetry pod, bespoke geometric automotive vectors across all map buttons/pins, and full smoked-glass Traffic Report & Destination Search cockpits}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-v1.3.H16: อ่านแบตตรงจาก BatteryManager.BATTERY_PROPERTY_CAPACITY 1:1 กับแถบสถานะมือถือ + ส่งข้อมูลไวขึ้น (150ms debounce / 12s keepalive) เพื่อแสดงแบต Realtime บนจอติดรถ}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"

@@ -1819,79 +1819,89 @@ public final class LiveMapTileRenderer {
         c.translate(x, y);
 
         fillPaint.setShader(null);
-        fillPaint.setColor(0x60000000);
-        c.drawOval(-pinR * 0.68f, -pinR * 0.22f, pinR * 0.68f, pinR * 0.22f, fillPaint);
+        fillPaint.setColor(0x52000000);
+        c.drawOval(-pinR * 0.64f, -pinR * 0.20f, pinR * 0.64f, pinR * 0.20f, fillPaint);
 
-        float headCy = -pinR * 1.45f;
+        // Architectural smoked-obsidian rounded-square shield marker matching Kenwood+Pioneer UI
+        float headCy = -pinR * 1.48f;
+        float boxH = pinR * 0.96f;
+        float boxRad = pinR * 0.34f;
+
         destPinPath.reset();
         destPinPath.moveTo(0f, 0f);
-        destPinPath.lineTo(-pinR * 0.64f, headCy + pinR * 0.56f);
-        destPinPath.lineTo(pinR * 0.64f, headCy + pinR * 0.56f);
+        destPinPath.lineTo(-pinR * 0.42f, headCy + boxH * 0.72f);
+        destPinPath.lineTo(pinR * 0.42f, headCy + boxH * 0.72f);
         destPinPath.close();
-        fillPaint.setColor(accentColor);
+        fillPaint.setColor(0xEE0B101A);
         c.drawPath(destPinPath, fillPaint);
 
-        c.drawCircle(0f, headCy, pinR, fillPaint);
-        fillPaint.setColor(0xF00B0F16);
-        c.drawCircle(0f, headCy, pinR * 0.82f, fillPaint);
+        tileDst.set(-boxH, headCy - boxH, boxH, headCy + boxH);
+        fillPaint.setColor(0xEE0B101A);
+        c.drawRoundRect(tileDst, boxRad, boxRad, fillPaint);
+
         strokePaint.setShader(null);
-        strokePaint.setColor(0xE8FFFFFF);
-        strokePaint.setStrokeWidth(Math.max(1.2f, pinR * 0.10f));
-        c.drawCircle(0f, headCy, pinR, strokePaint);
+        strokePaint.setColor((accentColor & 0x00FFFFFF) | 0xCC000000);
+        strokePaint.setStrokeWidth(Math.max(1.4f, pinR * 0.12f));
+        c.drawRoundRect(tileDst, boxRad, boxRad, strokePaint);
 
         strokePaint.setColor(accentColor);
-        strokePaint.setStrokeWidth(Math.max(1.6f, pinR * 0.15f));
-        strokePaint.setStrokeCap(Paint.Cap.ROUND);
-        strokePaint.setStrokeJoin(Paint.Join.ROUND);
+        strokePaint.setStrokeWidth(Math.max(1.65f, pinR * 0.14f));
+        strokePaint.setStrokeCap(Paint.Cap.BUTT);
+        strokePaint.setStrokeJoin(Paint.Join.MITER);
 
         float gr = pinR * 0.44f;
         switch (type) {
             case TrafficIncidentManager.TYPE_JAM: {
-                c.drawLine(-gr, headCy - gr * 0.65f, gr, headCy - gr * 0.65f, strokePaint);
-                c.drawLine(-gr * 0.78f, headCy, gr * 0.78f, headCy, strokePaint);
-                c.drawLine(-gr, headCy + gr * 0.65f, gr, headCy + gr * 0.65f, strokePaint);
+                c.drawLine(-gr, headCy - gr * 0.62f, gr * 0.65f, headCy - gr * 0.62f, strokePaint);
+                c.drawLine(-gr * 0.65f, headCy, gr, headCy, strokePaint);
+                c.drawLine(-gr, headCy + gr * 0.62f, gr * 0.65f, headCy + gr * 0.62f, strokePaint);
                 break;
             }
             case TrafficIncidentManager.TYPE_CRASH: {
-                c.drawLine(-gr * 0.75f, headCy - gr * 0.75f, gr * 0.75f, headCy + gr * 0.75f, strokePaint);
-                c.drawLine(gr * 0.75f, headCy - gr * 0.75f, -gr * 0.75f, headCy + gr * 0.75f, strokePaint);
+                c.drawLine(-gr * 0.74f, headCy - gr * 0.74f, gr * 0.74f, headCy + gr * 0.74f, strokePaint);
+                c.drawLine(gr * 0.74f, headCy - gr * 0.74f, -gr * 0.74f, headCy + gr * 0.74f, strokePaint);
                 break;
             }
             case TrafficIncidentManager.TYPE_POLICE: {
                 destPinPath.reset();
-                destPinPath.moveTo(0f, headCy - gr * 0.92f);
-                destPinPath.lineTo(gr * 0.82f, headCy - gr * 0.45f);
-                destPinPath.lineTo(gr * 0.62f, headCy + gr * 0.55f);
-                destPinPath.lineTo(0f, headCy + gr * 0.95f);
-                destPinPath.lineTo(-gr * 0.62f, headCy + gr * 0.55f);
-                destPinPath.lineTo(-gr * 0.82f, headCy - gr * 0.45f);
+                destPinPath.moveTo(0f, headCy - gr * 0.90f);
+                destPinPath.lineTo(gr * 0.78f, headCy - gr * 0.46f);
+                destPinPath.lineTo(gr * 0.60f, headCy + gr * 0.52f);
+                destPinPath.lineTo(0f, headCy + gr * 0.92f);
+                destPinPath.lineTo(-gr * 0.60f, headCy + gr * 0.52f);
+                destPinPath.lineTo(-gr * 0.78f, headCy - gr * 0.46f);
                 destPinPath.close();
                 c.drawPath(destPinPath, strokePaint);
                 break;
             }
             case TrafficIncidentManager.TYPE_ROADWORK: {
                 destPinPath.reset();
-                destPinPath.moveTo(0f, headCy - gr * 0.88f);
-                destPinPath.lineTo(gr * 0.82f, headCy + gr * 0.78f);
-                destPinPath.lineTo(-gr * 0.82f, headCy + gr * 0.78f);
+                destPinPath.moveTo(-gr * 0.24f, headCy - gr * 0.84f);
+                destPinPath.lineTo(gr * 0.24f, headCy - gr * 0.84f);
+                destPinPath.lineTo(gr * 0.76f, headCy + gr * 0.78f);
+                destPinPath.lineTo(-gr * 0.76f, headCy + gr * 0.78f);
                 destPinPath.close();
                 c.drawPath(destPinPath, strokePaint);
+                c.drawLine(-gr * 0.45f, headCy - gr * 0.05f, gr * 0.45f, headCy - gr * 0.05f, strokePaint);
                 break;
             }
             case TrafficIncidentManager.TYPE_FLOOD: {
-                c.drawLine(-gr, headCy - gr * 0.28f, 0f, headCy - gr * 0.62f, strokePaint);
-                c.drawLine(0f, headCy - gr * 0.62f, gr, headCy - gr * 0.28f, strokePaint);
+                c.drawLine(-gr, headCy - gr * 0.26f, 0f, headCy - gr * 0.60f, strokePaint);
+                c.drawLine(0f, headCy - gr * 0.60f, gr, headCy - gr * 0.26f, strokePaint);
                 c.drawLine(-gr, headCy + gr * 0.42f, 0f, headCy + gr * 0.08f, strokePaint);
                 c.drawLine(0f, headCy + gr * 0.08f, gr, headCy + gr * 0.42f, strokePaint);
                 break;
             }
             default: {
-                c.drawLine(0f, headCy - gr * 0.78f, 0f, headCy + gr * 0.18f, strokePaint);
+                c.drawLine(0f, headCy - gr * 0.76f, 0f, headCy + gr * 0.16f, strokePaint);
                 fillPaint.setColor(accentColor);
-                c.drawCircle(0f, headCy + gr * 0.68f, Math.max(1.5f, pinR * 0.10f), fillPaint);
+                float ds = Math.max(1.4f, pinR * 0.10f);
+                c.drawRect(-ds, headCy + gr * 0.44f, ds, headCy + gr * 0.44f + ds * 1.9f, fillPaint);
                 break;
             }
         }
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        strokePaint.setStrokeJoin(Paint.Join.ROUND);
         c.restore();
     }
 
@@ -2018,29 +2028,25 @@ public final class LiveMapTileRenderer {
 
     private void drawGpsNavigationPuck(
             Canvas c, float cx, float cy, float r, float bearingDeg, boolean hasFix) {
-        // Restrained Pioneer sapphire ambient halo + obsidian machined casing
         fillPaint.setShader(null);
-        fillPaint.setColor(hasFix ? 0x3438B6FF : 0x207890A8);
-        c.drawCircle(cx, cy, r * 1.62f, fillPaint);
+        fillPaint.setColor(hasFix ? 0x3C1C94FF : 0x247890A8);
+        c.drawCircle(cx, cy, r * 1.66f, fillPaint);
 
-        fillPaint.setColor(hasFix ? 0xF00C131E : 0xE026303D);
-        c.drawCircle(cx, cy, r * 1.04f, fillPaint);
-
-        fillPaint.setColor(hasFix ? 0xFF1A84F8 : 0xFF475569);
-        c.drawCircle(cx, cy, r * 0.84f, fillPaint);
+        fillPaint.setColor(hasFix ? 0xFF1A84F8 : 0xFF4A627A);
+        c.drawCircle(cx, cy, r, fillPaint);
 
         strokePaint.setShader(null);
-        strokePaint.setColor(hasFix ? 0xF4FFFFFF : 0xA8C8D6E4);
-        strokePaint.setStrokeWidth(Math.max(1.6f, r * 0.12f));
-        c.drawCircle(cx, cy, r * 1.02f, strokePaint);
+        strokePaint.setColor(hasFix ? 0xFFEAF7FF : 0xB8C8D8E8);
+        strokePaint.setStrokeWidth(Math.max(1.8f, r * 0.14f));
+        c.drawCircle(cx, cy, r, strokePaint);
 
         c.save();
         c.translate(cx, cy);
         if (hasFix) {
             c.rotate(bearingDeg);
         }
-        float aw = r * 0.46f;
-        float ah = r * 0.54f;
+        float aw = r * 0.50f;
+        float ah = r * 0.58f;
         chevronPath.reset();
         chevronPath.moveTo(0f, -ah);
         chevronPath.lineTo(aw, ah * 0.78f);

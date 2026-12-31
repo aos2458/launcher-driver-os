@@ -129,7 +129,7 @@ impl Default for OtaState {
             progress: 0,
             current_version: "beta gmap 14".to_string(),
             latest_version: String::new(),
-            message: "Beta GMap 14 · Unified Kenwood+Pioneer Architectural Smoked-Glass Map UI, Vertical Instrument Rail, Digital Speed+Telemetry Bar, Custom Vector Icons & Redesigned Traffic Cockpit".to_string(),
+            message: "Beta GMap 14 · Unified Kenwood + Pioneer Architectural Map HUD, Custom Automotive Vector Icons & Redesigned Traffic Report / Search Cockpits".to_string(),
         }
     }
 }

@@ -3,20 +3,18 @@ package com.rustcar.launcher;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.text.Editable;
 import android.text.InputType;
-import android.text.SpannableString;
-import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.TextWatcher;
-import android.text.style.ForegroundColorSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -34,11 +32,11 @@ import android.widget.TextView;
 import java.util.List;
 
 /**
- * Kenwood + Pioneer Architectural Smoked-Glass Destination Search Cockpit (beta gmap 14).
- * - Matches Home Launcher Widgets & TrafficReportDialog 1:1 (neutral obsidian smoked glass,
- *   14dp architectural corners, 1px hairline crystal borders, single Pioneer sapphire primary CTA).
- * - Instant Thai & English place search (Photon + Nominatim), 1-tap quick POI chips,
- *   recent destination memory, and optional external GPS handoff.
+ * Kenwood + Pioneer Smoked-Glass Destination Search Cockpit (beta gmap 14).
+ * - Matches Driver-OS Home Widgets & TrafficReportDialog 1:1 (neutral smoked obsidian glass,
+ *   frosted 1px hairline borders, etched dividers, bespoke vector search/pin/close glyphs, zero AI slop)
+ * - Instant Thai & English place search (Photon + Nominatim)
+ * - 1-tap automotive POI category tiles + persisted recent destinations
  */
 public final class MapSearchDialog {
 
@@ -84,20 +82,29 @@ public final class MapSearchDialog {
         int padX = Math.round(18f * d);
         int padY = Math.round(15f * d);
         root.setPadding(padX, padY, padX, padY);
-        root.setBackground(makeShellBackground(d));
+        GradientDrawable panelBg = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xEA0D121B, 0xF2070A10, 0xF605070C});
+        panelBg.setCornerRadius(16f * d);
+        panelBg.setStroke(Math.max(1, Math.round(1.2f * d)), 0x3EFFFFFF);
+        root.setBackground(panelBg);
 
-        // 1. Header Row: Pioneer "//" Sapphire Slash + Title | Optional External Maps | Close
+        // 1. Header Row: Driver-OS "//" Emblem + Title + Optional External Maps Tile + Vector Close Tile
         LinearLayout hdrRow = new LinearLayout(activity);
         hdrRow.setOrientation(LinearLayout.HORIZONTAL);
         hdrRow.setGravity(Gravity.CENTER_VERTICAL);
 
+        HeaderSlashView slash = new HeaderSlashView(activity);
+        LinearLayout.LayoutParams slLp = new LinearLayout.LayoutParams(
+                Math.round(15f * d), Math.round(18f * d));
+        slLp.rightMargin = Math.round(9f * d);
+        hdrRow.addView(slash, slLp);
+
         TextView hdrTitle = new TextView(activity);
-        SpannableString titleSpan = new SpannableString("//  ค้นหาปลายทาง");
-        titleSpan.setSpan(new ForegroundColorSpan(0xFF38B6FF), 0, 2, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        titleSpan.setSpan(new ForegroundColorSpan(0xFFF6FAFF), 2, titleSpan.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        hdrTitle.setText(titleSpan);
-        hdrTitle.setTypeface(Typeface.create("sans-serif", Typeface.BOLD_ITALIC));
-        hdrTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
+        hdrTitle.setText("ค้นหาปลายทาง");
+        hdrTitle.setTextColor(0xFFF6F9FC);
+        hdrTitle.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        hdrTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
         hdrTitle.setSingleLine(true);
         hdrTitle.setEllipsize(TextUtils.TruncateAt.END);
         hdrRow.addView(hdrTitle, new LinearLayout.LayoutParams(
@@ -105,58 +112,74 @@ public final class MapSearchDialog {
 
         TextView extMapBtn = null;
         if (onOpenExternalMap != null) {
-            extMapBtn = makeGlassBtn(activity, "เปิดแอพ Maps", false, d);
+            extMapBtn = makeTileButton(activity, "เปิดแอพ Maps", 0x20FFFFFF, 0x14070B12, 0x36FFFFFF, d);
+            extMapBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            extMapBtn.setTextColor(0xFF72D0FF);
+            extMapBtn.setPadding(Math.round(12f * d), Math.round(7f * d), Math.round(12f * d), Math.round(7f * d));
             LinearLayout.LayoutParams empLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             empLp.leftMargin = Math.round(8f * d);
             hdrRow.addView(extMapBtn, empLp);
         }
 
-        TextView closeBtn = makeGlassBtn(activity, "ปิด", false, d);
-        LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        int closeSz = Math.round(36f * d);
+        SearchGlyphView closeBtn = new SearchGlyphView(activity, SearchGlyphView.KIND_CLOSE, 0xFFE8EFF6, d);
+        closeBtn.setBackground(makeInteractiveTileBg(10f * d, 0x1EFFFFFF, 0x14070B12, 0x36FFFFFF, d));
+        LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(closeSz, closeSz);
         cbLp.leftMargin = Math.round(8f * d);
         hdrRow.addView(closeBtn, cbLp);
 
         root.addView(hdrRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Etched hairline separator beneath header
-        View hdrDiv = new View(activity);
-        GradientDrawable divGrad = new GradientDrawable(
+        // Etched Horizontal Header Divider
+        View headerDiv = new View(activity);
+        headerDiv.setBackground(new GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{0x08FFFFFF, 0x36FFFFFF, 0x08FFFFFF});
-        hdrDiv.setBackground(divGrad);
-        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
+                new int[]{0x08FFFFFF, 0x2EFFFFFF, 0x08FFFFFF}));
+        LinearLayout.LayoutParams hdLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, Math.round(1f * d)));
-        divLp.topMargin = Math.round(11f * d);
-        divLp.bottomMargin = Math.round(11f * d);
-        root.addView(hdrDiv, divLp);
+        hdLp.topMargin = Math.round(11f * d);
+        hdLp.bottomMargin = Math.round(11f * d);
+        root.addView(headerDiv, hdLp);
 
-        // 2. Recessed Obsidian Search Input + Pioneer Sapphire Primary CTA
+        // 2. Search Input Bar (recessed smoked-glass socket + vector lens + primary Pioneer Ice-Blue CTA)
         LinearLayout searchRow = new LinearLayout(activity);
         searchRow.setOrientation(LinearLayout.HORIZONTAL);
         searchRow.setGravity(Gravity.CENTER_VERTICAL);
 
+        LinearLayout inputBox = new LinearLayout(activity);
+        inputBox.setOrientation(LinearLayout.HORIZONTAL);
+        inputBox.setGravity(Gravity.CENTER_VERTICAL);
+        inputBox.setPadding(Math.round(12f * d), 0, Math.round(10f * d), 0);
+        GradientDrawable inputBg = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x58060A12, 0x7A04070D});
+        inputBg.setCornerRadius(11f * d);
+        inputBg.setStroke(Math.max(1, Math.round(1.1f * d)), 0x38FFFFFF);
+        inputBox.setBackground(inputBg);
+
+        SearchGlyphView lensIc = new SearchGlyphView(activity, SearchGlyphView.KIND_LENS, 0xFF8CA4BE, d);
+        LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(Math.round(18f * d), Math.round(18f * d));
+        lLp.rightMargin = Math.round(9f * d);
+        inputBox.addView(lensIc, lLp);
+
         final EditText input = new EditText(activity);
-        input.setHint("พิมพ์ชื่อสถานที่หรือจุดหมายปลายทาง...");
-        input.setHintTextColor(0xFF7B899C);
-        input.setTextColor(0xFFF6FAFF);
+        input.setHint("ค้นหาสถานที่ (เช่น เซ็นทรัล, ปั๊ม ปตท.)");
+        input.setHintTextColor(0xFF7B8FA6);
+        input.setTextColor(0xFFF6F9FC);
         input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
         input.setSingleLine(true);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         input.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        int inPadX = Math.round(14f * d);
+        input.setBackground(null);
         int inPadY = Math.round(10f * d);
-        input.setPadding(inPadX, inPadY, inPadX, inPadY);
-        GradientDrawable inputBg = new GradientDrawable();
-        inputBg.setColor(0xCC0A0D13);
-        inputBg.setCornerRadius(10f * d);
-        inputBg.setStroke(Math.max(1, Math.round(1.1f * d)), 0x42FFFFFF);
-        input.setBackground(inputBg);
-        searchRow.addView(input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        input.setPadding(0, inPadY, 0, inPadY);
+        inputBox.addView(input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView searchBtn = makeGlassBtn(activity, "ค้นหา", true, d);
+        searchRow.addView(inputBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView searchBtn = makeTileButton(activity, "ค้นหา", 0xE6228CEB, 0xE61162BF, 0xAA78DCFF, d);
         LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         sbLp.leftMargin = Math.round(8f * d);
@@ -165,7 +188,7 @@ public final class MapSearchDialog {
         root.addView(searchRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // 3. Quick POI Architectural Chips Row
+        // 3. Quick Automotive POI Category Strip
         HorizontalScrollView chipScroll = new HorizontalScrollView(activity);
         chipScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout chipRow = new LinearLayout(activity);
@@ -175,13 +198,12 @@ public final class MapSearchDialog {
         root.addView(chipScroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // 4. Subtle Section Status Label
+        // 4. Status / Hint Header
         final TextView statusTv = new TextView(activity);
-        statusTv.setTextColor(0xFF8B9BAE);
-        statusTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
-        statusTv.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
-        statusTv.setPadding(Math.round(2f * d), Math.round(4f * d), 0, Math.round(7f * d));
-        statusTv.setText("ปลายทางล่าสุด · หรือกดค้างบนแผนที่เพื่อปักหมุดทันที");
+        statusTv.setTextColor(0xFF8CA2B8);
+        statusTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        statusTv.setPadding(Math.round(2f * d), Math.round(4f * d), 0, Math.round(6f * d));
+        statusTv.setText("ปลายทางล่าสุด | กดค้างบนแผนที่เพื่อปักหมุดได้ทันที");
         root.addView(statusTv);
 
         // 5. Scrollable Results List
@@ -200,7 +222,7 @@ public final class MapSearchDialog {
         final Runnable renderRecent = () -> {
             List<NativeRouteManager.SearchResult> rec = routeManager.loadRecentDestinations(carLat, carLon);
             statusTv.setText(rec.isEmpty()
-                    ? "พิมพ์ชื่อสถานที่ หรือเลือกหมวดด้านบน · กดค้างบนแผนที่เพื่อปักหมุดได้ทันที"
+                    ? "พิมพ์ชื่อสถานที่หรือเลือกหมวดด้านบน | กดค้างบนแผนที่เพื่อปักหมุดได้ทันที"
                     : "ปลายทางล่าสุด (" + rec.size() + ")");
             populateRows(activity, resultsBox, rec, d, item -> {
                 hideKeyboard(activity, input);
@@ -220,11 +242,11 @@ public final class MapSearchDialog {
             routeManager.searchPlacesAsync(q, carLat, carLon, (results, errMsg) -> {
                 if (seq != searchSeq[0] || !dlg.isShowing()) return;
                 if (results == null || results.isEmpty()) {
-                    statusTv.setText(errMsg != null && !errMsg.isEmpty() ? errMsg : "ไม่พบสถานที่");
+                    statusTv.setText(errMsg != null && !errMsg.isEmpty() ? errMsg : "ไม่พบสถานที่ที่ค้นหา");
                     resultsBox.removeAllViews();
                     return;
                 }
-                statusTv.setText("ผลการค้นหา (" + results.size() + ") · แตะเพื่อเริ่มนำทาง");
+                statusTv.setText("ผลการค้นหา (" + results.size() + ") | แตะเพื่อคำนวณเส้นทาง");
                 populateRows(activity, resultsBox, results, d, item -> {
                     hideKeyboard(activity, input);
                     dlg.dismiss();
@@ -234,9 +256,11 @@ public final class MapSearchDialog {
         };
 
         for (final String[] poi : QUICK_POIS) {
-            TextView chip = makeGlassBtn(activity, poi[0], false, d);
-            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
-            chip.setPadding(Math.round(13f * d), Math.round(7f * d), Math.round(13f * d), Math.round(7f * d));
+            TextView chip = makeTileButton(activity, poi[0], 0x1CFFFFFF, 0x1206090F, 0x2CFFFFFF, d);
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            chip.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+            chip.setTextColor(0xFFE6EFF8);
+            chip.setPadding(Math.round(12f * d), Math.round(7f * d), Math.round(12f * d), Math.round(7f * d));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.rightMargin = Math.round(7f * d);
@@ -292,7 +316,7 @@ public final class MapSearchDialog {
             int screenW = activity.getResources().getDisplayMetrics().widthPixels;
             int screenH = activity.getResources().getDisplayMetrics().heightPixels;
             WindowManager.LayoutParams lp = win.getAttributes();
-            lp.width = Math.min(Math.round(screenW * 0.82f), Math.round(780f * d));
+            lp.width = Math.min(Math.round(screenW * 0.82f), Math.round(790f * d));
             lp.height = Math.min(Math.round(screenH * 0.80f), Math.round(500f * d));
             lp.gravity = Gravity.CENTER;
             win.setAttributes(lp);
@@ -302,20 +326,6 @@ public final class MapSearchDialog {
         dlg.show();
         input.requestFocus();
         return dlg;
-    }
-
-    private static Drawable makeShellBackground(float d) {
-        GradientDrawable base = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xEE12161E, 0xF40A0D13, 0xF806080D});
-        base.setCornerRadius(14f * d);
-        base.setStroke(Math.max(1, Math.round(1.15f * d)), 0x42FFFFFF);
-
-        GradientDrawable topSheen = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x1CFFFFFF, 0x05FFFFFF, 0x00FFFFFF});
-        topSheen.setCornerRadius(14f * d);
-        return new LayerDrawable(new Drawable[]{base, topSheen});
     }
 
     private static void populateRows(
@@ -331,35 +341,29 @@ public final class MapSearchDialog {
             LinearLayout row = new LinearLayout(ctx);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setClickable(true);
-            int rPadX = Math.round(14f * d);
-            int rPadY = Math.round(11f * d);
+            int rPadX = Math.round(12f * d);
+            int rPadY = Math.round(10f * d);
             row.setPadding(rPadX, rPadY, rPadX, rPadY);
+            row.setBackground(makeInteractiveTileBg(11f * d, 0x18FFFFFF, 0x1006090F, 0x26FFFFFF, d));
 
-            GradientDrawable normal = new GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{0xCC151A22, 0xD80D1016});
-            normal.setCornerRadius(11f * d);
-            normal.setStroke(Math.max(1, Math.round(1f * d)), 0x26FFFFFF);
-
-            GradientDrawable pressed = new GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{0xE0143254, 0xEA0B1E36});
-            pressed.setCornerRadius(11f * d);
-            pressed.setStroke(Math.max(1, Math.round(1.2f * d)), 0xCC38B6FF);
-
-            StateListDrawable sld = new StateListDrawable();
-            sld.addState(new int[]{android.R.attr.state_pressed}, pressed);
-            sld.addState(new int[]{}, normal);
-            row.setBackground(sld);
+            int pinSz = Math.round(28f * d);
+            SearchGlyphView pinIc = new SearchGlyphView(ctx, SearchGlyphView.KIND_PIN, 0xFF56CCFF, d);
+            GradientDrawable pinBg = new GradientDrawable();
+            pinBg.setColor(0x4C060A12);
+            pinBg.setCornerRadius(7f * d);
+            pinBg.setStroke(Math.max(1, Math.round(1f * d)), 0x22FFFFFF);
+            pinIc.setBackground(pinBg);
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(pinSz, pinSz);
+            plp.rightMargin = Math.round(10f * d);
+            row.addView(pinIc, plp);
 
             LinearLayout txtCol = new LinearLayout(ctx);
             txtCol.setOrientation(LinearLayout.VERTICAL);
 
             TextView titleTv = new TextView(ctx);
             titleTv.setText(item.name);
-            titleTv.setTextColor(0xFFF5F9FF);
-            titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.8f);
+            titleTv.setTextColor(0xFFF4F8FC);
+            titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
             titleTv.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
             titleTv.setSingleLine(true);
             titleTv.setEllipsize(TextUtils.TruncateAt.END);
@@ -368,8 +372,8 @@ public final class MapSearchDialog {
             if (item.subtitle != null && !item.subtitle.isEmpty()) {
                 TextView subTv = new TextView(ctx);
                 subTv.setText(item.subtitle);
-                subTv.setTextColor(0xFF8C9DB2);
-                subTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
+                subTv.setTextColor(0xFF8EA2B8);
+                subTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
                 subTv.setSingleLine(true);
                 subTv.setEllipsize(TextUtils.TruncateAt.END);
                 txtCol.addView(subTv);
@@ -379,58 +383,152 @@ public final class MapSearchDialog {
 
             TextView distTv = new TextView(ctx);
             distTv.setText(NativeRouteManager.formatDistanceTh(item.distanceMeters));
-            distTv.setTextColor(0xFF66CEFF);
+            distTv.setTextColor(0xFF66D4FF);
             distTv.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
-            distTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.2f);
-            distTv.setPadding(Math.round(12f * d), 0, 0, 0);
+            distTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            distTv.setPadding(Math.round(10f * d), 0, 0, 0);
             row.addView(distTv);
 
             row.setOnClickListener(v -> {
                 if (onPick != null) onPick.onDestinationChosen(item);
             });
 
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            rlp.bottomMargin = Math.round(7f * d);
-            container.addView(row, rlp);
+            rowLp.bottomMargin = Math.round(7f * d);
+            container.addView(row, rowLp);
         }
     }
 
-    private static TextView makeGlassBtn(Context ctx, String label, boolean primary, float d) {
+    private static TextView makeTileButton(
+            Context ctx, String text, int topCol, int botCol, int strokeColor, float d) {
         TextView tv = new TextView(ctx);
-        tv.setText(label);
-        tv.setTextColor(primary ? 0xFFFFFFFF : 0xFFE6EEF8);
+        tv.setText(text);
+        tv.setTextColor(0xFFFFFFFF);
         tv.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         tv.setGravity(Gravity.CENTER);
-        tv.setClickable(true);
-        tv.setPadding(Math.round(15f * d), Math.round(9f * d), Math.round(15f * d), Math.round(9f * d));
-
-        GradientDrawable normal = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                primary ? new int[]{0xFF1A7FE0, 0xFF0F5BB5} : new int[]{0xCC181E27, 0xD80E1219});
-        normal.setCornerRadius(10f * d);
-        normal.setStroke(Math.max(1, Math.round(1.05f * d)), primary ? 0xCC7AD8FF : 0x34FFFFFF);
-
-        GradientDrawable pressed = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                primary ? new int[]{0xFF1466B8, 0xFF0B468E} : new int[]{0xE0143254, 0xEA0B1E36});
-        pressed.setCornerRadius(10f * d);
-        pressed.setStroke(Math.max(1, Math.round(1.2f * d)), 0xFF7AD8FF);
-
-        StateListDrawable sld = new StateListDrawable();
-        sld.addState(new int[]{android.R.attr.state_pressed}, pressed);
-        sld.addState(new int[]{}, normal);
-        tv.setBackground(sld);
+        tv.setPadding(Math.round(15f * d), Math.round(9.5f * d), Math.round(15f * d), Math.round(9.5f * d));
+        tv.setBackground(makeInteractiveTileBg(10f * d, topCol, botCol, strokeColor, d));
         return tv;
     }
 
-    private static void hideKeyboard(Activity activity, View v) {
+    private static StateListDrawable makeInteractiveTileBg(
+            float radiusPx, int topCol, int botCol, int strokeCol, float d) {
+        GradientDrawable normal = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM, new int[]{topCol, botCol});
+        normal.setCornerRadius(radiusPx);
+        normal.setStroke(Math.max(1, Math.round(1.05f * d)), strokeCol);
+
+        GradientDrawable pressed = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0x521B62B8, 0x420A2C5C});
+        pressed.setCornerRadius(radiusPx);
+        pressed.setStroke(Math.max(1, Math.round(1.2f * d)), 0xCC38B6FF);
+
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_pressed}, pressed);
+        states.addState(new int[]{}, normal);
+        return states;
+    }
+
+    private static void hideKeyboard(Activity act, View v) {
         try {
-            InputMethodManager imm = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
+            InputMethodManager imm = (InputMethodManager) act.getSystemService(Context.INPUT_METHOD_SERVICE);
             if (imm != null && v != null) {
                 imm.hideSoftInputFromWindow(v.getWindowToken(), 0);
             }
         } catch (Throwable ignored) {}
+    }
+
+    private static final class HeaderSlashView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+
+        HeaderSlashView(Context ctx) {
+            super(ctx);
+            paint.setStyle(Paint.Style.FILL);
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float w = getWidth();
+            float h = getHeight();
+            float barW = w * 0.24f;
+            float skew = w * 0.26f;
+            path.reset();
+            path.moveTo(skew, 0f);
+            path.lineTo(skew + barW, 0f);
+            path.lineTo(barW, h);
+            path.lineTo(0f, h);
+            path.close();
+            paint.setColor(0xFF5CE0FF);
+            c.drawPath(path, paint);
+
+            float off = w * 0.44f;
+            path.reset();
+            path.moveTo(off + skew, 0f);
+            path.lineTo(off + skew + barW, 0f);
+            path.lineTo(off + barW, h);
+            path.lineTo(off, h);
+            path.close();
+            paint.setColor(0xFF148DF8);
+            c.drawPath(path, paint);
+        }
+    }
+
+    private static final class SearchGlyphView extends View {
+        static final int KIND_CLOSE = 0;
+        static final int KIND_LENS = 1;
+        static final int KIND_PIN = 2;
+
+        private final int kind;
+        private final float density;
+        private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+
+        SearchGlyphView(Context ctx, int kind, int color, float d) {
+            super(ctx);
+            this.kind = kind;
+            this.density = d;
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setColor(color);
+            stroke.setStrokeCap(Paint.Cap.BUTT);
+            stroke.setStrokeJoin(Paint.Join.MITER);
+            fill.setStyle(Paint.Style.FILL);
+            fill.setColor(color);
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float cx = getWidth() * 0.5f;
+            float cy = getHeight() * 0.5f;
+            float s = Math.min(getWidth(), getHeight());
+            stroke.setStrokeWidth(Math.max(1.65f, 1.75f * density));
+
+            if (kind == KIND_CLOSE) {
+                float r = s * 0.22f;
+                c.drawLine(cx - r, cy - r, cx + r, cy + r, stroke);
+                c.drawLine(cx + r, cy - r, cx - r, cy + r, stroke);
+            } else if (kind == KIND_LENS) {
+                float r = s * 0.36f;
+                float lcx = cx - r * 0.18f;
+                float lcy = cy - r * 0.18f;
+                float lr = r * 0.70f;
+                c.drawCircle(lcx, lcy, lr, stroke);
+                c.drawLine(lcx + lr * 0.72f, lcy + lr * 0.72f, cx + r * 0.96f, cy + r * 0.96f, stroke);
+            } else {
+                // Crisp architectural destination pin
+                float r = s * 0.26f;
+                float headCy = cy - r * 0.22f;
+                c.drawCircle(cx, headCy, r * 0.78f, stroke);
+                path.reset();
+                path.moveTo(cx - r * 0.62f, headCy + r * 0.44f);
+                path.lineTo(cx, cy + r * 1.08f);
+                path.lineTo(cx + r * 0.62f, headCy + r * 0.44f);
+                c.drawPath(path, stroke);
+                c.drawCircle(cx, headCy, r * 0.26f, fill);
+            }
+        }
     }
 }

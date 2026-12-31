@@ -276,14 +276,14 @@ public final class LauncherView extends View {
     private LinearGradient settingsSwitchOnGrad;
     private LinearGradient settingsSlashGrad;
     private LinearGradient settingsHeaderDivGrad;
-    // Translucent Kenwood + Pioneer Smoked-Glass Map HUD unit [0..1] shaders (0 allocs per frame)
+    // Unified Kenwood + Pioneer Smoked-Glass Map HUD unit [0..1] shaders (0 allocs per frame)
     private LinearGradient mapGlassGrad;
     private LinearGradient mapGlassActiveGrad;
     private LinearGradient mapGlassNavGreenGrad;
     private LinearGradient mapGlassAmberGrad;
     private LinearGradient mapGlassCrimsonGrad;
     private LinearGradient mapGlassTopSpecGrad;
-    private final RectF zoomRockerBounds = new RectF();
+    private final RectF rightRailBounds = new RectF();
 
     // Viewport-proportional scale unit (h / 720f) so strokes/radii/text scale identically at any resolution
     private float sc = 1f;
@@ -532,31 +532,31 @@ public final class LauncherView extends View {
                 new int[]{0x10FFFFFF, 0x44FFFFFF, 0x10FFFFFF},
                 new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP);
 
-        // Neutral Obsidian Smoked-Glass Map HUD matching Home Launcher Widgets 1:1 (ZERO navy cast!)
+        // Unified Kenwood + Pioneer Neutral Smoked-Obsidian Glass (matches Home Media / Weather / Dock 1:1)
         mapGlassGrad = new LinearGradient(
                 0f, 0f, 0f, 1f,
-                new int[]{0xAA151920, 0xB80C0F15, 0xC607090E},
-                new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP);
+                new int[]{0xB2141922, 0xBF0B0E14, 0xCA06080D},
+                new float[]{0f, 0.44f, 1f}, Shader.TileMode.CLAMP);
         mapGlassActiveGrad = new LinearGradient(
                 0f, 0f, 0f, 1f,
-                new int[]{0xC4133357, 0xD00B203A, 0xDA071528},
+                new int[]{0xC4113966, 0xCE0A2346, 0xD806152C},
                 new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP);
         mapGlassNavGreenGrad = new LinearGradient(
                 0f, 0f, 0f, 1f,
-                new int[]{0xCA0A4D2C, 0xD606371F, 0xE2042515},
+                new int[]{0xC80A522C, 0xD4063A1E, 0xDE042614},
                 new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP);
         mapGlassAmberGrad = new LinearGradient(
                 0f, 0f, 0f, 1f,
-                new int[]{0xC22C1D0B, 0xCE1C1207, 0xD8110B04},
+                new int[]{0xBC2B1C0B, 0xC61A1107, 0xD2100A04},
                 new float[]{0f, 0.50f, 1f}, Shader.TileMode.CLAMP);
         mapGlassCrimsonGrad = new LinearGradient(
                 0f, 0f, 0f, 1f,
-                new int[]{0xC23B131C, 0xCE260B12, 0xD817070B},
+                new int[]{0xBC3C131C, 0xC6260B12, 0xD218070B},
                 new float[]{0f, 0.50f, 1f}, Shader.TileMode.CLAMP);
         mapGlassTopSpecGrad = new LinearGradient(
                 0f, 0f, 0f, 1f,
-                new int[]{0x20FFFFFF, 0x06FFFFFF, 0x00FFFFFF},
-                new float[]{0f, 0.34f, 1f}, Shader.TileMode.CLAMP);
+                new int[]{0x22FFFFFF, 0x07FFFFFF, 0x00FFFFFF},
+                new float[]{0f, 0.32f, 1f}, Shader.TileMode.CLAMP);
     }
 
     private void buildSettingsShellShadersAndPreviews() {
@@ -2251,24 +2251,26 @@ public final class LauncherView extends View {
         strokePaint.setStrokeWidth(Math.max(1.2f, 1.35f * sc));
         canvas.drawRoundRect(rTmp, rad, rad, strokePaint);
 
-        // Top-Left compact Architectural Recenter tile when panned away, OR Emerald Turn module when navigating
+        // Top-Left compact architectural Recenter GPS tile when user panned Mini Map away
         float topPadL = Math.max(8f, w * 0.032f);
         float topPadT = Math.max(7f, h * 0.065f);
-        float miniBtnRad = Math.max(7f, Math.min(rad * 0.65f, 10f * sc));
         float leftCursorX = rTmp.left + topPadL;
+        float miniBtnRad = Math.max(7f, 8.5f * sc);
         if (liveMapTileRenderer != null && !liveMapTileRenderer.getMiniCamera().isFollowingGps()) {
             float recSz = Math.max(28f, Math.min(h * 0.225f, 38f * sc));
             miniRecenterRect.set(leftCursorX, rTmp.top + topPadT, leftCursorX + recSz, rTmp.top + topPadT + recSz);
             boolean recPressed = (activeMapHudBtn == P3_HUD_MINI_RECENTER);
-            drawKpGlassPanel(canvas, miniRecenterRect, miniBtnRad,
+            drawKpGlassCard(canvas, miniRecenterRect, miniBtnRad,
                     recPressed ? mapGlassActiveGrad : mapGlassGrad,
-                    recPressed ? 0xCC38B6FF : 0x42FFFFFF, Math.max(1.0f, 1.15f * sc), 0xFF38B6FF);
-            drawGpsTargetGlyph(canvas, miniRecenterRect.centerX(), miniRecenterRect.centerY(), recSz * 0.26f, 0xFF7AD8FF);
+                    recPressed ? 0xCC38B6FF : 0x3EFFFFFF, Math.max(1.0f, 1.15f * sc),
+                    0x7026A8FF);
+            drawGpsTargetGlyph(canvas, miniRecenterRect.centerX(), miniRecenterRect.centerY(), recSz * 0.27f, 0xFF5CCEFF);
             leftCursorX = miniRecenterRect.right + Math.max(5f, w * 0.018f);
         } else {
             miniRecenterRect.setEmpty();
         }
 
+        // Top-Left compact Smoked-Emerald Turn Tile on Mini Map when built-in route is active
         if (builtInRt != null) {
             float maxTurnW = (rects[472] - Math.max(6f, w * 0.022f)) - leftCursorX;
             if (maxTurnW >= 54f) {
@@ -2278,26 +2280,25 @@ public final class LauncherView extends View {
                 textPaint.setTextSize(Math.max(10f, Math.min(th * 0.46f, 13.5f * sc)));
                 float tw = Math.min(maxTurnW, textPaint.measureText(distTxt) + th * 1.45f);
                 rTmp4.set(leftCursorX, rTmp.top + topPadT, leftCursorX + tw, rTmp.top + topPadT + th);
-                drawKpGlassPanel(canvas, rTmp4, miniBtnRad, mapGlassNavGreenGrad, 0x6E34D399, Math.max(1.0f, 1.1f * sc), 0xFF34D399);
+                drawKpGlassCard(canvas, rTmp4, miniBtnRad, mapGlassNavGreenGrad, 0x764ADE80, Math.max(1.0f, 1.1f * sc), 0x8034D399);
                 drawTurnManeuverGlyph(canvas, rTmp4.left + th * 0.50f, rTmp4.centerY(), th * 0.26f, builtInRt.getDisplayArrowKind());
                 textPaint.setTextAlign(Paint.Align.LEFT);
                 textPaint.setColor(0xFFFFFFFF);
-                CharSequence ellD = TextUtils.ellipsize(distTxt, textPaint, Math.max(20f, tw - th * 1.12f), TextUtils.TruncateAt.END);
+                CharSequence ellD = TextUtils.ellipsize(distTxt, textPaint, Math.max(20f, tw - th * 1.15f), TextUtils.TruncateAt.END);
                 canvasDrawCenteredText(canvas, ellD.toString(), rTmp4.left + th * 0.92f, rTmp4.centerY());
                 textPaint.setTypeface(tfRegular);
             }
         }
 
-        // Top-Right Architectural "[ ] Full screen" smoked-glass module
+        // Top-Right "[ ] Full screen" architectural smoked-glass tile (matches Home widgets 1:1)
         setRect(rTmp2, 472);
         drawFullScreenMapPill(canvas, rTmp2);
 
-        // Bottom-Right Architectural Live Status module (built-in ETA / external nav / GPS speed)
+        // Bottom-Right Architectural Live Telemetry Tile (built-in ETA / external nav / GPS speed)
         float bPad = Math.max(8f, w * 0.032f);
         float pillH = Math.max(22f, h * 0.165f);
         float pillBot = rTmp.bottom - Math.max(6f, h * 0.042f);
         float pillTop = pillBot - pillH;
-        float miniStripRad = Math.max(6.5f, Math.min(pillH * 0.34f, 9f * sc));
 
         String pillText;
         int dotColor;
@@ -2315,36 +2316,37 @@ public final class LauncherView extends View {
             int dispSpd = navUseMiles
                     ? Math.max(0, Math.round(fState[3] * 0.621371f))
                     : Math.max(0, Math.round(fState[3]));
-            timeSb.append(dispSpd).append(navUseMiles ? " mph · GPS" : " km/h · GPS");
+            timeSb.append(dispSpd).append(navUseMiles ? " mph | GPS" : " km/h | GPS");
             pillText = timeSb.toString();
             dotColor = 0xFF38B6FF;
         } else {
             pillText = "GPS Standby";
-            dotColor = 0xFF8C9BB0;
+            dotColor = 0xFF8C9BAE;
         }
 
-        float pillFont = Math.max(10f, Math.min(pillH * 0.48f, 13.8f * sc));
+        float pillFont = Math.max(10f, Math.min(pillH * 0.48f, 14f * sc));
         textPaint.setTypeface(tfBold);
         textPaint.setTextSize(pillFont);
         float maxPillW = w * 0.68f;
-        float dotR = Math.max(2.8f, pillH * 0.14f);
-        float txtAvail = Math.max(30f, maxPillW - dotR * 2f - pillH * 0.90f);
+        float dotR = Math.max(2.6f, pillH * 0.13f);
+        float txtAvail = Math.max(30f, maxPillW - dotR * 2f - pillH * 0.85f);
         CharSequence ellPill = TextUtils.ellipsize(pillText, textPaint, txtAvail, TextUtils.TruncateAt.END);
-        float pillW = Math.min(maxPillW, textPaint.measureText(ellPill, 0, ellPill.length()) + dotR * 2f + pillH * 0.90f);
+        float pillW = Math.min(maxPillW, textPaint.measureText(ellPill, 0, ellPill.length()) + dotR * 2f + pillH * 0.85f);
 
         rTmp3.set(rTmp.right - bPad - pillW, pillTop, rTmp.right - bPad, pillBot);
-        drawKpGlassPanel(canvas, rTmp3, miniStripRad, mapGlassGrad,
-                navActive ? 0x6E34D399 : 0x3CFFFFFF, Math.max(1f, 1.05f * sc), navActive ? 0xFF34D399 : 0);
+        drawKpGlassCard(canvas, rTmp3, miniBtnRad, mapGlassGrad,
+                navActive ? 0x7634D399 : 0x3CFFFFFF, Math.max(1f, 1.1f * sc),
+                navActive ? 0x7034D399 : 0x5226A8FF);
 
-        float dCx = rTmp3.left + pillH * 0.40f;
+        float dCx = rTmp3.left + pillH * 0.42f;
         fillPaint.setColor(dotColor);
         canvas.drawCircle(dCx, rTmp3.centerY(), dotR, fillPaint);
         textPaint.setTextAlign(Paint.Align.LEFT);
-        textPaint.setColor(navActive ? 0xFF6EE7B7 : 0xFFF2F6FC);
+        textPaint.setColor(navActive ? 0xFF6EE7B7 : 0xFFF2F7FC);
         canvasDrawCenteredText(canvas, ellPill.toString(), dCx + dotR + Math.max(5f, pillH * 0.18f), rTmp3.centerY());
         textPaint.setTypeface(tfRegular);
 
-        // Bottom-Left subtle architectural Maps label matching Home Widget typography
+        // Bottom-Left subtle architectural map label tile
         float brandAvail = (rTmp3.left - rTmp.left) - bPad * 1.8f;
         if (brandAvail > 36f) {
             String mapLbl = (strSnap[11] != null && !strSnap[11].isEmpty()
@@ -2354,36 +2356,33 @@ public final class LauncherView extends View {
             textPaint.setTypeface(tfRegular);
             textPaint.setTextAlign(Paint.Align.LEFT);
             textPaint.setTextSize(Math.max(10f, Math.min(pillH * 0.46f, 13f * sc)));
-            float dotLead = trafficOn ? (9.5f * sc) : 0f;
+            float dotLead = trafficOn ? (9f * sc) : 0f;
             CharSequence ellLbl = TextUtils.ellipsize(mapLbl, textPaint,
                     Math.max(24f, brandAvail - 14f * sc - dotLead), TextUtils.TruncateAt.END);
             float bw = textPaint.measureText(ellLbl, 0, ellLbl.length()) + 14f * sc + dotLead;
             float bpH = pillH * 0.88f;
             rTmp4.set(rTmp.left + bPad - 2f, rTmp3.centerY() - bpH * 0.5f,
                     rTmp.left + bPad - 2f + bw, rTmp3.centerY() + bpH * 0.5f);
-            drawKpGlassPanel(canvas, rTmp4, miniStripRad, mapGlassGrad, 0x36FFFFFF, Math.max(0.9f, 1.0f * sc), 0);
+            drawKpGlassCard(canvas, rTmp4, miniBtnRad * 0.9f, mapGlassGrad, 0x34FFFFFF, Math.max(0.9f, 1.0f * sc), 0);
             if (trafficOn) {
                 fillPaint.setColor(0xFF22C55E);
-                canvas.drawCircle(rTmp4.left + 8.5f * sc, rTmp3.centerY(), 2.6f * sc, fillPaint);
+                canvas.drawCircle(rTmp4.left + 8.5f * sc, rTmp3.centerY(), 2.5f * sc, fillPaint);
             }
-            textPaint.setColor(0xFFEAEFF6);
+            textPaint.setColor(0xFFE6EFF8);
             canvasDrawCenteredText(canvas, ellLbl.toString(), rTmp4.left + 7f * sc + dotLead, rTmp3.centerY());
         }
     }
 
     private void drawFullScreenMapPill(Canvas c, RectF r) {
-        float rad = Math.max(7.5f, Math.min(r.height() * 0.30f, 11f * sc));
-        boolean pr = (activeMapHudBtn == P3_HUD_FULLSCREEN);
-        drawKpGlassPanel(c, r, rad,
-                pr ? mapGlassActiveGrad : mapGlassGrad,
-                pr ? 0xCC38B6FF : 0x3EFFFFFF, Math.max(1.05f, 1.15f * sc), pr ? 0xFF38B6FF : 0);
+        float rad = Math.min(r.height() * 0.28f, 10f * sc);
+        drawKpGlassCard(c, r, rad, mapGlassGrad, 0x3EFFFFFF, Math.max(1.05f, 1.2f * sc), 0x5826A8FF);
 
         final String lbl = "Full screen";
-        float iconSz = r.height() * 0.40f;
-        float gap = Math.max(6f, r.height() * 0.17f);
-        float maxW = Math.max(30f, r.width() - r.height() * 0.48f);
-        float fSz = Math.max(10.5f, Math.min(r.height() * 0.39f, 16f * sc));
-        textPaint.setTypeface(tfBold);
+        float iconSz = r.height() * 0.42f;
+        float gap = Math.max(6f, r.height() * 0.18f);
+        float maxW = Math.max(30f, r.width() - r.height() * 0.46f);
+        float fSz = Math.max(10.5f, Math.min(r.height() * 0.40f, 16f * sc));
+        textPaint.setTypeface(tfRegular);
         textPaint.setTextSize(fSz);
         float lblW = textPaint.measureText(lbl);
         while (fSz > 9.5f && (iconSz + gap + lblW) > maxW) {
@@ -2392,34 +2391,32 @@ public final class LauncherView extends View {
             lblW = textPaint.measureText(lbl);
         }
         float startX = r.centerX() - (iconSz + gap + lblW) * 0.5f;
-        drawFullScreenCornersGlyph(c, startX + iconSz * 0.5f, r.centerY(), iconSz, pr ? 0xFF7AD8FF : 0xFFF2F6FC);
+        drawFullScreenCornersGlyph(c, startX + iconSz * 0.5f, r.centerY(), iconSz, 0xFFF2F6FA);
         textPaint.setTextAlign(Paint.Align.LEFT);
-        textPaint.setColor(0xFFFFFFFF);
+        textPaint.setColor(0xFFF6F9FC);
         canvasDrawCenteredText(c, lbl, startX + iconSz + gap, r.centerY());
-        textPaint.setTypeface(tfRegular);
     }
 
     private void drawFullScreenCornersGlyph(Canvas c, float cx, float cy, float sz, int color) {
-        float h = sz * 0.46f;
+        float h = sz * 0.45f;
         float arm = sz * 0.30f;
         strokePaint.setShader(null);
         strokePaint.setColor(color);
-        strokePaint.setStrokeWidth(Math.max(1.6f, sz * 0.13f));
-        strokePaint.setStrokeCap(Paint.Cap.ROUND);
-        strokePaint.setStrokeJoin(Paint.Join.ROUND);
+        strokePaint.setStrokeWidth(Math.max(1.6f, sz * 0.135f));
+        strokePaint.setStrokeCap(Paint.Cap.SQUARE);
+        strokePaint.setStrokeJoin(Paint.Join.MITER);
 
-        // Top-left corner
+        // Razor-sharp 90-deg automotive corner brackets
         c.drawLine(cx - h, cy - h + arm, cx - h, cy - h, strokePaint);
         c.drawLine(cx - h, cy - h, cx - h + arm, cy - h, strokePaint);
-        // Top-right corner
         c.drawLine(cx + h - arm, cy - h, cx + h, cy - h, strokePaint);
         c.drawLine(cx + h, cy - h, cx + h, cy - h + arm, strokePaint);
-        // Bottom-left corner
         c.drawLine(cx - h, cy + h - arm, cx - h, cy + h, strokePaint);
         c.drawLine(cx - h, cy + h, cx - h + arm, cy + h, strokePaint);
-        // Bottom-right corner
         c.drawLine(cx + h - arm, cy + h, cx + h, cy + h, strokePaint);
         c.drawLine(cx + h, cy + h, cx + h, cy + h - arm, strokePaint);
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        strokePaint.setStrokeJoin(Paint.Join.ROUND);
     }
 
     private void formatTripKm(float km) {
@@ -3888,19 +3885,19 @@ public final class LauncherView extends View {
     }
 
     // -------------------------------------------------------------------------
-    // PAGE 3 & FULL-SCREEN: ARCHITECTURAL KENWOOD + PIONEER SMOKED-GLASS MAP UI (beta gmap 14)
-    // (Matches Home Launcher Media / GPS-Trip / 7-Slot Dock Widgets 1:1 — architectural rounded
-    //  obsidian smoked glass, unified 5-slot vertical instrument rail, digital speed+telemetry
-    //  bar, bespoke machined automotive vector glyphs, single restrained Pioneer sapphire accent)
+    // PAGE 3 & FULL-SCREEN: KENWOOD + PIONEER ARCHITECTURAL GLASS 3D MAP (beta gmap 14)
+    // (1:1 visual sibling of Home Media / Weather / GPS-Trip / Dock widgets:
+    //  crisp 10-13px automotive squircle cards, ONE unified vertical glass instrument rail,
+    //  integrated bottom-left Speed/Telemetry pod, bespoke geometric instrument vectors!)
     // -------------------------------------------------------------------------
 
-    private void drawKpGlassPanel(
-            Canvas c, RectF r, float rad, Shader glassGrad, int rimColor, float rimW, int accentBottomColor) {
+    private void drawKpGlassCard(
+            Canvas c, RectF r, float rad, Shader glassGrad, int rimColor, float rimW, int edgeReflectionColor) {
         if (glassGrad != null) {
             applyUnitShader(glassGrad, r);
         } else {
             fillPaint.setShader(null);
-            fillPaint.setColor(0xB60C1016);
+            fillPaint.setColor(0xBC080B12);
         }
         c.drawRoundRect(r, rad, rad, fillPaint);
         if (mapGlassTopSpecGrad != null) {
@@ -3909,264 +3906,126 @@ public final class LauncherView extends View {
         }
         fillPaint.setShader(null);
 
-        // Crisp 1px hairline frosted glass border matching Home Launcher widgets
+        // Neutral frosted hairline border matching Home Media / Weather / Dock widgets
         strokePaint.setShader(null);
         strokePaint.setColor(rimColor);
         strokePaint.setStrokeWidth(rimW);
         c.drawRoundRect(r, rad, rad, strokePaint);
 
-        // Delicate top inner specular edge line
-        float inset = Math.min(r.width() * 0.24f, Math.max(rad * 0.65f, 8f * sc));
-        if (r.width() - inset * 2f > 10f) {
-            strokePaint.setColor(0x26FFFFFF);
-            strokePaint.setStrokeWidth(Math.max(0.85f, 0.95f * sc));
-            c.drawLine(r.left + inset, r.top + 1.1f, r.right - inset, r.top + 1.1f, strokePaint);
-        }
-
-        // Optional restrained Pioneer/Kenwood precision laser accent bar along bottom edge
-        if (accentBottomColor != 0 && r.width() > 24f) {
-            float barHalf = Math.min(r.width() * 0.24f, 36f * sc);
-            strokePaint.setColor(accentBottomColor);
-            strokePaint.setStrokeWidth(Math.max(1.8f, 2.0f * sc));
-            strokePaint.setStrokeCap(Paint.Cap.ROUND);
-            c.drawLine(r.centerX() - barHalf, r.bottom - 1.15f, r.centerX() + barHalf, r.bottom - 1.15f, strokePaint);
+        // Subtle Pioneer signature bottom-right optical edge reflection (exact match to Home GPS/Trip card)
+        if (edgeReflectionColor != 0 && r.width() > 42f) {
+            float rx0 = r.left + r.width() * 0.50f;
+            float rx1 = r.right - Math.max(rad * 0.85f, 6f * sc);
+            if (rx1 > rx0 + 8f) {
+                strokePaint.setColor(edgeReflectionColor);
+                strokePaint.setStrokeWidth(Math.max(1.2f, 1.45f * sc));
+                strokePaint.setStrokeCap(Paint.Cap.ROUND);
+                c.drawLine(rx0, r.bottom - 0.9f, rx1, r.bottom - 0.9f, strokePaint);
+            }
         }
     }
 
     /**
-     * Unified Kenwood + Pioneer Right-Edge Vertical Instrument Rail (vertical mirror of Home 7-Slot Dock!).
-     * Docks Compass, 3D/2D Perspective, Zoom +, Zoom -, and Layers into ONE sleek smoked-glass module
-     * with etched frosted dividers, single-slot pressed highlight, and precision right-edge LED accents.
+     * Unified Right-Edge Kenwood + Pioneer Vertical Glass Instrument Rail (exact vertical twin of Home Dock!).
+     * Houses Compass/Recenter, 3D/2D Perspective, Zoom +, Zoom -, and Map Layers inside ONE sleek smoked-glass chassis.
      */
     private void drawKpInstrumentRail(Canvas c, LiveMapTileRenderer.MapCamera cam) {
         if (page3CompassBtnRect.isEmpty() || page3ZoomOutBtnRect.isEmpty()) return;
-        boolean hasLayers = !page3LayersBtnRect.isEmpty();
-        float railBot = hasLayers ? page3LayersBtnRect.bottom : page3ZoomOutBtnRect.bottom;
-        zoomRockerBounds.set(page3CompassBtnRect.left, page3CompassBtnRect.top, page3CompassBtnRect.right, railBot);
-        float railRad = Math.max(9f, Math.min(zoomRockerBounds.width() * 0.28f, 13f * sc));
+        RectF bottomCell = !page3LayersBtnRect.isEmpty() ? page3LayersBtnRect : page3ZoomOutBtnRect;
+        rightRailBounds.set(
+                page3CompassBtnRect.left,
+                page3CompassBtnRect.top,
+                page3CompassBtnRect.right,
+                bottomCell.bottom);
+        float railRad = Math.min(rightRailBounds.width() * 0.24f, 12f * sc);
+        drawKpGlassCard(c, rightRailBounds, railRad, mapGlassGrad, 0x3EFFFFFF, Math.max(1.1f, 1.25f * sc), 0);
 
-        boolean anyPressed = (activeMapHudBtn == P3_HUD_COMPASS
-                || activeMapHudBtn == P3_HUD_3D
-                || activeMapHudBtn == P3_HUD_ZOOM_IN
-                || activeMapHudBtn == P3_HUD_ZOOM_OUT
-                || activeMapHudBtn == P3_HUD_LAYERS);
-
-        drawKpGlassPanel(c, zoomRockerBounds, railRad, mapGlassGrad,
-                anyPressed ? 0x62FFFFFF : 0x3CFFFFFF, Math.max(1.1f, 1.2f * sc), 0);
-
-        // Clip pressed-slot highlight cleanly inside architectural rail corners
-        RectF activeSlot = null;
-        if (activeMapHudBtn == P3_HUD_COMPASS) activeSlot = page3CompassBtnRect;
-        else if (activeMapHudBtn == P3_HUD_3D) activeSlot = page3Toggle3dBtnRect;
-        else if (activeMapHudBtn == P3_HUD_ZOOM_IN) activeSlot = page3ZoomInBtnRect;
-        else if (activeMapHudBtn == P3_HUD_ZOOM_OUT) activeSlot = page3ZoomOutBtnRect;
-        else if (activeMapHudBtn == P3_HUD_LAYERS && hasLayers) activeSlot = page3LayersBtnRect;
-
-        if (activeSlot != null && !activeSlot.isEmpty()) {
-            c.save();
-            pathTmp.reset();
-            pathTmp.addRoundRect(zoomRockerBounds, railRad, railRad, Path.Direction.CW);
-            c.clipPath(pathTmp);
-            applyUnitShader(mapGlassActiveGrad, activeSlot);
-            c.drawRect(activeSlot, fillPaint);
-            fillPaint.setShader(null);
-            c.restore();
-        }
-
-        // Etched horizontal frosted-glass dividers matching Home Dock slot dividers
-        float divPad = zoomRockerBounds.width() * 0.19f;
-        strokePaint.setShader(null);
-        strokePaint.setColor(0x28FFFFFF);
-        strokePaint.setStrokeWidth(Math.max(1.0f, 1.05f * sc));
-        c.drawLine(zoomRockerBounds.left + divPad, page3CompassBtnRect.bottom,
-                zoomRockerBounds.right - divPad, page3CompassBtnRect.bottom, strokePaint);
-        c.drawLine(zoomRockerBounds.left + divPad, page3Toggle3dBtnRect.bottom,
-                zoomRockerBounds.right - divPad, page3Toggle3dBtnRect.bottom, strokePaint);
-        c.drawLine(zoomRockerBounds.left + divPad, page3ZoomInBtnRect.bottom,
-                zoomRockerBounds.right - divPad, page3ZoomInBtnRect.bottom, strokePaint);
-        if (hasLayers) {
-            c.drawLine(zoomRockerBounds.left + divPad, page3ZoomOutBtnRect.bottom,
-                    zoomRockerBounds.right - divPad, page3ZoomOutBtnRect.bottom, strokePaint);
-        }
-
-        // Slot 1: Machined Compass / GPS Target Reticle
         boolean recenterNeeded = (cam != null && !cam.isFollowingGps());
         boolean headingMode = (cam != null && cam.isFollowingGps() && cam.isHeadingUp());
-        drawRailActiveEdgeLed(c, page3CompassBtnRect,
-                (recenterNeeded || headingMode || activeMapHudBtn == P3_HUD_COMPASS) ? 0xFF38B6FF : 0);
-        drawMachinedCompassGlyph(c, page3CompassBtnRect, cam, recenterNeeded, activeMapHudBtn == P3_HUD_COMPASS);
-
-        // Slot 2: Architectural 3D / 2D Perspective Plane Icon + Micro Label
         boolean is3d = (cam != null && cam.is3dEnabled());
-        drawRailActiveEdgeLed(c, page3Toggle3dBtnRect, (is3d || activeMapHudBtn == P3_HUD_3D) ? 0xFF38B6FF : 0);
-        drawMachined3dGlyph(c, page3Toggle3dBtnRect, is3d, activeMapHudBtn == P3_HUD_3D);
-
-        // Slot 3 & 4: Precision Machined + and - Glyphs (matching Left Capacitive Sidebar +/-!)
-        float arm = page3ZoomInBtnRect.width() * 0.19f;
-        strokePaint.setShader(null);
-        strokePaint.setStrokeWidth(Math.max(1.9f, page3ZoomInBtnRect.width() * 0.056f));
-        strokePaint.setStrokeCap(Paint.Cap.SQUARE);
-        strokePaint.setColor(activeMapHudBtn == P3_HUD_ZOOM_IN ? 0xFF7AD8FF : 0xFFF4F8FC);
-        c.drawLine(page3ZoomInBtnRect.centerX() - arm, page3ZoomInBtnRect.centerY(),
-                page3ZoomInBtnRect.centerX() + arm, page3ZoomInBtnRect.centerY(), strokePaint);
-        c.drawLine(page3ZoomInBtnRect.centerX(), page3ZoomInBtnRect.centerY() - arm,
-                page3ZoomInBtnRect.centerX(), page3ZoomInBtnRect.centerY() + arm, strokePaint);
-
-        strokePaint.setColor(activeMapHudBtn == P3_HUD_ZOOM_OUT ? 0xFF7AD8FF : 0xFFF4F8FC);
-        c.drawLine(page3ZoomOutBtnRect.centerX() - arm, page3ZoomOutBtnRect.centerY(),
-                page3ZoomOutBtnRect.centerX() + arm, page3ZoomOutBtnRect.centerY(), strokePaint);
-        strokePaint.setStrokeCap(Paint.Cap.ROUND);
-
-        // Slot 5: Architectural Map Layers Planes + Subtle Emerald Traffic LED
-        if (hasLayers) {
-            boolean trafficOn = (liveMapTileRenderer != null && liveMapTileRenderer.isTrafficLayerActive());
-            boolean satOn = (liveMapTileRenderer != null && liveMapTileRenderer.isSatelliteLayer());
-            drawRailActiveEdgeLed(c, page3LayersBtnRect,
-                    activeMapHudBtn == P3_HUD_LAYERS ? 0xFF38B6FF : (trafficOn ? 0xFF34D399 : 0));
-            drawMachinedLayersGlyph(c, page3LayersBtnRect, satOn, trafficOn, activeMapHudBtn == P3_HUD_LAYERS);
-        }
-    }
-
-    private void drawRailActiveEdgeLed(Canvas c, RectF slot, int color) {
-        if (color == 0 || slot == null || slot.isEmpty()) return;
-        float halfH = slot.height() * 0.24f;
-        strokePaint.setShader(null);
-        strokePaint.setColor(color);
-        strokePaint.setStrokeWidth(Math.max(2.0f, 2.2f * sc));
-        strokePaint.setStrokeCap(Paint.Cap.ROUND);
-        c.drawLine(slot.right - 2.0f, slot.centerY() - halfH, slot.right - 2.0f, slot.centerY() + halfH, strokePaint);
-    }
-
-    private void drawMachinedCompassGlyph(
-            Canvas c, RectF slot, LiveMapTileRenderer.MapCamera cam, boolean recenterNeeded, boolean pressed) {
-        float cx = slot.centerX();
-        float cy = slot.centerY();
-        float r = Math.min(slot.width(), slot.height()) * 0.30f;
-
-        if (recenterNeeded) {
-            drawGpsTargetGlyph(c, cx, cy, r * 0.96f, 0xFF7AD8FF);
-            return;
-        }
-        // Precision graduated compass ring with subtle cardinal micro-ticks
-        strokePaint.setShader(null);
-        strokePaint.setColor(pressed ? 0xAA7AD8FF : 0x52FFFFFF);
-        strokePaint.setStrokeWidth(Math.max(1.1f, r * 0.11f));
-        c.drawCircle(cx, cy, r * 0.94f, strokePaint);
+        boolean trafficOn = (liveMapTileRenderer != null && liveMapTileRenderer.isTrafficLayerActive());
+        boolean satOn = (liveMapTileRenderer != null && liveMapTileRenderer.isSatelliteLayer());
 
         c.save();
-        if (cam != null && cam.isHeadingUp()) {
-            c.rotate(-cam.getDisplayBearingDeg(), cx, cy);
+        pathTmp.reset();
+        pathTmp.addRoundRect(rightRailBounds, railRad, railRad, Path.Direction.CW);
+        c.clipPath(pathTmp);
+
+        drawKpRailCellState(c, page3CompassBtnRect,
+                activeMapHudBtn == P3_HUD_COMPASS, recenterNeeded || headingMode, 0xFF38B6FF);
+        drawKpRailCellState(c, page3Toggle3dBtnRect,
+                activeMapHudBtn == P3_HUD_3D, is3d, 0xFF38B6FF);
+        drawKpRailCellState(c, page3ZoomInBtnRect,
+                activeMapHudBtn == P3_HUD_ZOOM_IN, false, 0xFF38B6FF);
+        drawKpRailCellState(c, page3ZoomOutBtnRect,
+                activeMapHudBtn == P3_HUD_ZOOM_OUT, false, 0xFF38B6FF);
+        if (!page3LayersBtnRect.isEmpty()) {
+            drawKpRailCellState(c, page3LayersBtnRect,
+                    activeMapHudBtn == P3_HUD_LAYERS, satOn || trafficOn,
+                    satOn ? 0xFF34D399 : 0xFF38B6FF);
         }
-        float nr = r * 0.72f;
-        float nw = r * 0.25f;
-        // Sharp crimson North pointer + brushed crystal-white South pointer
-        fillPaint.setShader(null);
-        fillPaint.setColor(0xFFEF4444);
-        pathTmp.reset();
-        pathTmp.moveTo(cx, cy - nr);
-        pathTmp.lineTo(cx + nw, cy);
-        pathTmp.lineTo(cx - nw, cy);
-        pathTmp.close();
-        c.drawPath(pathTmp, fillPaint);
-
-        fillPaint.setColor(0xFFEAF2FA);
-        pathTmp.reset();
-        pathTmp.moveTo(cx, cy + nr);
-        pathTmp.lineTo(cx + nw, cy);
-        pathTmp.lineTo(cx - nw, cy);
-        pathTmp.close();
-        c.drawPath(pathTmp, fillPaint);
-
-        // Micro precision center pivot jewel
-        fillPaint.setColor(0xFF0C1016);
-        c.drawCircle(cx, cy, Math.max(1.4f, r * 0.13f), fillPaint);
         c.restore();
-    }
 
-    private void drawMachined3dGlyph(Canvas c, RectF slot, boolean is3d, boolean pressed) {
-        float cx = slot.centerX();
-        float cy = slot.centerY();
-        float w = Math.min(slot.width(), slot.height());
-
-        // Crisp architectural perspective trapezoid (3D) or flat orthographic plane (2D) above micro label
-        float topY = cy - w * 0.22f;
-        float botY = cy + w * 0.01f;
+        float divInset = rightRailBounds.width() * 0.18f;
         strokePaint.setShader(null);
-        strokePaint.setColor((is3d || pressed) ? 0xFF7AD8FF : 0xD8E8F2FC);
-        strokePaint.setStrokeWidth(Math.max(1.3f, w * 0.036f));
-        strokePaint.setStrokeJoin(Paint.Join.ROUND);
-        strokePaint.setStrokeCap(Paint.Cap.ROUND);
-        pathTmp.reset();
-        if (is3d) {
-            pathTmp.moveTo(cx - w * 0.16f, topY);
-            pathTmp.lineTo(cx + w * 0.16f, topY);
-            pathTmp.lineTo(cx + w * 0.26f, botY);
-            pathTmp.lineTo(cx - w * 0.26f, botY);
-            pathTmp.close();
-        } else {
-            pathTmp.moveTo(cx - w * 0.21f, topY);
-            pathTmp.lineTo(cx + w * 0.21f, topY);
-            pathTmp.lineTo(cx + w * 0.21f, botY);
-            pathTmp.lineTo(cx - w * 0.21f, botY);
-            pathTmp.close();
+        strokePaint.setColor(0x2AFFFFFF);
+        strokePaint.setStrokeWidth(Math.max(0.95f, 1.05f * sc));
+        c.drawLine(rightRailBounds.left + divInset, page3CompassBtnRect.bottom,
+                rightRailBounds.right - divInset, page3CompassBtnRect.bottom, strokePaint);
+        c.drawLine(rightRailBounds.left + divInset, page3Toggle3dBtnRect.bottom,
+                rightRailBounds.right - divInset, page3Toggle3dBtnRect.bottom, strokePaint);
+        c.drawLine(rightRailBounds.left + divInset, page3ZoomInBtnRect.bottom,
+                rightRailBounds.right - divInset, page3ZoomInBtnRect.bottom, strokePaint);
+        if (!page3LayersBtnRect.isEmpty()) {
+            c.drawLine(rightRailBounds.left + divInset, page3ZoomOutBtnRect.bottom,
+                    rightRailBounds.right - divInset, page3ZoomOutBtnRect.bottom, strokePaint);
         }
-        c.drawPath(pathTmp, strokePaint);
 
-        textPaint.setTypeface(tfBold);
-        textPaint.setTextAlign(Paint.Align.CENTER);
-        textPaint.setColor((is3d || pressed) ? 0xFF8CE2FF : 0xFFEAF2FC);
-        textPaint.setTextSize(Math.max(9.5f, w * 0.24f));
-        canvasDrawCenteredText(c, is3d ? "3D" : "2D", cx, cy + w * 0.22f);
-        textPaint.setTypeface(tfRegular);
+        drawKpCompassGlyph(c, page3CompassBtnRect, cam, activeMapHudBtn == P3_HUD_COMPASS);
+        drawKp3dGlyph(c, page3Toggle3dBtnRect, is3d, activeMapHudBtn == P3_HUD_3D);
+
+        // Precision Flat-Cap + / - Glyphs (exact twin of Left Capacitive Rail Volume + / -)
+        float zArm = Math.min(page3ZoomInBtnRect.width(), page3ZoomInBtnRect.height()) * 0.21f;
+        strokePaint.setShader(null);
+        strokePaint.setStrokeWidth(Math.max(2.0f, page3ZoomInBtnRect.width() * 0.058f));
+        strokePaint.setStrokeCap(Paint.Cap.BUTT);
+
+        strokePaint.setColor(activeMapHudBtn == P3_HUD_ZOOM_IN ? 0xFF66D4FF : 0xFFF2F6FA);
+        c.drawLine(page3ZoomInBtnRect.centerX() - zArm, page3ZoomInBtnRect.centerY(),
+                page3ZoomInBtnRect.centerX() + zArm, page3ZoomInBtnRect.centerY(), strokePaint);
+        c.drawLine(page3ZoomInBtnRect.centerX(), page3ZoomInBtnRect.centerY() - zArm,
+                page3ZoomInBtnRect.centerX(), page3ZoomInBtnRect.centerY() + zArm, strokePaint);
+
+        strokePaint.setColor(activeMapHudBtn == P3_HUD_ZOOM_OUT ? 0xFF66D4FF : 0xFFF2F6FA);
+        c.drawLine(page3ZoomOutBtnRect.centerX() - zArm, page3ZoomOutBtnRect.centerY(),
+                page3ZoomOutBtnRect.centerX() + zArm, page3ZoomOutBtnRect.centerY(), strokePaint);
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+
+        if (!page3LayersBtnRect.isEmpty()) {
+            drawKpLayersGlyph(c, page3LayersBtnRect, satOn, trafficOn, activeMapHudBtn == P3_HUD_LAYERS);
+        }
     }
 
-    private void drawMachinedLayersGlyph(
-            Canvas c, RectF slot, boolean satOn, boolean trafficOn, boolean pressed) {
-        float cx = slot.centerX();
-        float cy = slot.centerY();
-        float r = Math.min(slot.width(), slot.height()) * 0.30f;
-
-        float dw = r * 0.90f;
-        float dh = r * 0.44f;
-        float topY = cy - r * 0.26f;
-
-        // Subtle frosted fill on upper isometric map plane (gives tactile machined depth!)
-        fillPaint.setShader(null);
-        fillPaint.setColor(pressed ? 0x4438B6FF : 0x26FFFFFF);
-        pathTmp.reset();
-        pathTmp.moveTo(cx, topY - dh);
-        pathTmp.lineTo(cx + dw, topY);
-        pathTmp.lineTo(cx, topY + dh);
-        pathTmp.lineTo(cx - dw, topY);
-        pathTmp.close();
-        c.drawPath(pathTmp, fillPaint);
-
-        strokePaint.setShader(null);
-        strokePaint.setColor(pressed ? 0xFF7AD8FF : (satOn ? 0xFF86EFAC : 0xFFF2F6FC));
-        strokePaint.setStrokeWidth(Math.max(1.45f, r * 0.12f));
-        strokePaint.setStrokeCap(Paint.Cap.ROUND);
-        strokePaint.setStrokeJoin(Paint.Join.ROUND);
-        c.drawPath(pathTmp, strokePaint);
-
-        float midY = cy + r * 0.22f;
-        pathTmp.reset();
-        pathTmp.moveTo(cx - dw, midY - dh * 0.34f);
-        pathTmp.lineTo(cx, midY + dh * 0.66f);
-        pathTmp.lineTo(cx + dw, midY - dh * 0.34f);
-        c.drawPath(pathTmp, strokePaint);
-
-        float botY = cy + r * 0.58f;
-        strokePaint.setColor(pressed ? 0xAA7AD8FF : 0x90DCE6F2);
-        pathTmp.reset();
-        pathTmp.moveTo(cx - dw * 0.84f, botY - dh * 0.28f);
-        pathTmp.lineTo(cx, botY + dh * 0.56f);
-        pathTmp.lineTo(cx + dw * 0.84f, botY - dh * 0.28f);
-        c.drawPath(pathTmp, strokePaint);
-
-        if (trafficOn) {
-            fillPaint.setColor(0xFF34D399);
-            c.drawCircle(slot.left + slot.width() * 0.24f, slot.top + slot.height() * 0.24f,
-                    Math.max(2.3f, 2.6f * sc), fillPaint);
+    private void drawKpRailCellState(Canvas c, RectF cell, boolean pressed, boolean active, int indicatorColor) {
+        if (cell == null || cell.isEmpty()) return;
+        if (pressed) {
+            applyUnitShader(mapGlassActiveGrad, cell);
+            c.drawRect(cell, fillPaint);
+            fillPaint.setShader(null);
+        } else if (active) {
+            fillPaint.setShader(null);
+            fillPaint.setColor(0x1E38B6FF);
+            c.drawRect(cell, fillPaint);
+        }
+        if (active || pressed) {
+            float barH = cell.height() * 0.42f;
+            float barW = Math.max(2.2f, 2.5f * sc);
+            fillPaint.setShader(null);
+            fillPaint.setColor(pressed ? 0xFF7CE2FF : indicatorColor);
+            c.drawRoundRect(
+                    cell.right - barW - 1.4f, cell.centerY() - barH * 0.5f,
+                    cell.right - 1.4f, cell.centerY() + barH * 0.5f,
+                    barW * 0.5f, barW * 0.5f, fillPaint);
         }
     }
 
@@ -4178,7 +4037,7 @@ public final class LauncherView extends View {
 
         // Crisp outer smoked-glass frame matching Home Media/Weather/Dock widgets 1:1
         strokePaint.setShader(null);
-        strokePaint.setColor(0x36FFFFFF);
+        strokePaint.setColor(0x3AFFFFFF);
         strokePaint.setStrokeWidth(Math.max(1.2f, 1.3f * sc));
         canvas.drawRoundRect(rTmp, cardRad, cardRad, strokePaint);
     }
@@ -4230,16 +4089,17 @@ public final class LauncherView extends View {
                     incList);
         } else {
             fillPaint.setShader(null);
-            fillPaint.setColor(0xFF0A0E14);
+            fillPaint.setColor(0xFF0A111B);
             canvas.drawRect(bounds, fillPaint);
         }
 
-        float mapPad = Math.max(12f, Math.min(cardH * (isFullScreen ? 0.026f : 0.030f), 19f * sc));
-        float hudRad = Math.max(9f, Math.min(cardH * 0.022f, 13f * sc));
+        float mapPad = Math.max(12f, Math.min(cardH * (isFullScreen ? 0.026f : 0.030f), 18f * sc));
+        float cardUiRad = Math.max(9f, 12f * sc);
+        float tileUiRad = Math.max(8f, 10.5f * sc);
 
-        // 2. Top-Right Architectural "[ ] Full screen" <-> "[>< ย่อจอ]" Smoked-Glass Module
+        // 2. Top-Right "[ ] Full screen" <-> "[>< ย่อจอ]" Architectural Smoked-Glass Tile
         if (isFullScreen) {
-            float fsH = Math.max(38f, Math.min(cardH * 0.070f, 48f * sc));
+            float fsH = Math.max(38f, Math.min(cardH * 0.068f, 48f * sc));
             float fsW = Math.max(fsH * 2.45f, Math.min(cardW * 0.140f, 146f * sc));
             page3FullScreenBtnRect.set(bounds.right - mapPad - fsW, bounds.top + mapPad,
                     bounds.right - mapPad, bounds.top + mapPad + fsH);
@@ -4248,41 +4108,39 @@ public final class LauncherView extends View {
         }
         drawFullScreenOrExitPill(canvas, page3FullScreenBtnRect, isFullScreen, activeMapHudBtn == P3_HUD_FULLSCREEN);
 
-        // 3. Right-Edge Aligned Architectural Column:
-        //    Unified 5-Slot Vertical Instrument Rail (Compass | 3D | + | - | Layers) + Traffic Report Tile directly beneath!
-        float railW = isFullScreen
-                ? Math.max(44f, Math.min(cardH * 0.078f, 54f * sc))
-                : Math.max(40f, Math.min(rects[486], 48f * sc));
-        float trSz = Math.max(railW, Math.min(cardH * 0.092f, 56f * sc));
-        float railX = bounds.right - mapPad - railW;
-
+        // 3. Bottom-Right Architectural Traffic Report Tile (matches Home square-rounded Phone button!)
+        float trSz = Math.max(46f, Math.min(cardH * (isFullScreen ? 0.090f : 0.104f), 58f * sc));
         page3TrafficBtnRect.set(
                 bounds.right - mapPad - trSz,
                 bounds.bottom - mapPad - trSz,
                 bounds.right - mapPad,
                 bounds.bottom - mapPad);
-        drawTrafficReportTile(canvas, page3TrafficBtnRect, hudRad, activeIncCount, activeMapHudBtn == P3_HUD_TRAFFIC_REPORT);
+        drawTrafficReportTile(canvas, page3TrafficBtnRect, activeIncCount, activeMapHudBtn == P3_HUD_TRAFFIC_REPORT);
 
-        float railTop = page3FullScreenBtnRect.bottom + Math.max(9f, mapPad * 0.65f);
-        float railMaxBot = page3TrafficBtnRect.top - Math.max(9f, mapPad * 0.65f);
-        float availRailH = Math.max(150f, railMaxBot - railTop);
-        float cellH = Math.max(30f, Math.min(railW * 0.98f, availRailH / 5f));
-        // Vertically center the unified 5-slot instrument rail cleanly in the right column
+        // 4. Right-Edge Unified Kenwood + Pioneer Vertical Glass Instrument Rail (Compass | 3D | + | - | Layers)
+        float cY0 = page3FullScreenBtnRect.bottom + mapPad * 0.65f;
+        float stackMaxBot = page3TrafficBtnRect.top - mapPad * 0.65f;
+        float availStackH = Math.max(140f, stackMaxBot - cY0);
+        float railW = isFullScreen
+                ? Math.max(42f, Math.min(cardH * 0.076f, 52f * sc))
+                : Math.max(38f, Math.min(rects[486], 48f * sc));
+        float cellH = Math.max(32f, Math.min(railW * 1.04f, availStackH / 5f));
         float totalRailH = cellH * 5f;
-        float startY = railTop + Math.max(0f, (availRailH - totalRailH) * 0.42f);
+        float railTop = cY0 + Math.max(0f, (availStackH - totalRailH) * 0.35f);
+        float cX = bounds.right - mapPad - railW;
 
-        page3CompassBtnRect.set(railX, startY, railX + railW, startY + cellH);
-        page3Toggle3dBtnRect.set(railX, startY + cellH, railX + railW, startY + cellH * 2f);
-        page3ZoomInBtnRect.set(railX, startY + cellH * 2f, railX + railW, startY + cellH * 3f);
-        page3ZoomOutBtnRect.set(railX, startY + cellH * 3f, railX + railW, startY + cellH * 4f);
-        if (startY + cellH * 5f <= railMaxBot + 2f) {
-            page3LayersBtnRect.set(railX, startY + cellH * 4f, railX + railW, startY + cellH * 5f);
+        page3CompassBtnRect.set(cX, railTop, cX + railW, railTop + cellH);
+        page3Toggle3dBtnRect.set(cX, railTop + cellH, cX + railW, railTop + cellH * 2f);
+        page3ZoomInBtnRect.set(cX, railTop + cellH * 2f, cX + railW, railTop + cellH * 3f);
+        page3ZoomOutBtnRect.set(cX, railTop + cellH * 3f, cX + railW, railTop + cellH * 4f);
+        if (railTop + totalRailH <= stackMaxBot + 2f) {
+            page3LayersBtnRect.set(cX, railTop + cellH * 4f, cX + railW, railTop + cellH * 5f);
         } else {
             page3LayersBtnRect.setEmpty();
         }
         drawKpInstrumentRail(canvas, wsCam);
 
-        // 4. Top-Left HUD: Architectural Turn-by-Turn Console OR Sleek Smoked-Glass Search Bar
+        // 5. Top-Left HUD: Architectural Smoked-Emerald Turn Banner OR Architectural Smoked-Glass Search Card
         float topRightLimit = page3FullScreenBtnRect.left - mapPad;
         float bannerMaxW = Math.max(150f, topRightLimit - (bounds.left + mapPad));
         page3SearchBtnRect.setEmpty();
@@ -4295,22 +4153,22 @@ public final class LauncherView extends View {
 
         if (activeNav) {
             float bh = Math.max(54f, Math.min(cardH * 0.140f, 84f * sc));
-            float actBtnSz = Math.max(40f, Math.min(bh * 0.78f, 48f * sc));
+            float actBtnSz = Math.max(42f, Math.min(bh * 0.82f, 52f * sc));
             float actGap = Math.max(8f, mapPad * 0.55f);
             float bw = Math.min(Math.max(170f, bannerMaxW - actBtnSz - actGap), cardW * 0.48f);
             rTmp3.set(bounds.left + mapPad, bounds.top + mapPad, bounds.left + mapPad + bw, bounds.top + mapPad + bh);
             topHudBottomY = rTmp3.bottom;
-            drawKpGlassPanel(canvas, rTmp3, hudRad, mapGlassNavGreenGrad, 0x7634D399, Math.max(1.1f, 1.25f * sc), 0xFF34D399);
+            drawKpGlassCard(canvas, rTmp3, cardUiRad, mapGlassNavGreenGrad, 0x6C4ADE80, Math.max(1.1f, 1.25f * sc), 0x8834D399);
 
-            drawTurnManeuverGlyph(canvas, rTmp3.left + bh * 0.44f, rTmp3.centerY(), bh * 0.26f, builtInRt.getDisplayArrowKind());
+            drawTurnManeuverGlyph(canvas, rTmp3.left + bh * 0.45f, rTmp3.centerY(), bh * 0.27f, builtInRt.getDisplayArrowKind());
 
             strokePaint.setShader(null);
-            strokePaint.setColor(0x32FFFFFF);
+            strokePaint.setColor(0x2EFFFFFF);
             strokePaint.setStrokeWidth(Math.max(1.0f, 1.05f * sc));
-            float divX = rTmp3.left + bh * 0.84f;
+            float divX = rTmp3.left + bh * 0.86f;
             canvas.drawLine(divX, rTmp3.top + bh * 0.18f, divX, rTmp3.bottom - bh * 0.18f, strokePaint);
 
-            float tx = divX + Math.max(10f, bh * 0.16f);
+            float tx = divX + Math.max(11f, bh * 0.16f);
             float tAvail = Math.max(50f, rTmp3.right - tx - mapPad * 0.7f);
             textPaint.setTypeface(tfBold);
             textPaint.setTextAlign(Paint.Align.LEFT);
@@ -4320,53 +4178,55 @@ public final class LauncherView extends View {
             canvasDrawCenteredText(canvas, ellIns.toString(), tx, rTmp3.top + bh * 0.36f);
 
             textPaint.setTypeface(tfRegular);
-            textPaint.setColor(0xF0DCFCE7);
-            textPaint.setTextSize(Math.max(12.2f, bh * 0.225f));
-            String subLine = builtInRt.getDisplayTurnDistance() + " · " + builtInRt.destName;
+            textPaint.setColor(0xEBDCFCE7);
+            textPaint.setTextSize(Math.max(12.5f, bh * 0.23f));
+            String subLine = builtInRt.getDisplayTurnDistance() + "  |  " + builtInRt.destName;
             CharSequence ellSub = TextUtils.ellipsize(subLine, textPaint, tAvail, TextUtils.TruncateAt.END);
             canvasDrawCenteredText(canvas, ellSub.toString(), tx, rTmp3.top + bh * 0.72f);
 
-            // Architectural square-rounded Search tile beside Turn Console
             float btnTop = rTmp3.centerY() - actBtnSz * 0.5f;
             page3SearchBtnRect.set(rTmp3.right + actGap, btnTop, rTmp3.right + actGap + actBtnSz, btnTop + actBtnSz);
             boolean sPr = (activeMapHudBtn == P3_HUD_SEARCH);
-            drawKpGlassPanel(canvas, page3SearchBtnRect, hudRad * 0.90f,
+            drawKpGlassCard(canvas, page3SearchBtnRect, tileUiRad,
                     sPr ? mapGlassActiveGrad : mapGlassGrad,
-                    sPr ? 0xCC38B6FF : 0x3EFFFFFF, Math.max(1.1f, 1.2f * sc), sPr ? 0xFF38B6FF : 0);
-            drawSearchMagnifierGlyph(canvas, page3SearchBtnRect.centerX(), page3SearchBtnRect.centerY(), actBtnSz * 0.23f,
-                    sPr ? 0xFF7AD8FF : 0xFFF2F6FC);
+                    sPr ? 0xCC38B6FF : 0x3EFFFFFF, Math.max(1.1f, 1.2f * sc), 0);
+            drawSearchMagnifierGlyph(canvas, page3SearchBtnRect.centerX(), page3SearchBtnRect.centerY(), actBtnSz * 0.24f, 0xFFF2F6FA);
         } else if (routingBusy) {
-            float bh = Math.max(40f, Math.min(cardH * 0.088f, 48f * sc));
+            float bh = Math.max(40f, Math.min(cardH * 0.088f, 50f * sc));
             String busyTxt = (nativeRouteManager != null && !nativeRouteManager.getRoutingStatusLabel().isEmpty())
                     ? nativeRouteManager.getRoutingStatusLabel() : "กำลังคำนวณเส้นทาง...";
             float cancelSz = bh;
             float gap = Math.max(7f, mapPad * 0.5f);
-            textPaint.setTypeface(tfBold);
+            textPaint.setTypeface(tfRegular);
             textPaint.setTextSize(Math.max(12.5f, bh * 0.36f));
-            float bw = Math.min(bannerMaxW - cancelSz - gap, textPaint.measureText(busyTxt) + bh * 1.15f);
+            float bw = Math.min(bannerMaxW - cancelSz - gap, textPaint.measureText(busyTxt) + bh * 1.10f);
             rTmp3.set(bounds.left + mapPad, bounds.top + mapPad, bounds.left + mapPad + bw, bounds.top + mapPad + bh);
             topHudBottomY = rTmp3.bottom;
-            drawKpGlassPanel(canvas, rTmp3, hudRad, mapGlassActiveGrad, 0x8838B6FF, Math.max(1.1f, 1.25f * sc), 0xFF38B6FF);
+            drawKpGlassCard(canvas, rTmp3, cardUiRad, mapGlassActiveGrad, 0x9038B6FF, Math.max(1.1f, 1.25f * sc), 0x8038B6FF);
             textPaint.setTextAlign(Paint.Align.LEFT);
-            textPaint.setColor(0xFFEAF6FF);
+            textPaint.setColor(0xFFF0F7FF);
             CharSequence ellB = TextUtils.ellipsize(busyTxt, textPaint, Math.max(40f, bw - bh * 0.85f), TextUtils.TruncateAt.END);
             canvasDrawCenteredText(canvas, ellB.toString(), rTmp3.left + bh * 0.42f, rTmp3.centerY());
-            textPaint.setTypeface(tfRegular);
 
-            page3CancelRouteRect.set(rTmp3.right + gap, rTmp3.centerY() - cancelSz * 0.5f,
-                    rTmp3.right + gap + cancelSz, rTmp3.centerY() + cancelSz * 0.5f);
-            drawCancelCrossTile(canvas, page3CancelRouteRect, hudRad * 0.90f, activeMapHudBtn == P3_HUD_CANCEL_ROUTE);
+            page3CancelRouteRect.set(rTmp3.right + gap, rTmp3.top, rTmp3.right + gap + cancelSz, rTmp3.bottom);
+            drawCancelCrossTile(canvas, page3CancelRouteRect, activeMapHudBtn == P3_HUD_CANCEL_ROUTE);
         } else if (extNavActive && builtInRt == null && strSnap[38] != null && !strSnap[38].isEmpty()) {
-            float bh = Math.max(52f, Math.min(cardH * 0.136f, 82f * sc));
-            float actBtnSz = Math.max(38f, Math.min(bh * 0.78f, 46f * sc));
+            float bh = Math.max(52f, Math.min(cardH * 0.135f, 82f * sc));
+            float actBtnSz = Math.max(40f, Math.min(bh * 0.82f, 50f * sc));
             float actGap = Math.max(7f, mapPad * 0.55f);
             float bw = Math.min(Math.max(150f, bannerMaxW - actBtnSz - actGap), cardW * 0.44f);
             rTmp3.set(bounds.left + mapPad, bounds.top + mapPad, bounds.left + mapPad + bw, bounds.top + mapPad + bh);
             topHudBottomY = rTmp3.bottom;
-            drawKpGlassPanel(canvas, rTmp3, hudRad, mapGlassNavGreenGrad, 0x7234D399, Math.max(1.1f, 1.2f * sc), 0xFF34D399);
+            drawKpGlassCard(canvas, rTmp3, cardUiRad, mapGlassNavGreenGrad, 0x6C4ADE80, Math.max(1.1f, 1.25f * sc), 0x8834D399);
             drawTurnManeuverGlyph(canvas, rTmp3.left + bh * 0.44f, rTmp3.centerY(), bh * 0.24f, NativeRouteManager.ARROW_STRAIGHT);
 
-            float tx = rTmp3.left + bh * 0.86f;
+            strokePaint.setShader(null);
+            strokePaint.setColor(0x2EFFFFFF);
+            strokePaint.setStrokeWidth(Math.max(1.0f, 1.05f * sc));
+            float divX = rTmp3.left + bh * 0.84f;
+            canvas.drawLine(divX, rTmp3.top + bh * 0.18f, divX, rTmp3.bottom - bh * 0.18f, strokePaint);
+
+            float tx = divX + Math.max(10f, bh * 0.16f);
             float tAvail = Math.max(40f, rTmp3.right - tx - mapPad * 0.7f);
             textPaint.setTypeface(tfBold);
             textPaint.setTextAlign(Paint.Align.LEFT);
@@ -4386,301 +4246,311 @@ public final class LauncherView extends View {
 
             float btnTop = rTmp3.centerY() - actBtnSz * 0.5f;
             page3SearchBtnRect.set(rTmp3.right + actGap, btnTop, rTmp3.right + actGap + actBtnSz, btnTop + actBtnSz);
-            drawKpGlassPanel(canvas, page3SearchBtnRect, hudRad * 0.90f,
-                    mapGlassGrad, 0x3EFFFFFF, Math.max(1.1f, 1.2f * sc), 0);
-            drawSearchMagnifierGlyph(canvas, page3SearchBtnRect.centerX(), page3SearchBtnRect.centerY(), actBtnSz * 0.23f, 0xFFF2F6FC);
+            drawKpGlassCard(canvas, page3SearchBtnRect, tileUiRad, mapGlassGrad, 0x3EFFFFFF, Math.max(1.1f, 1.2f * sc), 0);
+            drawSearchMagnifierGlyph(canvas, page3SearchBtnRect.centerX(), page3SearchBtnRect.centerY(), actBtnSz * 0.24f, 0xFFF2F6FA);
         } else {
-            // Sleek Architectural Smoked-Glass Search Bar (exact height & radius match to Full Screen button!)
-            float bh = page3FullScreenBtnRect.height();
-            float searchW = Math.min(bannerMaxW, Math.max(bh * 5.4f, cardW * 0.34f));
+            // Architectural Kenwood + Pioneer Smoked-Glass Search Card (matches Home Widget Card geometry 1:1!)
+            float bh = Math.max(40f, Math.min(cardH * 0.084f, 48f * sc));
+            float searchW = Math.min(bannerMaxW, Math.max(bh * 5.2f, cardW * 0.33f));
             page3SearchBtnRect.set(bounds.left + mapPad, bounds.top + mapPad,
                     bounds.left + mapPad + searchW, bounds.top + mapPad + bh);
             topHudBottomY = page3SearchBtnRect.bottom;
             boolean sPr = (activeMapHudBtn == P3_HUD_SEARCH);
-            float searchRad = Math.max(8f, Math.min(bh * 0.30f, 11.5f * sc));
-            drawKpGlassPanel(canvas, page3SearchBtnRect, searchRad,
+            drawKpGlassCard(canvas, page3SearchBtnRect, cardUiRad,
                     sPr ? mapGlassActiveGrad : mapGlassGrad,
-                    sPr ? 0xCC38B6FF : 0x3EFFFFFF, Math.max(1.1f, 1.2f * sc), sPr ? 0xFF38B6FF : 0);
+                    sPr ? 0xCC38B6FF : 0x3EFFFFFF, Math.max(1.1f, 1.2f * sc), 0x5226A8FF);
 
-            drawSearchMagnifierGlyph(canvas, page3SearchBtnRect.left + bh * 0.48f, page3SearchBtnRect.centerY(),
-                    bh * 0.20f, sPr ? 0xFF7AD8FF : 0xFFE6EEF8);
+            drawSearchMagnifierGlyph(canvas, page3SearchBtnRect.left + bh * 0.48f, page3SearchBtnRect.centerY(), bh * 0.21f, 0xFFF2F6FA);
 
-            // Subtle etched vertical separator echoing Home Mode 2 & Dock widgets
+            // Subtle etched vertical hairline separating Search Icon cell from query field
             float sDivX = page3SearchBtnRect.left + bh * 0.92f;
             strokePaint.setShader(null);
             strokePaint.setColor(0x24FFFFFF);
-            strokePaint.setStrokeWidth(Math.max(0.9f, 1.0f * sc));
-            canvas.drawLine(sDivX, page3SearchBtnRect.top + bh * 0.24f, sDivX, page3SearchBtnRect.bottom - bh * 0.24f, strokePaint);
+            strokePaint.setStrokeWidth(Math.max(0.95f, 1.0f * sc));
+            canvas.drawLine(sDivX, page3SearchBtnRect.top + bh * 0.22f, sDivX, page3SearchBtnRect.bottom - bh * 0.22f, strokePaint);
 
-            textPaint.setTypeface(tfRegular);
+            boolean hasDest = (builtInRt != null && builtInRt.destName != null && !builtInRt.destName.isEmpty());
+            textPaint.setTypeface(hasDest ? tfBold : tfRegular);
             textPaint.setTextAlign(Paint.Align.LEFT);
-            textPaint.setColor(0xF2F2F7FC);
+            textPaint.setColor(hasDest ? 0xFFFFFFFF : 0xFFD8E4F0);
             textPaint.setTextSize(Math.max(12.5f, bh * 0.35f));
-            String sHint = (builtInRt != null && builtInRt.destName != null && !builtInRt.destName.isEmpty())
-                    ? builtInRt.destName : "ค้นหาปลายทาง · Google Maps";
+            String sHint = hasDest ? builtInRt.destName : "ค้นหาสถานที่ / ปลายทาง...";
+            float tx = sDivX + Math.max(10f, bh * 0.24f);
             CharSequence ellS = TextUtils.ellipsize(sHint, textPaint,
-                    Math.max(40f, searchW - bh * 1.32f), TextUtils.TruncateAt.END);
-            canvasDrawCenteredText(canvas, ellS.toString(), sDivX + bh * 0.26f, page3SearchBtnRect.centerY());
+                    Math.max(40f, page3SearchBtnRect.right - tx - bh * 0.30f), TextUtils.TruncateAt.END);
+            canvasDrawCenteredText(canvas, ellS.toString(), tx, page3SearchBtnRect.centerY());
+            textPaint.setTypeface(tfRegular);
         }
 
-        // 5. Live Traffic Hazard Proximity Banner (Sleek Architectural Smoked-Amber Strip)
+        // 6. Live Traffic Hazard Proximity Banner (Architectural Smoked-Glass Alert Card)
         if (navTrafficAlertsEnabled && nearbyAlert != null && nearbyAlert.incident != null) {
-            float alH = Math.max(34f, Math.min(cardH * 0.076f, 42f * sc));
+            float alH = Math.max(36f, Math.min(cardH * 0.078f, 44f * sc));
             float alTop = topHudBottomY + Math.max(7f, mapPad * 0.5f);
-            String alertTxt = nearbyAlert.incident.getTitleTh() + " · อีก "
+            String alertTxt = nearbyAlert.incident.getTitleTh() + "  |  อีก "
                     + NativeRouteManager.formatDistanceTh(nearbyAlert.distanceMeters);
             textPaint.setTypeface(tfBold);
-            textPaint.setTextSize(Math.max(11.5f, alH * 0.37f));
+            textPaint.setTextSize(Math.max(11.5f, alH * 0.36f));
             float maxAlW = Math.min(bannerMaxW, cardW * 0.46f);
-            float alW = Math.min(maxAlW, textPaint.measureText(alertTxt) + alH * 1.25f);
+            float alW = Math.min(maxAlW, textPaint.measureText(alertTxt) + alH * 1.45f);
             if (alTop + alH < bounds.bottom - mapPad * 5f && alW > 90f) {
                 page3HazardAlertRect.set(bounds.left + mapPad, alTop, bounds.left + mapPad + alW, alTop + alH);
                 int accent = nearbyAlert.incident.getAccentColor();
-                drawKpGlassPanel(canvas, page3HazardAlertRect, hudRad * 0.85f, mapGlassAmberGrad,
-                        (accent & 0x00FFFFFF) | 0x8C000000, Math.max(1.1f, 1.2f * sc), accent);
-                // Slim left status bar inside hazard banner
-                fillPaint.setShader(null);
-                fillPaint.setColor(accent);
-                canvas.drawRoundRect(
-                        page3HazardAlertRect.left + alH * 0.24f, page3HazardAlertRect.top + alH * 0.24f,
-                        page3HazardAlertRect.left + alH * 0.24f + Math.max(3f, 3.2f * sc), page3HazardAlertRect.bottom - alH * 0.24f,
-                        2f * sc, 2f * sc, fillPaint);
+                drawKpGlassCard(canvas, page3HazardAlertRect, tileUiRad, mapGlassAmberGrad,
+                        (accent & 0x00FFFFFF) | 0x8C000000, Math.max(1.1f, 1.25f * sc), accent);
+                drawKpHazardGlyph(canvas, page3HazardAlertRect.left + alH * 0.50f, page3HazardAlertRect.centerY(),
+                        alH * 0.28f, accent);
                 textPaint.setTextAlign(Paint.Align.LEFT);
                 textPaint.setColor(0xFFFFF6EB);
                 CharSequence ellAl = TextUtils.ellipsize(alertTxt, textPaint,
-                        Math.max(50f, alW - alH * 0.90f), TextUtils.TruncateAt.END);
-                canvasDrawCenteredText(canvas, ellAl.toString(), page3HazardAlertRect.left + alH * 0.56f, page3HazardAlertRect.centerY());
+                        Math.max(50f, alW - alH * 1.10f), TextUtils.TruncateAt.END);
+                canvasDrawCenteredText(canvas, ellAl.toString(), page3HazardAlertRect.left + alH * 0.92f, page3HazardAlertRect.centerY());
             }
             textPaint.setTypeface(tfRegular);
         }
 
-        // 6. Bottom-Left UNIFIED PIONEER ARCHITECTURAL INSTRUMENT CONSOLE (matches Home Mode 2 GPS/Trip Card 1:1!)
-        float botRightBeforeTraffic = page3TrafficBtnRect.left - Math.max(10f, mapPad * 0.72f);
-        float maxConsoleW = Math.max(180f, botRightBeforeTraffic - (bounds.left + mapPad));
+        // 7 & 8. Bottom Kenwood + Pioneer Instrument Console (matches Home GPS/Trip Widget 1:1!)
+        float botRightBeforeTraffic = page3TrafficBtnRect.left - Math.max(10f, mapPad * 0.70f);
         int dispSpeed = navUseMiles ? Math.max(0, Math.round(fState[3] * 0.621371f)) : speed;
-        float speedFrac = hasFix ? Math.max(0.04f, Math.min(1f, dispSpeed / (navUseMiles ? 90f : 140f))) : 0f;
-        int speedLaserCol = (dispSpeed > (navUseMiles ? 75 : 120)) ? 0xFFF59E0B : 0xFF38B6FF;
+        float maxDial = navUseMiles ? 90f : 140f;
+        float spdFrac = hasFix ? Math.max(0.03f, Math.min(1f, dispSpeed / maxDial)) : 0f;
+        int spdBarColor = dispSpeed > (navUseMiles ? 75 : 120) ? 0xFFF59E0B : 0xFF2EB5FF;
 
-        if (builtInRt != null && !builtInRt.navigatingStarted) {
-            // ROUTE PREVIEW: [ Optional Speed | ETA + Dest | Start Nav | Cancel ] in ONE architectural glass bar
-            float barH = Math.max(56f, Math.min(cardH * 0.136f, 74f * sc));
-            float barW = Math.min(maxConsoleW, Math.max(cardW * 0.56f, 380f * sc));
-            rTmp3.set(bounds.left + mapPad, bounds.bottom - mapPad - barH,
-                    bounds.left + mapPad + barW, bounds.bottom - mapPad);
-            drawKpGlassPanel(canvas, rTmp3, hudRad, mapGlassGrad, 0x42FFFFFF, Math.max(1.1f, 1.25f * sc), 0xFF38B6FF);
-
-            float padIn = Math.max(9f, barH * 0.16f);
-            float contentLeft = rTmp3.left + padIn;
-            if (navShowSpeedometer && barW > 300f * sc) {
-                float spdW = Math.max(58f, barH * 0.96f);
-                drawConsoleSpeedChamber(canvas, rTmp3.left, rTmp3.top, spdW, barH, dispSpeed, navUseMiles, hasFix, speedFrac, speedLaserCol);
-                contentLeft = rTmp3.left + spdW + padIn;
-            }
-
-            float cancelSz = Math.max(36f, barH * 0.64f);
-            page3CancelRouteRect.set(
-                    rTmp3.right - padIn - cancelSz, rTmp3.centerY() - cancelSz * 0.5f,
-                    rTmp3.right - padIn, rTmp3.centerY() + cancelSz * 0.5f);
-            drawCancelCrossTile(canvas, page3CancelRouteRect, hudRad * 0.72f, activeMapHudBtn == P3_HUD_CANCEL_ROUTE);
-
-            float startH = Math.max(36f, barH * 0.64f);
-            float startW = Math.max(startH * 2.45f, Math.min(barW * 0.30f, 144f * sc));
-            page3StartNavBtnRect.set(
-                    page3CancelRouteRect.left - padIn * 0.68f - startW, rTmp3.centerY() - startH * 0.5f,
-                    page3CancelRouteRect.left - padIn * 0.68f, rTmp3.centerY() + startH * 0.5f);
-            boolean stPr = (activeMapHudBtn == P3_HUD_START_NAV);
-            drawKpGlassPanel(canvas, page3StartNavBtnRect, hudRad * 0.72f,
-                    stPr ? settingsBlueBadgeGrad : settingsCheckBtnGrad,
-                    0xB88AD8FF, Math.max(1.05f, 1.2f * sc), 0);
-
-            float navIcR = startH * 0.21f;
-            float navIcX = page3StartNavBtnRect.left + startH * 0.44f;
-            float navIcY = page3StartNavBtnRect.centerY();
-            pathTmp.reset();
-            pathTmp.moveTo(navIcX + navIcR, navIcY);
-            pathTmp.lineTo(navIcX - navIcR * 0.85f, navIcY - navIcR * 0.76f);
-            pathTmp.lineTo(navIcX - navIcR * 0.35f, navIcY);
-            pathTmp.lineTo(navIcX - navIcR * 0.85f, navIcY + navIcR * 0.76f);
-            pathTmp.close();
-            fillPaint.setColor(0xFFFFFFFF);
-            canvas.drawPath(pathTmp, fillPaint);
-
-            textPaint.setTypeface(tfBold);
-            textPaint.setTextAlign(Paint.Align.LEFT);
-            textPaint.setColor(0xFFFFFFFF);
-            textPaint.setTextSize(Math.max(12.2f, startH * 0.37f));
-            float stTxtL = navIcX + navIcR + Math.max(5f, startH * 0.14f);
-            CharSequence ellStart = TextUtils.ellipsize("เริ่มนำทาง", textPaint,
-                    Math.max(38f, page3StartNavBtnRect.right - stTxtL - padIn * 0.45f), TextUtils.TruncateAt.END);
-            canvasDrawCenteredText(canvas, ellStart.toString(), stTxtL, navIcY);
-
-            float sepX = page3StartNavBtnRect.left - padIn * 0.68f;
-            strokePaint.setShader(null);
-            strokePaint.setColor(0x28FFFFFF);
-            strokePaint.setStrokeWidth(Math.max(1.0f, 1.05f * sc));
-            canvas.drawLine(sepX, rTmp3.top + barH * 0.18f, sepX, rTmp3.bottom - barH * 0.18f, strokePaint);
-
-            float infoAvail = Math.max(56f, sepX - contentLeft - padIn * 0.55f);
-            textPaint.setTypeface(tfBold);
-            textPaint.setColor(0xFF4ADE80);
-            textPaint.setTextSize(Math.max(14.5f, barH * 0.32f));
-            String durStr = builtInRt.getEtaDurationLabel();
-            float durW = textPaint.measureText(durStr);
-            canvasDrawCenteredText(canvas, durStr, contentLeft, rTmp3.top + barH * 0.34f);
-
-            textPaint.setTypeface(tfRegular);
-            textPaint.setColor(0xFFE4EEF8);
-            textPaint.setTextSize(Math.max(11.2f, barH * 0.215f));
-            float detailL = contentLeft + durW + Math.max(8f, barH * 0.13f);
-            if (sepX - detailL > 52f) {
-                CharSequence ellDet = TextUtils.ellipsize(builtInRt.getEtaDistanceAndClockLabel(), textPaint,
-                        sepX - detailL - padIn * 0.55f, TextUtils.TruncateAt.END);
-                canvasDrawCenteredText(canvas, ellDet.toString(), detailL, rTmp3.top + barH * 0.36f);
-            }
-            textPaint.setColor(0xFFB4C4D8);
-            textPaint.setTextSize(Math.max(11.2f, barH * 0.215f));
-            CharSequence ellDest = TextUtils.ellipsize(builtInRt.destName, textPaint, infoAvail, TextUtils.TruncateAt.END);
-            canvasDrawCenteredText(canvas, ellDest.toString(), contentLeft, rTmp3.top + barH * 0.72f);
-        } else if (activeNav) {
-            // ACTIVE NAVIGATION: [ Optional Speed | Cancel | ETA + Dist/Clock | Voice ] in ONE architectural bar
-            float barH = Math.max(54f, Math.min(cardH * 0.128f, 68f * sc));
-            float barW = Math.min(maxConsoleW, Math.max(cardW * 0.44f, 330f * sc));
-            rTmp3.set(bounds.left + mapPad, bounds.bottom - mapPad - barH,
-                    bounds.left + mapPad + barW, bounds.bottom - mapPad);
-            drawKpGlassPanel(canvas, rTmp3, hudRad, mapGlassGrad, 0x5834D399, Math.max(1.1f, 1.25f * sc), 0xFF34D399);
-
-            float btnSz = Math.max(36f, barH * 0.66f);
-            float padIn = (barH - btnSz) * 0.5f;
-            float leftEdge = rTmp3.left;
-            if (navShowSpeedometer && barW > 260f * sc) {
-                float spdW = Math.max(58f, barH * 0.96f);
-                drawConsoleSpeedChamber(canvas, rTmp3.left, rTmp3.top, spdW, barH, dispSpeed, navUseMiles, hasFix, speedFrac, speedLaserCol);
-                leftEdge = rTmp3.left + spdW;
-            }
-
-            page3CancelRouteRect.set(
-                    leftEdge + padIn, rTmp3.centerY() - btnSz * 0.5f,
-                    leftEdge + padIn + btnSz, rTmp3.centerY() + btnSz * 0.5f);
-            drawCancelCrossTile(canvas, page3CancelRouteRect, hudRad * 0.72f, activeMapHudBtn == P3_HUD_CANCEL_ROUTE);
-
-            page3VoiceBtnRect.set(
-                    rTmp3.right - padIn - btnSz, rTmp3.centerY() - btnSz * 0.5f,
-                    rTmp3.right - padIn, rTmp3.centerY() + btnSz * 0.5f);
-            boolean voiceMuted = (nativeRouteManager != null && nativeRouteManager.isVoiceMuted());
-            drawVoiceMuteTile(canvas, page3VoiceBtnRect, hudRad * 0.72f, voiceMuted, activeMapHudBtn == P3_HUD_VOICE);
-
-            strokePaint.setShader(null);
-            strokePaint.setColor(0x26FFFFFF);
-            strokePaint.setStrokeWidth(Math.max(1.0f, 1.05f * sc));
-            float ldX = page3CancelRouteRect.right + padIn * 0.55f;
-            float rdX = page3VoiceBtnRect.left - padIn * 0.55f;
-            canvas.drawLine(ldX, rTmp3.top + barH * 0.20f, ldX, rTmp3.bottom - barH * 0.20f, strokePaint);
-            canvas.drawLine(rdX, rTmp3.top + barH * 0.20f, rdX, rTmp3.bottom - barH * 0.20f, strokePaint);
-
-            float midCx = (ldX + rdX) * 0.5f;
-            float midAvail = Math.max(58f, (rdX - ldX) - 10f * sc);
-            textPaint.setTypeface(tfBold);
-            textPaint.setTextAlign(Paint.Align.CENTER);
-            textPaint.setColor(0xFF4ADE80);
-            textPaint.setTextSize(Math.max(14.5f, barH * 0.34f));
-            CharSequence ellDur = TextUtils.ellipsize(builtInRt.getEtaDurationLabel(), textPaint, midAvail, TextUtils.TruncateAt.END);
-            canvasDrawCenteredText(canvas, ellDur.toString(), midCx, rTmp3.top + barH * 0.34f);
-
-            textPaint.setTypeface(tfRegular);
-            textPaint.setColor(0xFFE4EEF8);
-            textPaint.setTextSize(Math.max(11.2f, barH * 0.225f));
-            CharSequence ellDet = TextUtils.ellipsize(builtInRt.getEtaDistanceAndClockLabel(), textPaint, midAvail, TextUtils.TruncateAt.END);
-            canvasDrawCenteredText(canvas, ellDet.toString(), midCx, rTmp3.top + barH * 0.72f);
-        } else {
-            // IDLE: Unified Pioneer Architectural Speed + Map Telemetry Bar (exact twin of Home Mode 2 GPS/Trip Widget!)
-            float barH = Math.max(48f, Math.min(cardH * 0.112f, 58f * sc));
+        boolean routeBarActive = (builtInRt != null);
+        if (!routeBarActive) {
+            // IDLE: ONE Unified Kenwood + Pioneer Architectural Instrument Pod (Speedometer | Map Layer & 3D/Zoom)
+            float podH = Math.max(50f, Math.min(cardH * 0.118f, 64f * sc));
             boolean is3d = (wsCam != null && wsCam.is3dEnabled());
             int zDisp = (wsCam != null) ? wsCam.getZoomInt() : 16;
-            boolean trafficOn = (liveMapTileRenderer != null && liveMapTileRenderer.isTrafficLayerActive());
             String layerTitle = (liveMapTileRenderer != null ? liveMapTileRenderer.getMapLayerShortLabel() : "Google Maps");
-            String metaSub = (is3d ? "3D VIEW" : "2D VIEW") + "  ·  Z" + zDisp + (hasFix ? "  ·  GPS" : "");
+            String metaSub = (is3d ? "3D View" : "2D View") + "  |  Z" + zDisp;
+            boolean trafficOn = (liveMapTileRenderer != null && liveMapTileRenderer.isTrafficLayerActive());
 
-            float spdW = navShowSpeedometer ? Math.max(66f, barH * 1.24f) : 0f;
+            float spdColW = navShowSpeedometer ? Math.max(66f, podH * 1.24f) : 0f;
             textPaint.setTypeface(tfBold);
-            textPaint.setTextSize(Math.max(11.5f, barH * 0.255f));
-            float t1W = textPaint.measureText(layerTitle) + (trafficOn ? 14f * sc : 0f);
+            textPaint.setTextSize(Math.max(11.5f, podH * 0.245f));
+            float titleW = textPaint.measureText(layerTitle);
             textPaint.setTypeface(tfRegular);
-            textPaint.setTextSize(Math.max(10f, barH * 0.205f));
-            float t2W = textPaint.measureText(metaSub);
-            float infoW = Math.max(t1W, t2W) + Math.max(24f, barH * 0.50f);
-            float barW = Math.min(maxConsoleW, spdW + infoW);
+            textPaint.setTextSize(Math.max(10f, podH * 0.195f));
+            float subW = textPaint.measureText(metaSub);
+            float dotLead = trafficOn ? (12f * sc) : 0f;
+            float rightPadX = Math.max(14f, podH * 0.26f);
+            float infoColW = Math.max(titleW + dotLead, subW) + rightPadX * 1.85f;
+            float maxPodW = Math.max(120f, botRightBeforeTraffic - (bounds.left + mapPad));
+            float podW = Math.min(maxPodW, spdColW + infoColW);
 
-            rTmp3.set(bounds.left + mapPad, bounds.bottom - mapPad - barH,
-                    bounds.left + mapPad + barW, bounds.bottom - mapPad);
-            drawKpGlassPanel(canvas, rTmp3, hudRad, mapGlassGrad, 0x3EFFFFFF, Math.max(1.1f, 1.2f * sc), 0);
+            rTmp3.set(bounds.left + mapPad, bounds.bottom - mapPad - podH,
+                    bounds.left + mapPad + podW, bounds.bottom - mapPad);
+            drawKpGlassCard(canvas, rTmp3, cardUiRad, mapGlassGrad, 0x3EFFFFFF, Math.max(1.1f, 1.25f * sc), 0x5626A8FF);
 
+            float infoStartX = rTmp3.left + rightPadX * 0.85f;
             if (navShowSpeedometer) {
-                drawConsoleSpeedChamber(canvas, rTmp3.left, rTmp3.top, spdW, barH, dispSpeed, navUseMiles, hasFix, speedFrac, speedLaserCol);
+                float divX = rTmp3.left + spdColW;
+                float spdCx = rTmp3.left + spdColW * 0.50f;
+                textPaint.setTypeface(tfRegular);
+                textPaint.setTextAlign(Paint.Align.CENTER);
+                textPaint.setColor(0xFFFFFFFF);
+                textPaint.setTextSize(Math.max(18f, podH * 0.42f));
+                canvasDrawCenteredText(canvas, String.valueOf(dispSpeed), spdCx, rTmp3.top + podH * 0.40f);
+
+                textPaint.setColor(0xB8C6D6E8);
+                textPaint.setTextSize(Math.max(9.5f, podH * 0.18f));
+                canvasDrawCenteredText(canvas, navUseMiles ? "mph" : "km/h", spdCx, rTmp3.top + podH * 0.74f);
+
+                float barPad = spdColW * 0.16f;
+                float barY = rTmp3.bottom - Math.max(4.5f, podH * 0.085f);
+                float barW = spdColW - barPad * 2f;
+                strokePaint.setShader(null);
+                strokePaint.setStrokeCap(Paint.Cap.ROUND);
+                strokePaint.setStrokeWidth(Math.max(2.0f, 2.2f * sc));
+                strokePaint.setColor(0x26FFFFFF);
+                canvas.drawLine(rTmp3.left + barPad, barY, rTmp3.left + barPad + barW, barY, strokePaint);
+                if (hasFix && spdFrac > 0.01f) {
+                    strokePaint.setColor(spdBarColor);
+                    canvas.drawLine(rTmp3.left + barPad, barY, rTmp3.left + barPad + barW * spdFrac, barY, strokePaint);
+                }
+
+                strokePaint.setColor(0x28FFFFFF);
+                strokePaint.setStrokeWidth(Math.max(1.0f, 1.05f * sc));
+                canvas.drawLine(divX, rTmp3.top + podH * 0.18f, divX, rTmp3.bottom - podH * 0.18f, strokePaint);
+                infoStartX = divX + rightPadX * 0.85f;
             }
 
-            float txtLeft = rTmp3.left + spdW + Math.max(12f, barH * 0.24f);
-            float txtAvail = Math.max(50f, rTmp3.right - txtLeft - Math.max(10f, barH * 0.20f));
-            float dotLead = 0f;
+            float availInfoW = Math.max(40f, rTmp3.right - infoStartX - rightPadX * 0.75f);
+            float row1Y = rTmp3.top + podH * 0.36f;
+            float row2Y = rTmp3.top + podH * 0.69f;
             if (trafficOn) {
                 fillPaint.setShader(null);
-                fillPaint.setColor(0xFF34D399);
-                canvas.drawCircle(txtLeft + 3.2f * sc, rTmp3.top + barH * 0.34f, 3.0f * sc, fillPaint);
-                dotLead = 11f * sc;
+                fillPaint.setColor(0xFF22C55E);
+                canvas.drawCircle(infoStartX + 3.2f * sc, row1Y, 3.0f * sc, fillPaint);
             }
             textPaint.setTypeface(tfBold);
             textPaint.setTextAlign(Paint.Align.LEFT);
-            textPaint.setColor(0xFFF4F8FF);
-            textPaint.setTextSize(Math.max(11.5f, barH * 0.255f));
-            CharSequence ellT1 = TextUtils.ellipsize(layerTitle, textPaint, Math.max(36f, txtAvail - dotLead), TextUtils.TruncateAt.END);
-            canvasDrawCenteredText(canvas, ellT1.toString(), txtLeft + dotLead, rTmp3.top + barH * 0.34f);
+            textPaint.setColor(0xFFF4F8FC);
+            textPaint.setTextSize(Math.max(11.5f, podH * 0.245f));
+            CharSequence ellTitle = TextUtils.ellipsize(layerTitle, textPaint,
+                    Math.max(30f, availInfoW - dotLead), TextUtils.TruncateAt.END);
+            canvasDrawCenteredText(canvas, ellTitle.toString(), infoStartX + dotLead, row1Y);
 
             textPaint.setTypeface(tfRegular);
-            textPaint.setColor(0xA8C0D0E2);
-            textPaint.setTextSize(Math.max(10f, barH * 0.205f));
-            CharSequence ellT2 = TextUtils.ellipsize(metaSub, textPaint, txtAvail, TextUtils.TruncateAt.END);
-            canvasDrawCenteredText(canvas, ellT2.toString(), txtLeft, rTmp3.top + barH * 0.70f);
+            textPaint.setColor(0xB4B8CADC);
+            textPaint.setTextSize(Math.max(10f, podH * 0.195f));
+            CharSequence ellMeta = TextUtils.ellipsize(metaSub, textPaint, availInfoW, TextUtils.TruncateAt.END);
+            canvasDrawCenteredText(canvas, ellMeta.toString(), infoStartX, row2Y);
+        } else {
+            // ROUTE PREVIEW / ACTIVE NAVIGATION: Architectural Speedometer Tile (left) + Route/ETA Console Card
+            float barH = !builtInRt.navigatingStarted
+                    ? Math.max(58f, Math.min(cardH * 0.140f, 74f * sc))
+                    : Math.max(54f, Math.min(cardH * 0.130f, 68f * sc));
+            float botLeftAfterSpd = bounds.left + mapPad;
+            if (navShowSpeedometer) {
+                float spdW = Math.max(56f, barH * 1.05f);
+                rTmp2.set(bounds.left + mapPad, bounds.bottom - mapPad - barH,
+                        bounds.left + mapPad + spdW, bounds.bottom - mapPad);
+                drawKpGlassCard(canvas, rTmp2, cardUiRad, mapGlassGrad, 0x3EFFFFFF, Math.max(1.1f, 1.25f * sc), 0);
+
+                textPaint.setTypeface(tfRegular);
+                textPaint.setTextAlign(Paint.Align.CENTER);
+                textPaint.setColor(0xFFFFFFFF);
+                textPaint.setTextSize(Math.max(18f, barH * 0.38f));
+                canvasDrawCenteredText(canvas, String.valueOf(dispSpeed), rTmp2.centerX(), rTmp2.top + barH * 0.40f);
+                textPaint.setColor(0xB8C6D6E8);
+                textPaint.setTextSize(Math.max(9.5f, barH * 0.17f));
+                canvasDrawCenteredText(canvas, navUseMiles ? "mph" : "km/h", rTmp2.centerX(), rTmp2.top + barH * 0.74f);
+
+                float barPad = spdW * 0.16f;
+                float barY = rTmp2.bottom - Math.max(4.5f, barH * 0.085f);
+                float barW = spdW - barPad * 2f;
+                strokePaint.setShader(null);
+                strokePaint.setStrokeCap(Paint.Cap.ROUND);
+                strokePaint.setStrokeWidth(Math.max(2.0f, 2.2f * sc));
+                strokePaint.setColor(0x26FFFFFF);
+                canvas.drawLine(rTmp2.left + barPad, barY, rTmp2.left + barPad + barW, barY, strokePaint);
+                if (hasFix && spdFrac > 0.01f) {
+                    strokePaint.setColor(spdBarColor);
+                    canvas.drawLine(rTmp2.left + barPad, barY, rTmp2.left + barPad + barW * spdFrac, barY, strokePaint);
+                }
+                botLeftAfterSpd = rTmp2.right + Math.max(8f, mapPad * 0.58f);
+            }
+
+            if (!builtInRt.navigatingStarted) {
+                float maxBarW = Math.max(210f, botRightBeforeTraffic - botLeftAfterSpd);
+                float barW = Math.min(maxBarW, Math.max(cardW * 0.54f, 350f * sc));
+                rTmp3.set(botLeftAfterSpd, bounds.bottom - mapPad - barH,
+                        botLeftAfterSpd + barW, bounds.bottom - mapPad);
+                drawKpGlassCard(canvas, rTmp3, cardUiRad, mapGlassGrad, 0x44FFFFFF, Math.max(1.1f, 1.25f * sc), 0x7026A8FF);
+
+                float padIn = Math.max(9f, barH * 0.16f);
+                float cancelSz = Math.max(36f, barH * 0.66f);
+                page3CancelRouteRect.set(
+                        rTmp3.right - padIn - cancelSz, rTmp3.centerY() - cancelSz * 0.5f,
+                        rTmp3.right - padIn, rTmp3.centerY() + cancelSz * 0.5f);
+                drawCancelCrossTile(canvas, page3CancelRouteRect, activeMapHudBtn == P3_HUD_CANCEL_ROUTE);
+
+                float startH = Math.max(38f, barH * 0.66f);
+                float startW = Math.max(startH * 2.45f, Math.min(barW * 0.34f, 150f * sc));
+                page3StartNavBtnRect.set(
+                        page3CancelRouteRect.left - padIn * 0.72f - startW, rTmp3.centerY() - startH * 0.5f,
+                        page3CancelRouteRect.left - padIn * 0.72f, rTmp3.centerY() + startH * 0.5f);
+                boolean stPr = (activeMapHudBtn == P3_HUD_START_NAV);
+                drawKpGlassCard(canvas, page3StartNavBtnRect, tileUiRad,
+                        stPr ? settingsBlueBadgeGrad : settingsCheckBtnGrad,
+                        0xB094DEFF, Math.max(1.1f, 1.2f * sc), 0);
+
+                float navIcR = startH * 0.21f;
+                float navIcX = page3StartNavBtnRect.left + startH * 0.45f;
+                float navIcY = page3StartNavBtnRect.centerY();
+                pathTmp.reset();
+                pathTmp.moveTo(navIcX + navIcR, navIcY);
+                pathTmp.lineTo(navIcX - navIcR * 0.85f, navIcY - navIcR * 0.76f);
+                pathTmp.lineTo(navIcX - navIcR * 0.34f, navIcY);
+                pathTmp.lineTo(navIcX - navIcR * 0.85f, navIcY + navIcR * 0.76f);
+                pathTmp.close();
+                fillPaint.setColor(0xFFFFFFFF);
+                canvas.drawPath(pathTmp, fillPaint);
+
+                textPaint.setTypeface(tfBold);
+                textPaint.setTextAlign(Paint.Align.LEFT);
+                textPaint.setColor(0xFFFFFFFF);
+                textPaint.setTextSize(Math.max(12.5f, startH * 0.38f));
+                float stTxtL = navIcX + navIcR + Math.max(5f, startH * 0.14f);
+                CharSequence ellStart = TextUtils.ellipsize("เริ่มนำทาง", textPaint,
+                        Math.max(40f, page3StartNavBtnRect.right - stTxtL - padIn * 0.45f), TextUtils.TruncateAt.END);
+                canvasDrawCenteredText(canvas, ellStart.toString(), stTxtL, navIcY);
+
+                float sepX = page3StartNavBtnRect.left - padIn * 0.70f;
+                strokePaint.setShader(null);
+                strokePaint.setColor(0x28FFFFFF);
+                strokePaint.setStrokeWidth(Math.max(1.0f, 1.05f * sc));
+                canvas.drawLine(sepX, rTmp3.top + barH * 0.18f, sepX, rTmp3.bottom - barH * 0.18f, strokePaint);
+
+                float infoL = rTmp3.left + padIn * 1.15f;
+                float infoAvail = Math.max(60f, sepX - infoL - padIn * 0.6f);
+                textPaint.setTypeface(tfBold);
+                textPaint.setColor(0xFF4ADE80);
+                textPaint.setTextSize(Math.max(15f, barH * 0.32f));
+                String durStr = builtInRt.getEtaDurationLabel();
+                float durW = textPaint.measureText(durStr);
+                canvasDrawCenteredText(canvas, durStr, infoL, rTmp3.top + barH * 0.35f);
+
+                textPaint.setTypeface(tfRegular);
+                textPaint.setColor(0xFFE6F0FA);
+                textPaint.setTextSize(Math.max(11.5f, barH * 0.22f));
+                float detailL = infoL + durW + Math.max(8f, barH * 0.14f);
+                if (sepX - detailL > 56f) {
+                    CharSequence ellDet = TextUtils.ellipsize(builtInRt.getEtaDistanceAndClockLabel(), textPaint,
+                            sepX - detailL - padIn * 0.6f, TextUtils.TruncateAt.END);
+                    canvasDrawCenteredText(canvas, ellDet.toString(), detailL, rTmp3.top + barH * 0.36f);
+                }
+                textPaint.setColor(0xFFC2D4E8);
+                textPaint.setTextSize(Math.max(11.5f, barH * 0.22f));
+                CharSequence ellDest = TextUtils.ellipsize(builtInRt.destName, textPaint, infoAvail, TextUtils.TruncateAt.END);
+                canvasDrawCenteredText(canvas, ellDest.toString(), infoL, rTmp3.top + barH * 0.72f);
+            } else {
+                float maxBarW = Math.max(200f, botRightBeforeTraffic - botLeftAfterSpd);
+                float barW = Math.min(maxBarW, Math.max(cardW * 0.38f, 286f * sc));
+                rTmp3.set(botLeftAfterSpd, bounds.bottom - mapPad - barH,
+                        botLeftAfterSpd + barW, bounds.bottom - mapPad);
+                drawKpGlassCard(canvas, rTmp3, cardUiRad, mapGlassGrad, 0x6234D399, Math.max(1.1f, 1.25f * sc), 0x8034D399);
+
+                float btnSz = Math.max(36f, barH * 0.68f);
+                float padIn = (barH - btnSz) * 0.5f;
+                page3CancelRouteRect.set(
+                        rTmp3.left + padIn, rTmp3.centerY() - btnSz * 0.5f,
+                        rTmp3.left + padIn + btnSz, rTmp3.centerY() + btnSz * 0.5f);
+                drawCancelCrossTile(canvas, page3CancelRouteRect, activeMapHudBtn == P3_HUD_CANCEL_ROUTE);
+
+                page3VoiceBtnRect.set(
+                        rTmp3.right - padIn - btnSz, rTmp3.centerY() - btnSz * 0.5f,
+                        rTmp3.right - padIn, rTmp3.centerY() + btnSz * 0.5f);
+                boolean voiceMuted = (nativeRouteManager != null && nativeRouteManager.isVoiceMuted());
+                drawVoiceMuteTile(canvas, page3VoiceBtnRect, voiceMuted, activeMapHudBtn == P3_HUD_VOICE);
+
+                strokePaint.setShader(null);
+                strokePaint.setColor(0x28FFFFFF);
+                strokePaint.setStrokeWidth(Math.max(1.0f, 1.05f * sc));
+                float ldX = page3CancelRouteRect.right + padIn * 0.55f;
+                float rdX = page3VoiceBtnRect.left - padIn * 0.55f;
+                canvas.drawLine(ldX, rTmp3.top + barH * 0.20f, ldX, rTmp3.bottom - barH * 0.20f, strokePaint);
+                canvas.drawLine(rdX, rTmp3.top + barH * 0.20f, rdX, rTmp3.bottom - barH * 0.20f, strokePaint);
+
+                float midCx = (ldX + rdX) * 0.5f;
+                float midAvail = Math.max(60f, (rdX - ldX) - 10f * sc);
+                textPaint.setTypeface(tfBold);
+                textPaint.setTextAlign(Paint.Align.CENTER);
+                textPaint.setColor(0xFF4ADE80);
+                textPaint.setTextSize(Math.max(14.5f, barH * 0.34f));
+                CharSequence ellDur = TextUtils.ellipsize(builtInRt.getEtaDurationLabel(), textPaint, midAvail, TextUtils.TruncateAt.END);
+                canvasDrawCenteredText(canvas, ellDur.toString(), midCx, rTmp3.top + barH * 0.35f);
+
+                textPaint.setTypeface(tfRegular);
+                textPaint.setColor(0xFFE6F0FA);
+                textPaint.setTextSize(Math.max(11.5f, barH * 0.22f));
+                CharSequence ellDet = TextUtils.ellipsize(builtInRt.getEtaDistanceAndClockLabel(), textPaint, midAvail, TextUtils.TruncateAt.END);
+                canvasDrawCenteredText(canvas, ellDet.toString(), midCx, rTmp3.top + barH * 0.72f);
+            }
         }
 
         canvas.restore();
-    }
-
-    /**
-     * Left Speedometer Chamber inside the unified Bottom-Left Pioneer Console
-     * (mirrors Home Mode 2 GPS/Trip Card: crisp tfRegular digits + thin bottom laser speed bar + etched vertical divider).
-     */
-    private void drawConsoleSpeedChamber(
-            Canvas c, float left, float top, float w, float h,
-            int dispSpeed, boolean useMiles, boolean hasFix, float speedFrac, int laserCol) {
-        float cx = left + w * 0.50f;
-        textPaint.setTypeface(tfRegular);
-        textPaint.setTextAlign(Paint.Align.CENTER);
-        textPaint.setColor(0xFFFFFFFF);
-        textPaint.setTextSize(Math.max(16f, h * 0.44f));
-        canvasDrawCenteredText(c, String.valueOf(dispSpeed), cx, top + h * 0.41f);
-
-        textPaint.setColor(0xB8C6D4E4);
-        textPaint.setTextSize(Math.max(9.5f, h * 0.185f));
-        canvasDrawCenteredText(c, useMiles ? "mph" : "km/h", cx, top + h * 0.75f);
-
-        // Restrained Pioneer horizontal bottom speed laser track (echoes Home Media scrub bar!)
-        float trackPad = w * 0.17f;
-        float trackY = top + h - Math.max(3.6f, h * 0.065f);
-        float trackL = left + trackPad;
-        float trackR = left + w - trackPad;
-        strokePaint.setShader(null);
-        strokePaint.setStrokeCap(Paint.Cap.ROUND);
-        strokePaint.setStrokeWidth(Math.max(1.8f, 2.0f * sc));
-        strokePaint.setColor(0x28FFFFFF);
-        c.drawLine(trackL, trackY, trackR, trackY, strokePaint);
-        if (hasFix && speedFrac > 0.01f) {
-            strokePaint.setColor(laserCol);
-            c.drawLine(trackL, trackY, trackL + (trackR - trackL) * speedFrac, trackY, strokePaint);
-        }
-
-        // Etched vertical frosted-glass divider separating Speed from Telemetry/ETA
-        strokePaint.setColor(0x28FFFFFF);
-        strokePaint.setStrokeWidth(Math.max(1.0f, 1.05f * sc));
-        c.drawLine(left + w, top + h * 0.18f, left + w, top + h * 0.82f, strokePaint);
     }
 
     private void drawFullScreenOrExitPill(Canvas c, RectF r, boolean isFullScreen, boolean pressed) {
@@ -4688,17 +4558,18 @@ public final class LauncherView extends View {
             drawFullScreenMapPill(c, r);
             return;
         }
-        float rad = Math.max(8f, Math.min(r.height() * 0.30f, 11.5f * sc));
-        drawKpGlassPanel(c, r, rad,
+        float rad = Math.min(r.height() * 0.28f, 10f * sc);
+        drawKpGlassCard(c, r, rad,
                 pressed ? mapGlassActiveGrad : mapGlassGrad,
-                pressed ? 0xCC38B6FF : 0x3EFFFFFF, Math.max(1.05f, 1.2f * sc), pressed ? 0xFF38B6FF : 0);
+                pressed ? 0xCC38B6FF : 0x3EFFFFFF, Math.max(1.05f, 1.2f * sc),
+                pressed ? 0x9038B6FF : 0x5826A8FF);
 
         final String lbl = "ย่อจอ";
-        float iconSz = r.height() * 0.40f;
-        float gap = Math.max(6f, r.height() * 0.17f);
-        float maxW = Math.max(30f, r.width() - r.height() * 0.48f);
+        float iconSz = r.height() * 0.42f;
+        float gap = Math.max(6f, r.height() * 0.18f);
+        float maxW = Math.max(30f, r.width() - r.height() * 0.46f);
         float fSz = Math.max(11f, Math.min(r.height() * 0.40f, 16f * sc));
-        textPaint.setTypeface(tfBold);
+        textPaint.setTypeface(tfRegular);
         textPaint.setTextSize(fSz);
         float lblW = textPaint.measureText(lbl);
         while (fSz > 9.5f && (iconSz + gap + lblW) > maxW) {
@@ -4710,10 +4581,12 @@ public final class LauncherView extends View {
         float icx = startX + iconSz * 0.5f;
         float icy = r.centerY();
         float hh = iconSz * 0.44f;
-        float in = iconSz * 0.14f;
-        strokePaint.setColor(pressed ? 0xFF7AD8FF : 0xFFF2F6FC);
-        strokePaint.setStrokeWidth(Math.max(1.5f, iconSz * 0.125f));
-        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        float in = iconSz * 0.13f;
+        strokePaint.setShader(null);
+        strokePaint.setColor(0xFFF2F6FA);
+        strokePaint.setStrokeWidth(Math.max(1.6f, iconSz * 0.135f));
+        strokePaint.setStrokeCap(Paint.Cap.SQUARE);
+        strokePaint.setStrokeJoin(Paint.Join.MITER);
         c.drawLine(icx - hh, icy - in, icx - in, icy - in, strokePaint);
         c.drawLine(icx - in, icy - hh, icx - in, icy - in, strokePaint);
         c.drawLine(icx + hh, icy - in, icx + in, icy - in, strokePaint);
@@ -4722,138 +4595,284 @@ public final class LauncherView extends View {
         c.drawLine(icx - in, icy + hh, icx - in, icy + in, strokePaint);
         c.drawLine(icx + hh, icy + in, icx + in, icy + in, strokePaint);
         c.drawLine(icx + in, icy + hh, icx + in, icy + in, strokePaint);
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        strokePaint.setStrokeJoin(Paint.Join.ROUND);
 
         textPaint.setTextAlign(Paint.Align.LEFT);
-        textPaint.setColor(0xFFFFFFFF);
+        textPaint.setColor(0xFFF6F9FC);
         canvasDrawCenteredText(c, lbl, startX + iconSz + gap, r.centerY());
-        textPaint.setTypeface(tfRegular);
     }
 
-    private void drawCancelCrossTile(Canvas c, RectF r, float rad, boolean pressed) {
-        drawKpGlassPanel(c, r, rad,
+    private void drawCancelCrossTile(Canvas c, RectF r, boolean pressed) {
+        float rad = Math.min(r.width() * 0.24f, 10f * sc);
+        drawKpGlassCard(c, r, rad,
                 pressed ? mapGlassCrimsonGrad : mapGlassGrad,
-                pressed ? 0xFFFF8A9B : 0x62F87171, Math.max(1.05f, 1.15f * sc), 0xFFEF4444);
-        float xr = Math.min(r.width(), r.height()) * 0.17f;
-        strokePaint.setColor(0xFFFFE4E6);
-        strokePaint.setStrokeWidth(Math.max(1.9f, r.width() * 0.060f));
-        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+                pressed ? 0xD8F87171 : 0x52F87171, Math.max(1.05f, 1.2f * sc), 0);
+        float xr = r.width() * 0.19f;
+        strokePaint.setShader(null);
+        strokePaint.setColor(0xFFFDE4E7);
+        strokePaint.setStrokeWidth(Math.max(1.9f, r.width() * 0.062f));
+        strokePaint.setStrokeCap(Paint.Cap.BUTT);
         c.drawLine(r.centerX() - xr, r.centerY() - xr, r.centerX() + xr, r.centerY() + xr, strokePaint);
         c.drawLine(r.centerX() + xr, r.centerY() - xr, r.centerX() - xr, r.centerY() + xr, strokePaint);
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
     }
 
-    private void drawVoiceMuteTile(Canvas c, RectF r, float rad, boolean muted, boolean pressed) {
-        drawKpGlassPanel(c, r, rad,
+    private void drawVoiceMuteTile(Canvas c, RectF r, boolean muted, boolean pressed) {
+        float rad = Math.min(r.width() * 0.24f, 10f * sc);
+        drawKpGlassCard(c, r, rad,
                 pressed ? mapGlassActiveGrad : mapGlassGrad,
-                pressed ? 0xCC38B6FF : (muted ? 0x38FFFFFF : 0x52FFFFFF),
-                Math.max(1.05f, 1.15f * sc), muted ? 0 : 0xFF38B6FF);
+                pressed ? 0xCC38B6FF : 0x3EFFFFFF, Math.max(1.05f, 1.2f * sc),
+                muted ? 0 : 0x6026A8FF);
 
         float cx = r.centerX();
         float cy = r.centerY();
-        float s = Math.min(r.width(), r.height()) * 0.22f;
+        float s = r.width() * 0.23f;
         pathTmp.reset();
-        pathTmp.moveTo(cx - s * 0.85f, cy - s * 0.42f);
-        pathTmp.lineTo(cx - s * 0.35f, cy - s * 0.42f);
-        pathTmp.lineTo(cx + s * 0.22f, cy - s * 0.92f);
-        pathTmp.lineTo(cx + s * 0.22f, cy + s * 0.92f);
-        pathTmp.lineTo(cx - s * 0.35f, cy + s * 0.42f);
-        pathTmp.lineTo(cx - s * 0.85f, cy + s * 0.42f);
+        pathTmp.moveTo(cx - s * 0.85f, cy - s * 0.40f);
+        pathTmp.lineTo(cx - s * 0.34f, cy - s * 0.40f);
+        pathTmp.lineTo(cx + s * 0.20f, cy - s * 0.88f);
+        pathTmp.lineTo(cx + s * 0.20f, cy + s * 0.88f);
+        pathTmp.lineTo(cx - s * 0.34f, cy + s * 0.40f);
+        pathTmp.lineTo(cx - s * 0.85f, cy + s * 0.40f);
         pathTmp.close();
-        fillPaint.setColor(muted ? 0xFF9AA8BA : 0xFFFFFFFF);
+        fillPaint.setShader(null);
+        fillPaint.setColor(muted ? 0xFF94A4B8 : 0xFFF4F8FC);
         c.drawPath(pathTmp, fillPaint);
 
-        strokePaint.setStrokeCap(Paint.Cap.ROUND);
-        strokePaint.setStrokeWidth(Math.max(1.5f, r.width() * 0.052f));
+        strokePaint.setShader(null);
+        strokePaint.setStrokeCap(Paint.Cap.BUTT);
+        strokePaint.setStrokeWidth(Math.max(1.7f, r.width() * 0.055f));
         if (muted) {
-            strokePaint.setColor(0xFFF87171);
-            c.drawLine(cx + s * 0.45f, cy - s * 0.42f, cx + s * 1.05f, cy + s * 0.42f, strokePaint);
-            c.drawLine(cx + s * 1.05f, cy - s * 0.42f, cx + s * 0.45f, cy + s * 0.42f, strokePaint);
+            strokePaint.setColor(0xFFEF5350);
+            c.drawLine(cx + s * 0.46f, cy - s * 0.38f, cx + s * 1.02f, cy + s * 0.38f, strokePaint);
+            c.drawLine(cx + s * 1.02f, cy - s * 0.38f, cx + s * 0.46f, cy + s * 0.38f, strokePaint);
         } else {
-            strokePaint.setColor(0xFF7AD8FF);
-            rTmp4.set(cx - s * 0.05f, cy - s * 0.55f, cx + s * 0.72f, cy + s * 0.55f);
-            c.drawArc(rTmp4, -50f, 100f, false, strokePaint);
-            rTmp4.set(cx + s * 0.12f, cy - s * 0.92f, cx + s * 1.08f, cy + s * 0.92f);
+            strokePaint.setStrokeCap(Paint.Cap.ROUND);
+            strokePaint.setColor(0xFF56CCFF);
+            rTmp4.set(cx - s * 0.04f, cy - s * 0.52f, cx + s * 0.68f, cy + s * 0.52f);
             c.drawArc(rTmp4, -48f, 96f, false, strokePaint);
+            rTmp4.set(cx + s * 0.14f, cy - s * 0.88f, cx + s * 1.04f, cy + s * 0.88f);
+            c.drawArc(rTmp4, -46f, 92f, false, strokePaint);
         }
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
     }
 
-    private void drawTrafficReportTile(Canvas c, RectF rect, float rad, int activeCount, boolean pressed) {
+    private void drawKp3dGlyph(Canvas c, RectF rect, boolean is3d, boolean pressed) {
         if (rect == null || rect.isEmpty()) return;
         float cx = rect.centerX();
         float cy = rect.centerY();
         float s = Math.min(rect.width(), rect.height());
+        int fg = (pressed || is3d) ? 0xFF66D4FF : 0xFFEAF2FA;
 
-        drawKpGlassPanel(c, rect, rad,
-                pressed ? mapGlassAmberGrad : mapGlassGrad,
-                pressed ? 0xCCF59E0B : 0x3EFFFFFF,
-                Math.max(1.1f, 1.2f * sc),
-                0xFFF59E0B);
-
-        // Bespoke Kenwood + Pioneer architectural hazard triangle (crisp white shell + amber core!)
-        float tr = s * 0.255f;
+        float gy = cy - s * 0.16f;
+        float gw = s * 0.24f;
+        float gh = s * 0.11f;
+        strokePaint.setShader(null);
+        strokePaint.setColor(fg);
+        strokePaint.setStrokeWidth(Math.max(1.35f, s * 0.036f));
+        strokePaint.setStrokeJoin(Paint.Join.MITER);
         pathTmp.reset();
-        pathTmp.moveTo(cx, cy - tr * 0.94f);
-        pathTmp.lineTo(cx + tr * 0.94f, cy + tr * 0.74f);
-        pathTmp.lineTo(cx - tr * 0.94f, cy + tr * 0.74f);
+        if (is3d) {
+            pathTmp.moveTo(cx - gw * 0.62f, gy - gh);
+            pathTmp.lineTo(cx + gw * 0.62f, gy - gh);
+            pathTmp.lineTo(cx + gw, gy + gh);
+            pathTmp.lineTo(cx - gw, gy + gh);
+            pathTmp.close();
+            fillPaint.setShader(null);
+            fillPaint.setColor(0x2A38B6FF);
+            c.drawPath(pathTmp, fillPaint);
+            c.drawPath(pathTmp, strokePaint);
+        } else {
+            pathTmp.addRect(cx - gw * 0.78f, gy - gh * 0.85f, cx + gw * 0.78f, gy + gh * 0.85f, Path.Direction.CW);
+            c.drawPath(pathTmp, strokePaint);
+        }
+        strokePaint.setStrokeJoin(Paint.Join.ROUND);
+
+        textPaint.setTypeface(tfBold);
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        textPaint.setColor(fg);
+        textPaint.setTextSize(Math.max(10f, s * 0.28f));
+        canvasDrawCenteredText(c, is3d ? "3D" : "2D", cx, cy + s * 0.21f);
+        textPaint.setTypeface(tfRegular);
+    }
+
+    private void drawKpHazardGlyph(Canvas c, float cx, float cy, float r, int accentColor) {
+        pathTmp.reset();
+        pathTmp.moveTo(cx, cy - r * 0.94f);
+        pathTmp.lineTo(cx + r * 0.96f, cy + r * 0.78f);
+        pathTmp.lineTo(cx - r * 0.96f, cy + r * 0.78f);
         pathTmp.close();
         strokePaint.setShader(null);
-        strokePaint.setColor(pressed ? 0xFFFCD34D : 0xFFF2F6FC);
-        strokePaint.setStrokeWidth(Math.max(1.65f, s * 0.044f));
-        strokePaint.setStrokeJoin(Paint.Join.ROUND);
-        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        strokePaint.setColor(0xFFF2F6FA);
+        strokePaint.setStrokeWidth(Math.max(1.75f, r * 0.145f));
+        strokePaint.setStrokeJoin(Paint.Join.MITER);
+        strokePaint.setStrokeCap(Paint.Cap.BUTT);
         c.drawPath(pathTmp, strokePaint);
 
-        strokePaint.setColor(0xFFF59E0B);
-        c.drawLine(cx, cy - tr * 0.28f, cx, cy + tr * 0.22f, strokePaint);
+        strokePaint.setColor(accentColor);
+        strokePaint.setStrokeWidth(Math.max(2.0f, r * 0.17f));
+        c.drawLine(cx, cy - r * 0.30f, cx, cy + r * 0.24f, strokePaint);
         fillPaint.setShader(null);
-        fillPaint.setColor(0xFFF59E0B);
-        c.drawCircle(cx, cy + tr * 0.50f, Math.max(1.5f, s * 0.036f), fillPaint);
+        fillPaint.setColor(accentColor);
+        float dSz = Math.max(1.6f, r * 0.105f);
+        c.drawRect(cx - dSz, cy + r * 0.42f, cx + dSz, cy + r * 0.42f + dSz * 1.9f, fillPaint);
+        strokePaint.setStrokeJoin(Paint.Join.ROUND);
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+    }
 
-        // Clean architectural counter badge ONLY when active incidents > 0
+    private void drawTrafficReportTile(Canvas c, RectF rect, int activeCount, boolean pressed) {
+        if (rect == null || rect.isEmpty()) return;
+        float rad = Math.min(rect.width() * 0.24f, 11.5f * sc);
+        boolean hasReports = activeCount > 0;
+
+        drawKpGlassCard(c, rect, rad,
+                pressed ? mapGlassAmberGrad : mapGlassGrad,
+                pressed ? 0xD8F59E0B : (hasReports ? 0x88F59E0B : 0x3EFFFFFF),
+                Math.max(1.1f, 1.25f * sc),
+                0x88F59E0B);
+
+        drawKpHazardGlyph(c, rect.centerX(), rect.centerY(), rect.width() * 0.245f, 0xFFF5A623);
+
         if (activeCount > 0) {
-            float br = Math.max(7.2f, s * 0.165f);
-            float bx = rect.right - br * 0.72f;
-            float by = rect.top + br * 0.72f;
-            fillPaint.setColor(0xFFEF4444);
-            c.drawCircle(bx, by, br, fillPaint);
-            strokePaint.setColor(0xF0FFFFFF);
-            strokePaint.setStrokeWidth(Math.max(1.0f, 1.1f * sc));
-            c.drawCircle(bx, by, br, strokePaint);
+            float bh = Math.max(15f, rect.width() * 0.30f);
+            String cntTxt = activeCount > 9 ? "9+" : String.valueOf(activeCount);
             textPaint.setTypeface(tfBold);
+            textPaint.setTextSize(bh * 0.68f);
+            float bw = Math.max(bh, textPaint.measureText(cntTxt) + bh * 0.48f);
+            rTmp4.set(rect.right - bw + 2f * sc, rect.top - 2f * sc, rect.right + 2f * sc, rect.top - 2f * sc + bh);
+            fillPaint.setShader(null);
+            fillPaint.setColor(0xFFDC2626);
+            c.drawRoundRect(rTmp4, bh * 0.35f, bh * 0.35f, fillPaint);
+            strokePaint.setColor(0xE8FFFFFF);
+            strokePaint.setStrokeWidth(Math.max(1.0f, 1.1f * sc));
+            c.drawRoundRect(rTmp4, bh * 0.35f, bh * 0.35f, strokePaint);
             textPaint.setTextAlign(Paint.Align.CENTER);
             textPaint.setColor(0xFFFFFFFF);
-            textPaint.setTextSize(br * 1.15f);
-            canvasDrawCenteredText(c, activeCount > 9 ? "9+" : String.valueOf(activeCount), bx, by);
+            canvasDrawCenteredText(c, cntTxt, rTmp4.centerX(), rTmp4.centerY());
             textPaint.setTypeface(tfRegular);
         }
+    }
+
+    private void drawKpLayersGlyph(Canvas c, RectF rect, boolean satOn, boolean trafficOn, boolean pressed) {
+        if (rect == null || rect.isEmpty()) return;
+        float cx = rect.centerX();
+        float cy = rect.centerY();
+        float s = Math.min(rect.width(), rect.height());
+        float dw = s * 0.26f;
+        float dh = s * 0.13f;
+        int fg = pressed ? 0xFF66D4FF : (satOn ? 0xFF6EE7B7 : 0xFFF2F6FA);
+
+        float topY = cy - s * 0.08f;
+        pathTmp.reset();
+        pathTmp.moveTo(cx, topY - dh);
+        pathTmp.lineTo(cx + dw, topY);
+        pathTmp.lineTo(cx, topY + dh);
+        pathTmp.lineTo(cx - dw, topY);
+        pathTmp.close();
+        fillPaint.setShader(null);
+        fillPaint.setColor(satOn ? 0x3634D399 : (trafficOn ? 0x2A38B6FF : 0x1EFFFFFF));
+        c.drawPath(pathTmp, fillPaint);
+
+        strokePaint.setShader(null);
+        strokePaint.setColor(fg);
+        strokePaint.setStrokeWidth(Math.max(1.45f, s * 0.038f));
+        strokePaint.setStrokeCap(Paint.Cap.BUTT);
+        strokePaint.setStrokeJoin(Paint.Join.MITER);
+        c.drawPath(pathTmp, strokePaint);
+
+        float midY = cy + s * 0.08f;
+        pathTmp.reset();
+        pathTmp.moveTo(cx - dw * 0.92f, midY - dh * 0.22f);
+        pathTmp.lineTo(cx, midY + dh * 0.72f);
+        pathTmp.lineTo(cx + dw * 0.92f, midY - dh * 0.22f);
+        c.drawPath(pathTmp, strokePaint);
+
+        float botY = cy + s * 0.20f;
+        pathTmp.reset();
+        pathTmp.moveTo(cx - dw * 0.76f, botY - dh * 0.18f);
+        pathTmp.lineTo(cx, botY + dh * 0.62f);
+        pathTmp.lineTo(cx + dw * 0.76f, botY - dh * 0.18f);
+        c.drawPath(pathTmp, strokePaint);
+
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        strokePaint.setStrokeJoin(Paint.Join.ROUND);
+    }
+
+    private void drawKpCompassGlyph(Canvas c, RectF rect, LiveMapTileRenderer.MapCamera cam, boolean pressed) {
+        if (rect == null || rect.isEmpty()) return;
+        float cx = rect.centerX();
+        float cy = rect.centerY();
+        float r = Math.min(rect.width(), rect.height()) * 0.28f;
+        boolean recenterNeeded = (cam != null && !cam.isFollowingGps());
+
+        if (recenterNeeded) {
+            drawGpsTargetGlyph(c, cx, cy, r * 1.02f, pressed ? 0xFF8CE2FF : 0xFF56CCFF);
+            return;
+        }
+
+        strokePaint.setShader(null);
+        strokePaint.setColor(0x42FFFFFF);
+        strokePaint.setStrokeWidth(Math.max(1.1f, r * 0.09f));
+        c.drawCircle(cx, cy, r * 1.02f, strokePaint);
+
+        c.save();
+        if (cam != null && cam.isHeadingUp()) {
+            c.rotate(-cam.getDisplayBearingDeg(), cx, cy);
+        }
+        float nr = r * 0.84f;
+        float nw = r * 0.30f;
+        fillPaint.setShader(null);
+        fillPaint.setColor(0xFFEF4444);
+        pathTmp.reset();
+        pathTmp.moveTo(cx, cy - nr);
+        pathTmp.lineTo(cx + nw, cy);
+        pathTmp.lineTo(cx - nw, cy);
+        pathTmp.close();
+        c.drawPath(pathTmp, fillPaint);
+
+        fillPaint.setColor(0xFFE6EEF6);
+        pathTmp.reset();
+        pathTmp.moveTo(cx, cy + nr);
+        pathTmp.lineTo(cx + nw, cy);
+        pathTmp.lineTo(cx - nw, cy);
+        pathTmp.close();
+        c.drawPath(pathTmp, fillPaint);
+
+        fillPaint.setColor(0xFF0A0F18);
+        c.drawCircle(cx, cy, Math.max(1.5f, r * 0.14f), fillPaint);
+        c.restore();
     }
 
     private void drawGpsTargetGlyph(Canvas c, float cx, float cy, float r, int color) {
         strokePaint.setShader(null);
         strokePaint.setColor(color);
-        strokePaint.setStrokeWidth(Math.max(1.6f, r * 0.18f));
-        strokePaint.setStrokeCap(Paint.Cap.ROUND);
-        c.drawCircle(cx, cy, r * 0.62f, strokePaint);
-        float tickIn = r * 0.62f;
-        float tickOut = r * 1.04f;
+        strokePaint.setStrokeWidth(Math.max(1.6f, r * 0.15f));
+        strokePaint.setStrokeCap(Paint.Cap.BUTT);
+        c.drawCircle(cx, cy, r * 0.64f, strokePaint);
+        float tickIn = r * 0.64f;
+        float tickOut = r * 1.08f;
         c.drawLine(cx, cy - tickOut, cx, cy - tickIn, strokePaint);
         c.drawLine(cx, cy + tickIn, cx, cy + tickOut, strokePaint);
         c.drawLine(cx - tickOut, cy, cx - tickIn, cy, strokePaint);
         c.drawLine(cx + tickIn, cy, cx + tickOut, cy, strokePaint);
         fillPaint.setShader(null);
         fillPaint.setColor(color);
-        c.drawCircle(cx, cy, Math.max(2.2f, r * 0.24f), fillPaint);
+        c.drawCircle(cx, cy, Math.max(2.2f, r * 0.22f), fillPaint);
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
     }
 
     private void drawSearchMagnifierGlyph(Canvas c, float cx, float cy, float r, int color) {
         strokePaint.setShader(null);
         strokePaint.setColor(color);
-        strokePaint.setStrokeWidth(Math.max(1.8f, r * 0.22f));
-        strokePaint.setStrokeCap(Paint.Cap.ROUND);
-        float lr = r * 0.68f;
+        strokePaint.setStrokeWidth(Math.max(1.75f, r * 0.20f));
+        strokePaint.setStrokeCap(Paint.Cap.BUTT);
+        float lr = r * 0.66f;
         float lcx = cx - r * 0.16f;
         float lcy = cy - r * 0.16f;
         c.drawCircle(lcx, lcy, lr, strokePaint);
         c.drawLine(lcx + lr * 0.72f, lcy + lr * 0.72f, cx + r * 0.96f, cy + r * 0.96f, strokePaint);
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
     }
 
     private void drawTurnManeuverGlyph(Canvas c, float cx, float cy, float r, int arrowKind) {
