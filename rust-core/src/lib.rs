@@ -3146,18 +3146,21 @@ mod tests {
         ] {
             let l = layout::Layout::compute(w, h, d);
             let hero = l.map_hero_card;
+            // Page 3 map canvas spans 100% of map_hero_card (no right-side split panel!)
+            assert!((l.page3_map_canvas.x - hero.x).abs() < 0.5);
+            assert!((l.page3_map_canvas.y - hero.y).abs() < 0.5);
+            assert!((l.page3_map_canvas.w - hero.w).abs() < 0.5);
+            assert!((l.page3_map_canvas.h - hero.h).abs() < 0.5);
+
             let controls = [
                 l.page3_map_fullscreen_btn,
                 l.page3_map_recenter_btn,
                 l.page3_map_zoom_in_btn,
                 l.page3_map_zoom_out_btn,
-                l.page3_nav_btn,
-                l.page3_loc_btn,
-                l.page3_trip_reset_btn,
                 l.map_launch_btn,
             ];
-            // Top-right Full screen sits cleanly in upper-right quadrant of Page 3 hero card
-            assert!(l.page3_map_fullscreen_btn.x > l.page3_map_canvas.right());
+            // Top-right Full screen sits cleanly in upper-right corner of Page 3 hero card
+            assert!(l.page3_map_fullscreen_btn.x > hero.cx());
             assert!(l.page3_map_fullscreen_btn.right() <= hero.right());
             assert!(l.page3_map_fullscreen_btn.y >= hero.y);
 

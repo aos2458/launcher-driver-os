@@ -424,52 +424,44 @@ impl Layout {
         let eq_save_custom2_btn = Rect::default();
 
         // ============================================================
-        // PAGE 3 (FULL-HEIGHT EMBEDDED LIVE MAP + SELECTED MAP PANEL)
+        // PAGE 3 (100% FULL-FRAME EMBEDDED MAP APP + TOP-RIGHT FULL SCREEN)
         // ============================================================
         let map_hero_card = Rect::new(page_viewport.x, page_viewport.y, page_viewport.w, pv_h);
-        let page3_map_canvas = Rect::new(
-            map_hero_card.x,
-            map_hero_card.y,
-            map_hero_card.w * 0.535,
-            map_hero_card.h,
-        );
-        let map_speedo_area = page3_map_canvas;
+        let page3_map_canvas = map_hero_card;
+        let map_speedo_area = map_hero_card;
 
-        let p3_pad = (pv_h * 0.044).max(12.0);
-        let p3_fs_h = (pv_h * 0.088).clamp(36.0, 56.0);
+        let p3_pad = (pv_h * 0.036).max(12.0);
+        let p3_fs_h = (pv_h * 0.088).clamp(38.0, 56.0);
         let p3_fs_w = (map_hero_card.w * 0.148).clamp(p3_fs_h * 2.65, map_hero_card.w * 0.22);
         let page3_map_fullscreen_btn = Rect::new(
             map_hero_card.right() - p3_pad - p3_fs_w,
-            map_hero_card.y + p3_pad * 0.80,
+            map_hero_card.y + p3_pad * 0.85,
             p3_fs_w,
             p3_fs_h,
         );
 
-        // 3 circular live-map controls on the right edge of the embedded map canvas
-        let mc_sz = (pv_h * 0.095).clamp(38.0, 58.0);
-        let mc_gap = (pv_h * 0.022).max(8.0);
-        let mc_x = page3_map_canvas.right() - mc_sz - (pv_h * 0.026).max(10.0);
-        let mc_y0 = page3_map_canvas.y + pv_h * 0.105;
+        // Compact right-edge offline/fallback circular map controls positioned cleanly beneath Full screen
+        let mc_sz = (pv_h * 0.092).clamp(38.0, 54.0);
+        let mc_gap = (pv_h * 0.020).max(8.0);
+        let mc_x = map_hero_card.right() - mc_sz - p3_pad;
+        let mc_y0 = page3_map_fullscreen_btn.bottom() + p3_pad * 0.85;
         let page3_map_recenter_btn = Rect::new(mc_x, mc_y0, mc_sz, mc_sz);
         let page3_map_zoom_in_btn = Rect::new(mc_x, mc_y0 + mc_sz + mc_gap, mc_sz, mc_sz);
         let page3_map_zoom_out_btn = Rect::new(mc_x, mc_y0 + (mc_sz + mc_gap) * 2.0, mc_sz, mc_sz);
 
-        let m_right_x = page3_map_canvas.right() + p3_pad;
-        let m_right_w = (map_hero_card.right() - m_right_x - p3_pad).max(160.0);
-        let m_btn_h = pv_h * 0.145;
+        // Offline/fallback bottom launch bar (hidden when live embedded WebView map is active)
+        let m_btn_h = (pv_h * 0.112).clamp(40.0, 60.0);
+        let m_btn_w = (map_hero_card.w * 0.42).max(200.0);
         let map_launch_btn = Rect::new(
-            m_right_x,
+            map_hero_card.right() - m_btn_w - p3_pad,
             map_hero_card.bottom() - m_btn_h - p3_pad,
-            m_right_w,
+            m_btn_w,
             m_btn_h,
         );
-        // 3 circular quick-action buttons above Open button inside right panel (Navigate / My Location / Reset Trip)
-        let qa_sz = (pv_h * 0.112).clamp(42.0, 66.0);
-        let qa_y = map_launch_btn.y - pv_h * 0.180 - qa_sz * 0.5;
-        let qa_step = m_right_w / 3.0;
-        let page3_nav_btn = Rect::new(m_right_x + qa_step * 0.5 - qa_sz * 0.5, qa_y, qa_sz, qa_sz);
-        let page3_loc_btn = Rect::new(m_right_x + qa_step * 1.5 - qa_sz * 0.5, qa_y, qa_sz, qa_sz);
-        let page3_trip_reset_btn = Rect::new(m_right_x + qa_step * 2.5 - qa_sz * 0.5, qa_y, qa_sz, qa_sz);
+        // Right-side panel removed so Page 3 is 100% embedded Map App
+        let page3_nav_btn = Rect::default();
+        let page3_loc_btn = Rect::default();
+        let page3_trip_reset_btn = Rect::default();
 
         // Change Map App & Auto-Open Map moved exclusively to Settings
         let map_pick_btn = Rect::default();
