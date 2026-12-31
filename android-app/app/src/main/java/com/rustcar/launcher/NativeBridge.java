@@ -78,6 +78,8 @@ public final class NativeBridge {
 
     public static native void nativeOpenAppDrawer();
 
+    public static native void nativeOpenMapAppPicker();
+
     public static native void nativeSetCustomBgImage(String filePath);
 
     public static native void nativeUpdateMedia(

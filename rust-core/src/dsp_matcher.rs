@@ -102,7 +102,10 @@ pub fn detect_best_dsp_app(apps: &[InstalledApp]) -> Option<&InstalledApp> {
         .map(|(_, a)| a)
 }
 
-/// Score an installed app for Navigation / Map suitability (Page 3 & Navi sidebar).
+/// Score an installed app for Navigation / Map suitability (Page 3, Mini Map & Fullscreen GPS).
+/// Recognizes Google Maps, Waze, iGO (Primo / NextGen / World / Israel / Luna / Basarsoft / AvicSync),
+/// Sygic, HERE WeGo, TomTom, OsmAnd, Navitel, Organic Maps, Magic Earth, Longdo, NOSTRA,
+/// SpeedNavi, PowerMap, Garmin, Petal Maps, 2GIS, CoPilot, Yandex Navi, Amap, and Baidu Map.
 pub fn score_map_app(app: &InstalledApp) -> i32 {
     let pkg = app.package_name.to_ascii_lowercase();
     let lbl = app.label.to_ascii_lowercase();
@@ -112,16 +115,65 @@ pub fn score_map_app(app: &InstalledApp) -> i32 {
         score += 120;
     } else if pkg == "com.waze" {
         score += 115;
-    } else if pkg.contains("sygic") || pkg.contains("here.app.maps") || pkg.contains("tomtom") {
+    } else if pkg.starts_with("com.nng.igo")
+        || pkg.starts_with("com.navngo.igo")
+        || pkg.starts_with("com.basarsoft.igo")
+        || pkg == "jp.pioneer.mbg.avicsync"
+        || pkg.contains("igoprimo")
+        || pkg.contains("igonextgen")
+        || pkg.contains("igoworld")
+        || pkg.contains("igoluna")
+        || pkg.contains("igopal")
+        || pkg.contains("primong")
+        || pkg.contains(".igo")
+        || pkg.ends_with("igo")
+    {
+        score += 112;
+    } else if pkg.contains("sygic")
+        || pkg.contains("here.app.maps")
+        || pkg.contains("tomtom")
+        || pkg.contains("navitel")
+        || pkg.contains("garmin")
+    {
+        score += 105;
+    } else if pkg.contains("osmand")
+        || pkg.contains("organicmaps")
+        || pkg.contains("mapsme")
+        || pkg.contains("mapswithme")
+        || pkg.contains("magicearth")
+        || pkg.contains("longdo")
+        || pkg.contains("nostra")
+        || pkg.contains("speednavi")
+        || pkg.contains("powermap")
+        || pkg.contains("petalmaps")
+        || pkg.contains("copilot")
+        || pkg.contains("dgismobile")
+        || pkg.contains("yandex.navi")
+        || pkg.contains("autonavi")
+        || pkg.contains("baidumap")
+    {
         score += 100;
-    } else if pkg.contains("osmand") || pkg.contains("mapsme") || pkg.contains("mapswithme") || pkg.contains("igo") || pkg.contains("navitel") {
-        score += 95;
     } else if pkg.contains("navi") || pkg.contains(".maps") || pkg.ends_with("maps") {
         score += 70;
     }
 
-    if lbl == "maps" || lbl == "waze" || lbl == "google maps" || lbl == "แผนที่" || lbl.contains("นำทาง") {
-        score += 80;
+    if lbl == "maps"
+        || lbl == "waze"
+        || lbl == "google maps"
+        || lbl == "igo"
+        || lbl.starts_with("igo ")
+        || lbl.contains("igo primo")
+        || lbl.contains("igo nextgen")
+        || lbl.contains("igo world")
+        || lbl.contains("sygic")
+        || lbl.contains("navitel")
+        || lbl.contains("osmand")
+        || lbl.contains("longdo")
+        || lbl.contains("nostra")
+        || lbl == "แผนที่"
+        || lbl.contains("นำทาง")
+    {
+        score += 85;
     } else if lbl.contains("map") || lbl.contains("navi") || lbl.contains("gps") {
         score += 45;
     }
@@ -292,7 +344,8 @@ pub fn build_default_page3_slots(apps: &[InstalledApp], primary_map_pkg: &str) -
 
     // Put secondary map / travel / music / camera / OBD apps onto Page 3 initially
     let keywords = [
-        "maps", "waze", "sygic", "here", "osmand", "spotify", "youtube", "dvr", "torque", "obd", "chrome",
+        "maps", "waze", "igo", "nng.", "sygic", "here", "osmand", "navitel", "longdo", "nostra",
+        "spotify", "youtube", "dvr", "torque", "obd", "chrome",
     ];
     for app in apps {
         if idx >= 4 {

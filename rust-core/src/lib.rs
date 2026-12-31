@@ -162,6 +162,14 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeOpenAppDra
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeOpenMapAppPicker(
+    _env: *mut JNIEnv,
+    _class: jclass,
+) {
+    with_engine(|e| e.open_overlay(Overlay::AppPicker(PickerTarget::MapApp)));
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeSetCustomBgImage(
     env: *mut JNIEnv,
     _class: jclass,
@@ -3222,5 +3230,130 @@ mod tests {
         engine.update_nav_banner(false, String::new(), String::new(), String::new(), String::new());
         assert!(!engine.nav.active);
         assert!(engine.nav.instruction.is_empty());
+    }
+
+    #[test]
+    fn test_igo_and_third_party_gps_app_detection_selection_and_no_page3_auto_bounce() {
+        let igo_primo = InstalledApp {
+            package_name: "com.nng.igoprimoisr.javaclient".into(),
+            label: "iGO Navigation".into(),
+            is_system: false,
+        };
+        let igo_world = InstalledApp {
+            package_name: "com.nng.igo.primong.igoworld".into(),
+            label: "iGO World".into(),
+            is_system: false,
+        };
+        let basar_igo = InstalledApp {
+            package_name: "com.basarsoft.igo.javaclient".into(),
+            label: "iGO NextGen".into(),
+            is_system: false,
+        };
+        let sygic = InstalledApp {
+            package_name: "com.sygic.aura".into(),
+            label: "Sygic".into(),
+            is_system: false,
+        };
+        let longdo = InstalledApp {
+            package_name: "com.longdo.map".into(),
+            label: "Longdo Map".into(),
+            is_system: false,
+        };
+        let nostra = InstalledApp {
+            package_name: "th.co.globetech.nostramap".into(),
+            label: "NOSTRA Map".into(),
+            is_system: false,
+        };
+        let music = InstalledApp {
+            package_name: "com.spotify.music".into(),
+            label: "Spotify".into(),
+            is_system: false,
+        };
+
+        // 1. iGO variants and regional/offline GPS apps score cleanly above detection threshold (>= 45)
+        for app in [&igo_primo, &igo_world, &basar_igo, &sygic, &longdo, &nostra] {
+            let sc = dsp_matcher::score_map_app(app);
+            assert!(sc >= 100, "GPS app {} should score >= 100, got {}", app.package_name, sc);
+        }
+        assert_eq!(dsp_matcher::score_map_app(&music), 0);
+
+        // When only iGO is installed (no Google Maps), auto-detect selects iGO automatically!
+        let igo_only = vec![music.clone(), igo_primo.clone()];
+        let best = dsp_matcher::detect_best_map_app(&igo_only).expect("Expected iGO auto-detected");
+        assert_eq!(best.package_name, "com.nng.igoprimoisr.javaclient");
+
+        // 2. Display Settings (Tab 1) exposes PICK_MAP_APP cleanly and allows choosing iGO even when Google Maps is installed
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1280.0, 720.0, 1.5);
+        let all_apps = vec![
+            InstalledApp {
+                package_name: "com.google.android.apps.maps".into(),
+                label: "Maps".into(),
+                is_system: true,
+            },
+            igo_primo.clone(),
+            sygic.clone(),
+            longdo.clone(),
+        ];
+        engine.set_installed_apps(all_apps);
+        assert_eq!(engine.config.map_package, "com.google.android.apps.maps");
+
+        engine.open_overlay(state::Overlay::Settings);
+        engine.settings_tab = 1;
+        let (disp_items, _) = engine.compute_settings_layout();
+        let map_pill = disp_items
+            .iter()
+            .find(|i| i.id == state::settings_id::PICK_MAP_APP)
+            .expect("Expected PICK_MAP_APP pill inside Display Settings Tab 1")
+            .rect;
+
+        // Tapping Display GPS App pill opens AppPicker(MapApp)
+        engine.on_touch(0, map_pill.cx(), map_pill.cy(), 100);
+        engine.on_touch(2, map_pill.cx(), map_pill.cy(), 130);
+        assert_eq!(engine.overlay, state::Overlay::AppPicker(state::PickerTarget::MapApp));
+
+        // Select index 1 (iGO Navigation) in the AppPicker grid
+        let c = engine.layout.modal_content;
+        let cols = engine.app_grid_cols();
+        let cell_w = c.w / cols as f32;
+        let cell_h = engine.app_grid_cell_height();
+        let igo_x = c.x + cell_w * 1.5;
+        let igo_y = c.y + cell_h * 0.5;
+        engine.on_touch(0, igo_x, igo_y, 200);
+        engine.on_touch(2, igo_x, igo_y, 230);
+        assert_eq!(engine.overlay, state::Overlay::None);
+        assert_eq!(engine.config.map_package, "com.nng.igoprimoisr.javaclient");
+        assert_eq!(engine.config.map_label, "iGO Navigation");
+
+        // 3. Swiping & settling on Page 3 NEVER auto-launches external map app by default (zero auto-bounce!)
+        while engine.pop_action().is_some() {}
+        engine.pager.snap_to(2);
+        engine.pager.scroll_x = 2.0;
+        for step in 0..30 {
+            engine.tick(0.05, 500 + step * 50);
+        }
+        assert!(
+            engine.pop_action().is_none(),
+            "Settling on Page 3 must NEVER auto-bounce into an external map app by default"
+        );
+
+        // 4. Explicit tap on Page 3 Full screen -> emits LAUNCH_MAP_ZOOM targeting iGO!
+        let fs = engine.layout.page3_map_fullscreen_btn;
+        engine.on_touch(0, fs.cx(), fs.cy(), 2500);
+        engine.on_touch(2, fs.cx(), fs.cy(), 2530);
+        let act = engine.pop_action().expect("Expected LAUNCH_MAP_ZOOM for iGO");
+        assert_eq!(act.kind, state::action_kind::LAUNCH_MAP_ZOOM);
+        assert_eq!(act.arg, "page3|com.nng.igoprimoisr.javaclient");
+
+        // 5. Mode 3 Mini Map Full screen also launches iGO!
+        engine.config.right_widget_mode = 2;
+        engine.pager.snap_to(0);
+        engine.pager.scroll_x = 0.0;
+        let mini_fs = engine.layout.mini_map_fullscreen_btn;
+        engine.on_touch(0, mini_fs.cx(), mini_fs.cy(), 3000);
+        engine.on_touch(2, mini_fs.cx(), mini_fs.cy(), 3030);
+        let mini_act = engine.pop_action().expect("Expected LAUNCH_MAP_ZOOM for iGO from Mini Map");
+        assert_eq!(mini_act.kind, state::action_kind::LAUNCH_MAP_ZOOM);
+        assert_eq!(mini_act.arg, "mini|com.nng.igoprimoisr.javaclient");
     }
 }

@@ -495,16 +495,32 @@ public class CarNotificationListener extends NotificationListenerService {
         String lp = pkg.toLowerCase(Locale.US);
         return lp.equals("com.google.android.apps.maps")
                 || lp.equals("com.waze")
+                || lp.contains("com.nng.")
+                || lp.contains("navngo")
+                || lp.contains("basarsoft")
+                || lp.contains("avicsync")
+                || lp.contains("primong")
+                || lp.contains("igo")
                 || lp.contains("sygic")
                 || lp.contains("here.app.maps")
                 || lp.contains("tomtom")
                 || lp.contains("osmand")
+                || lp.contains("organicmaps")
+                || lp.contains("mapswithme")
+                || lp.contains("magicearth")
+                || lp.contains("longdo")
+                || lp.contains("nostra")
+                || lp.contains("petalmaps")
+                || lp.contains("speednavi")
+                || lp.contains("powermap")
+                || lp.contains("garmin")
+                || lp.contains("copilot")
+                || lp.contains("dgismobile")
                 || lp.contains("autonavi")
                 || lp.contains("baidumap")
                 || lp.contains("yandex.navi")
                 || lp.contains("yandex.maps")
-                || lp.contains("navitel")
-                || lp.contains("igo");
+                || lp.contains("navitel");
     }
 
     private static boolean looksLikeDistanceOnly(String s) {

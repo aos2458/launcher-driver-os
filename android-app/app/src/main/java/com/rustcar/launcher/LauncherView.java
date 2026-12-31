@@ -4209,8 +4209,8 @@ public final class LauncherView extends View {
             } else if (activeTab == 1) {
                 if (id == 100) {
                     drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Appearance & Wallpaper");
-                } else if (id == 220) {
-                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Home Right Widget");
+                } else if (id == 203) {
+                    drawSettingsSectionHeader(canvas, content.left, rTmp2.centerY() + secFontSz * 0.34f, secFontSz, "Home Right Widget");
                 } else if (id == 210) {
                     float hdrBaseY = rTmp2.top - secBaseOff;
                     drawSettingsSectionHeader(canvas, content.left, hdrBaseY, secFontSz, "Live Wallpaper (Video)");
@@ -4826,7 +4826,42 @@ public final class LauncherView extends View {
             return;
         }
 
-        // 2. Large Tap-Friendly Gallery Pill on General tab header OR full action card on Display tab
+        // 2. Large Tap-Friendly Gallery Pill on General tab header OR GPS App Pill on Display tab header
+        if (id == 203 && activeTab == 1) {
+            float pillRad = r.height() * 0.5f;
+            applyUnitShader(settingsResetBtnGrad, r);
+            c.drawRoundRect(r, pillRad, pillRad, fillPaint);
+            fillPaint.setShader(null);
+            strokePaint.setShader(null);
+            strokePaint.setColor(0x8864C8FF);
+            strokePaint.setStrokeWidth(Math.max(1.1f, 1.25f * sc));
+            c.drawRoundRect(r, pillRad, pillRad, strokePaint);
+
+            float gIconSz = Math.max(14f, Math.min(r.height() * 0.56f, 24f * sc));
+            float pPad = Math.max(10f, r.height() * 0.36f);
+            float icx = r.left + pPad + gIconSz * 0.42f;
+            drawColorMapPinIcon(c, icx, r.centerY(), gIconSz);
+
+            float chCx = r.right - pPad * 0.72f;
+            drawChevronRight(c, chCx, r.centerY(), Math.max(4f, r.height() * 0.16f),
+                    0xFF8CD8FF, Math.max(1.4f, 1.65f * sc));
+
+            String mapName = (strSnap[11] != null && !strSnap[11].isEmpty()
+                    && !"Select Map / Navigation App".equals(strSnap[11]))
+                    ? strSnap[11] : "Google Maps";
+            String lbl = "GPS: " + mapName;
+            float txtLeft = icx + gIconSz * 0.52f + Math.max(6f, r.height() * 0.18f);
+            float txtAvail = Math.max(36f, (chCx - Math.max(8f, pPad * 0.65f)) - txtLeft);
+            float gTxtSz = Math.max(10.5f, Math.min(r.height() * 0.45f, 17f * sc));
+            textPaint.setTypeface(tfBold);
+            textPaint.setTextSize(gTxtSz);
+            textPaint.setTextAlign(Paint.Align.LEFT);
+            textPaint.setColor(0xFFF0F7FF);
+            CharSequence ell = TextUtils.ellipsize(lbl, textPaint, txtAvail, TextUtils.TruncateAt.END);
+            canvasDrawCenteredText(c, ell.toString(), txtLeft, r.centerY());
+            textPaint.setTypeface(tfRegular);
+            return;
+        }
         if (id == 106 && activeTab == 0) {
             boolean galleryActive = (iState[5] == 6);
             float pillRad = r.height() * 0.5f;
@@ -5637,7 +5672,7 @@ public final class LauncherView extends View {
         else if (overlayCode == 3) title = "Select App - Home Slot " + (iState[2] + 1) + " / 7";
         else if (overlayCode == 4) title = "Select App - Page 3 Slot " + (iState[2] + 1) + " / 7";
         else if (overlayCode == 5) title = "Select Android DSP / Equalizer App";
-        else if (overlayCode == 6) title = "Select Navigation / Map App";
+        else if (overlayCode == 6) title = "Select GPS / Map App  (Google Maps, iGO, Waze, Sygic...)";
         else title = "Select Car BT / Phone App";
 
         setRect(rTmp2, 348);

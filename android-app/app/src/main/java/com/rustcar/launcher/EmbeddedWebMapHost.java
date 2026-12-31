@@ -48,6 +48,7 @@ public final class EmbeddedWebMapHost extends FrameLayout {
 
     public interface HostCallback {
         void onFullScreenRequested(boolean fromPage3, String mapPackage);
+        void onSelectMapAppRequested();
         void onWebMapReadyStateChanged(boolean webMapVisibleAndReady);
     }
 
@@ -61,6 +62,7 @@ public final class EmbeddedWebMapHost extends FrameLayout {
     private final HostCallback callback;
     private final float density;
     private final FullScreenPillButton fullScreenBtn;
+    private final MapAppPillButton mapAppBtn;
     private final BorderAndBadgeOverlay chromeOverlay;
 
     private WebView webView;
@@ -127,6 +129,17 @@ public final class EmbeddedWebMapHost extends FrameLayout {
         LayoutParams fsLp = new LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
         addView(fullScreenBtn, fsLp);
+
+        mapAppBtn = new MapAppPillButton(context);
+        mapAppBtn.setVisibility(GONE);
+        mapAppBtn.setOnClickListener(v -> {
+            if (this.callback != null) {
+                this.callback.onSelectMapAppRequested();
+            }
+        });
+        LayoutParams appLp = new LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START);
+        addView(mapAppBtn, appLp);
     }
 
     public boolean isShowingLiveWebMap() {
@@ -226,6 +239,28 @@ public final class EmbeddedWebMapHost extends FrameLayout {
             lp.rightMargin = fmr;
             lp.topMargin = fmt;
             fullScreenBtn.setLayoutParams(lp);
+        }
+
+        // On Page 3, show a compact bottom-left GPS App pill ("iGO ▾" / "Google Maps ▾") for 1-tap switching
+        if (isPage3) {
+            int pillH = Math.max(Math.round(32f * density), Math.round(fh * 0.88f));
+            int pillW = Math.max(Math.round(112f * density), Math.min(Math.round(w * 0.28f), Math.round(pillH * 5.2f)));
+            int pMargin = Math.max(Math.round(10f * density), Math.round(fmr));
+            FrameLayout.LayoutParams alp = (FrameLayout.LayoutParams) mapAppBtn.getLayoutParams();
+            if (alp.width != pillW || alp.height != pillH
+                    || alp.leftMargin != pMargin || alp.bottomMargin != pMargin) {
+                alp.width = pillW;
+                alp.height = pillH;
+                alp.leftMargin = pMargin;
+                alp.bottomMargin = pMargin;
+                mapAppBtn.setLayoutParams(alp);
+            }
+            if (mapAppBtn.getVisibility() != VISIBLE) {
+                mapAppBtn.setVisibility(VISIBLE);
+            }
+            mapAppBtn.setLabel(activeMapLabel);
+        } else if (mapAppBtn.getVisibility() != GONE) {
+            mapAppBtn.setVisibility(GONE);
         }
 
         ensureWebViewCreated();
@@ -328,6 +363,12 @@ public final class EmbeddedWebMapHost extends FrameLayout {
                         cb.invoke(origin, false, false);
                     }
                 }
+
+                @Override
+                public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, android.os.Message resultMsg) {
+                    // Never allow target="_blank" links ("View larger map" / "Directions") to escape Page 3
+                    return false;
+                }
             });
 
             wv.setWebViewClient(new WebViewClient() {
@@ -390,27 +431,37 @@ public final class EmbeddedWebMapHost extends FrameLayout {
     }
 
     private boolean handleNavigationUri(Uri uri) {
-        if (uri == null) return false;
+        if (uri == null) return true;
         String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.US) : "";
+        // CRITICAL: Never auto-launch external Google Maps / Waze / Play Store from WebView redirects!
+        // Only an explicit user tap on the floating "[ ] Full screen" button may launch the external GPS app.
         if ("intent".equals(scheme) || "geo".equals(scheme) || "google.navigation".equals(scheme)
-                || "waze".equals(scheme)) {
-            if (callback != null) {
-                callback.onFullScreenRequested(activeSlot == SLOT_PAGE3, activeMapPkg);
-            }
+                || "waze".equals(scheme) || "market".equals(scheme) || "tel".equals(scheme)
+                || "mailto".equals(scheme) || "sms".equals(scheme)) {
             return true;
-        }
-        if ("market".equals(scheme) || "tel".equals(scheme) || "mailto".equals(scheme)) {
-            return true; // Never let web map links hijack launcher into Play Store / Dialer unexpectedly
         }
         if ("https".equals(scheme) || "http".equals(scheme)) {
             String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.US) : "";
-            if (host.contains("play.google.com")) {
-                if (callback != null) {
-                    callback.onFullScreenRequested(activeSlot == SLOT_PAGE3, activeMapPkg);
-                }
+            String path = uri.getPath() != null ? uri.getPath().toLowerCase(Locale.US) : "";
+            // Block Play Store, short-link app redirects, and sign-in/external nags from hijacking Page 3
+            if (host.contains("play.google.com")
+                    || host.equals("maps.app.goo.gl")
+                    || host.equals("goo.gl")
+                    || host.contains("accounts.google.com")
+                    || host.contains("consent.google.com")) {
                 return true;
             }
-            return false;
+            // Keep navigation strictly inside trusted Google Maps / Waze embed endpoints
+            if (isTrustedMapHost(host)) {
+                if ((host.equals("www.google.com") || host.equals("google.com"))
+                        && path.startsWith("/maps")
+                        && !uri.toString().contains("output=embed")) {
+                    // Block non-embed www.google.com/maps bounce links ("View larger map" / "Directions")
+                    return true;
+                }
+                return false;
+            }
+            return true;
         }
         return true;
     }
@@ -464,28 +515,27 @@ public final class EmbeddedWebMapHost extends FrameLayout {
                     "https://embed.waze.com/iframe?zoom=%d&lat=%.5f&lon=%.5f&pin=1",
                     zoom, lat, lon);
         }
-        if (slot == SLOT_MINI) {
-            // Clean embed canvas for compact Mini Map (no bulky search overlay covering the small card)
-            return String.format(Locale.US,
-                    "https://maps.google.com/maps?q=%.5f,%.5f&ll=%.5f,%.5f&z=%d&t=m&hl=%s&output=embed",
-                    lat, lon, lat, lon, zoom, lang);
-        }
-        // Full interactive Google Maps web app inside 100% of Page 3 frame (search, directions, layers, traffic!)
+        // Always use keyless Google Maps output=embed for BOTH Mini Map and Page 3:
+        // - Never fires Android mobile intent:// redirects into the external Google Maps APK
+        // - Never displays "Use the Google Maps app" blocking modal sheets
+        // - Supports full interactive pan, pinch-zoom, zoom +/- controls, and Thai street labels
+        // - ~50% lower RAM footprint on 1GB-2GB Android head units
         return String.format(Locale.US,
-                "https://www.google.com/maps/@%.5f,%.5f,%dz?hl=%s",
-                lat, lon, zoom, lang);
+                "https://maps.google.com/maps?q=%.5f,%.5f&ll=%.5f,%.5f&z=%d&t=m&hl=%s&output=embed",
+                lat, lon, lat, lon, zoom, lang);
     }
 
     private void injectAutomotiveDarkModeCss(WebView view, boolean isMini) {
-        // Applies clean automotive night-mode palette + removes "Get the App" nag banners while keeping
-        // Google Maps Search / Directions / Zoom / Pan 100% functional!
-        String extraMiniRules = isMini
+        // Applies clean automotive night-mode palette + hides external-link bounce banners
+        // while keeping Page 3 interactive pan, pinch-zoom, and +/- zoom controls intact!
+        String extraRules = isMini
                 ? ".place-card,.place-card-large,.navigate,.google-maps-link,.gm-style-cc,.gmnoprint{display:none!important;}"
-                : "[class*='ml-promotion'],[class*='app-promo'],[class*='upsell'],.ml-promotion-banner,.ml-promo-container{display:none!important;}";
+                : ".place-card,.place-card-large,.navigate,.google-maps-link,.gm-style-cc,"
+                + "[class*='ml-promotion'],[class*='app-promo'],[class*='upsell'],.ml-promotion-banner,.ml-promo-container{display:none!important;}";
         String css = "html{filter:invert(91%) hue-rotate(180deg) brightness(92%) contrast(95%)!important;"
                 + "background:#0a111b!important;}"
                 + "body{background:#0a111b!important;overscroll-behavior:none!important;}"
-                + extraMiniRules;
+                + extraRules;
         String js = "(function(){var id='driveos-dark-map';var s=document.getElementById(id);"
                 + "if(!s){s=document.createElement('style');s.id=id;document.head.appendChild(s);}"
                 + "s.textContent=" + quoteJs(css) + ";})();";
@@ -544,6 +594,14 @@ public final class EmbeddedWebMapHost extends FrameLayout {
         return pkg != null && pkg.toLowerCase(Locale.US).contains("waze");
     }
 
+    private static boolean isTrustedMapHost(String host) {
+        if (host == null || host.isEmpty()) return false;
+        return host.equals("google.com") || host.endsWith(".google.com")
+                || host.equals("google.co.th") || host.endsWith(".google.co.th")
+                || host.equals("waze.com") || host.endsWith(".waze.com")
+                || host.endsWith(".gstatic.com");
+    }
+
     private static boolean isTrustedMapOrigin(String origin) {
         if (origin == null || origin.isEmpty()) return false;
         try {
@@ -551,9 +609,7 @@ public final class EmbeddedWebMapHost extends FrameLayout {
             String scheme = u.getScheme() != null ? u.getScheme().toLowerCase(Locale.US) : "";
             String host = u.getHost() != null ? u.getHost().toLowerCase(Locale.US) : "";
             if (!"https".equals(scheme)) return false;
-            return host.equals("google.com") || host.endsWith(".google.com")
-                    || host.equals("google.co.th") || host.endsWith(".google.co.th")
-                    || host.equals("waze.com") || host.endsWith(".waze.com");
+            return isTrustedMapHost(host);
         } catch (Throwable ignored) {
             return false;
         }
@@ -661,6 +717,110 @@ public final class EmbeddedWebMapHost extends FrameLayout {
             txtP.getFontMetrics(fm);
             float baseY = icy - (fm.ascent + fm.descent) * 0.5f;
             c.drawText(lbl, startX + iconSz + gap, baseY, txtP);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Floating Bottom-Left GPS App Switcher Pill on Page 3 (e.g. "iGO ▾" / "Google Maps ▾")
+    // -------------------------------------------------------------------------
+
+    private final class MapAppPillButton extends View {
+        private final Paint fillP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint strokeP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final TextPaint txtP = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint.FontMetrics fm = new Paint.FontMetrics();
+        private final RectF box = new RectF();
+        private final Path pinPath = new Path();
+        private String label = "Google Maps";
+        private boolean pressedState = false;
+
+        MapAppPillButton(Context ctx) {
+            super(ctx);
+            setClickable(true);
+            setFocusable(true);
+            strokeP.setStyle(Paint.Style.STROKE);
+            strokeP.setStrokeCap(Paint.Cap.ROUND);
+            strokeP.setStrokeJoin(Paint.Join.ROUND);
+            txtP.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+            txtP.setTextAlign(Paint.Align.LEFT);
+            setContentDescription("Switch GPS app");
+        }
+
+        void setLabel(String next) {
+            String clean = (next != null && !next.trim().isEmpty()) ? next.trim() : "Google Maps";
+            if (!clean.equals(label)) {
+                label = clean;
+                invalidate();
+            }
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    pressedState = true;
+                    invalidate();
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    pressedState = false;
+                    invalidate();
+                    break;
+                default:
+                    break;
+            }
+            return super.onTouchEvent(event);
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 4 || h <= 4) return;
+            float pad = Math.max(1.2f, 1.2f * density);
+            box.set(pad, pad, w - pad, h - pad);
+            float rad = box.height() * 0.5f;
+
+            fillP.setColor(pressedState ? 0xEA122A48 : 0xDC0C1726);
+            c.drawRoundRect(box, rad, rad, fillP);
+            strokeP.setColor(pressedState ? 0xFF82D8FF : 0x7A68C8FF);
+            strokeP.setStrokeWidth(Math.max(1.1f, 1.2f * density));
+            c.drawRoundRect(box, rad, rad, strokeP);
+
+            // Left crisp cyan GPS pin icon
+            float pinR = box.height() * 0.19f;
+            float pcx = box.left + box.height() * 0.48f;
+            float pcy = box.centerY() - pinR * 0.22f;
+            fillP.setColor(0xFF42C2FF);
+            c.drawCircle(pcx, pcy, pinR, fillP);
+            pinPath.reset();
+            pinPath.moveTo(pcx - pinR * 0.85f, pcy + pinR * 0.35f);
+            pinPath.lineTo(pcx, box.centerY() + pinR * 1.38f);
+            pinPath.lineTo(pcx + pinR * 0.85f, pcy + pinR * 0.35f);
+            pinPath.close();
+            c.drawPath(pinPath, fillP);
+            fillP.setColor(0xFF0C1726);
+            c.drawCircle(pcx, pcy, pinR * 0.42f, fillP);
+
+            // Right small downward caret indicating tappable GPS app switcher
+            float caretSz = box.height() * 0.14f;
+            float caretCx = box.right - box.height() * 0.42f;
+            float caretCy = box.centerY();
+            strokeP.setColor(0xCC9AD8FF);
+            strokeP.setStrokeWidth(Math.max(1.5f, box.height() * 0.055f));
+            c.drawLine(caretCx - caretSz, caretCy - caretSz * 0.45f, caretCx, caretCy + caretSz * 0.55f, strokeP);
+            c.drawLine(caretCx, caretCy + caretSz * 0.55f, caretCx + caretSz, caretCy - caretSz * 0.45f, strokeP);
+
+            // Selected GPS app name (e.g. "iGO", "Sygic", "Waze", "Google Maps")
+            float txtLeft = pcx + pinR + Math.max(6f, box.height() * 0.20f);
+            float txtAvail = Math.max(24f, (caretCx - caretSz - Math.max(6f, box.height() * 0.18f)) - txtLeft);
+            float fSz = Math.max(10f, Math.min(box.height() * 0.40f, 15f * density));
+            txtP.setTextSize(fSz);
+            txtP.setColor(0xFFF0F7FF);
+            CharSequence ell = TextUtils.ellipsize(label, txtP, txtAvail, TextUtils.TruncateAt.END);
+            txtP.getFontMetrics(fm);
+            float baseY = box.centerY() - (fm.ascent + fm.descent) * 0.5f;
+            c.drawText(ell, 0, ell.length(), txtLeft, baseY, txtP);
         }
     }
 

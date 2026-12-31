@@ -153,6 +153,15 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             }
 
             @Override
+            public void onSelectMapAppRequested() {
+                NativeBridge.nativeOpenMapAppPicker();
+                if (launcherView != null) {
+                    launcherView.syncFromRust();
+                    launcherView.invalidate();
+                }
+            }
+
+            @Override
             public void onWebMapReadyStateChanged(boolean webMapVisibleAndReady) {
                 if (launcherView != null) {
                     launcherView.invalidate();

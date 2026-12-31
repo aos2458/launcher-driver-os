@@ -518,6 +518,7 @@ public final class SystemBridge {
     private final float[] tripDistBuf = new float[1];
 
     private volatile String selectedMapPackage = "";
+    private volatile String activeNavPackage = "";
     private volatile PendingIntent activeNavContentIntent = null;
     private volatile String lastNavFingerprint = "";
 
@@ -1463,6 +1464,7 @@ public final class SystemBridge {
         CarNotificationListener.NavNotificationInfo nav =
                 CarNotificationListener.findActiveNavigationNotification(appCtx, selectedMapPackage);
         if (nav != null) {
+            activeNavPackage = nav.packageName != null ? nav.packageName : "";
             activeNavContentIntent = nav.contentIntent;
             String fp = "1|" + nav.packageName + "|" + nav.instruction + "|" + nav.distance + "|" + nav.eta;
             if (!fp.equals(lastNavFingerprint)) {
@@ -1471,6 +1473,7 @@ public final class SystemBridge {
                 listener.onSystemStateUpdated();
             }
         } else {
+            activeNavPackage = "";
             activeNavContentIntent = null;
             if (!"0".equals(lastNavFingerprint)) {
                 lastNavFingerprint = "0";
@@ -1951,6 +1954,33 @@ public final class SystemBridge {
                 }
             } catch (Throwable ignored) {}
 
+            // 5. Also discover sideloaded / head-unit GPS & Navigation APKs (iGO Primo/NextGen/World,
+            // Sygic, Navitel, SpeedNavi, PowerMap, Longdo, NOSTRA, OsmAnd, etc.) via geo: intent filter
+            try {
+                Intent geoIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0"));
+                List<ResolveInfo> geoList = pm.queryIntentActivities(geoIntent, PackageManager.MATCH_ALL);
+                if (geoList != null) {
+                    for (ResolveInfo ri : geoList) {
+                        if (ri.activityInfo == null) continue;
+                        String pkg = ri.activityInfo.packageName;
+                        if (pkg == null || pkg.equals(selfPkg) || found.containsKey(pkg)) continue;
+                        CharSequence lblCs = ri.loadLabel(pm);
+                        String lbl = lblCs != null ? lblCs.toString().trim() : pkg;
+                        if (lbl.isEmpty()) lbl = pkg;
+                        boolean isSys = (ri.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+                        ComponentName cn = null;
+                        try {
+                            Intent li = pm.getLaunchIntentForPackage(pkg);
+                            if (li != null) cn = li.getComponent();
+                        } catch (Throwable ignored2) {}
+                        if (cn == null && ri.activityInfo.name != null) {
+                            cn = new ComponentName(pkg, ri.activityInfo.name);
+                        }
+                        found.put(pkg, new AppEntry(pkg, lbl, isSys, cn));
+                    }
+                }
+            } catch (Throwable ignored) {}
+
             List<AppEntry> sorted = new ArrayList<>(found.values());
             Collections.sort(sorted, new Comparator<AppEntry>() {
                 @Override
@@ -2170,9 +2200,12 @@ public final class SystemBridge {
             android.graphics.RectF sourceRect,
             boolean navMode) {
         clearAccWakeGuard();
+        String targetPkg = (mapPkg != null) ? mapPkg.trim() : "";
 
-        // If actively navigating in Google Maps / Waze and user tapped Navigate/Resume, re-enter live nav screen
-        if (navMode && activeNavContentIntent != null) {
+        // If actively navigating in the SAME selected GPS app and user tapped Navigate/Resume, re-enter live nav screen
+        // (Never let a Google Maps notification hijack a user who selected iGO / Sygic / Waze!)
+        if (navMode && activeNavContentIntent != null
+                && (targetPkg.isEmpty() || targetPkg.equals(activeNavPackage))) {
             if (sendPendingIntentSafe(activeNavContentIntent, true)) {
                 if (hostActivity != null) {
                     try { hostActivity.overridePendingTransition(android.R.anim.fade_in, 0); } catch (Throwable ignored) {}
@@ -2199,25 +2232,35 @@ public final class SystemBridge {
             }
         }
 
-        if (mapPkg != null && !mapPkg.isEmpty()) {
+        if (!targetPkg.isEmpty()) {
+            PackageManager pm = appCtx.getPackageManager();
+            ComponentName cachedCn = null;
+            synchronized (appMap) {
+                AppEntry e = appMap.get(targetPkg);
+                if (e != null) cachedCn = e.launchComponent;
+            }
             try {
-                PackageManager pm = appCtx.getPackageManager();
                 Intent i = null;
-                if (navMode && "com.google.android.apps.maps".equals(mapPkg)) {
+                if (navMode && "com.google.android.apps.maps".equals(targetPkg)) {
                     i = new Intent(Intent.ACTION_VIEW,
                             Uri.parse(String.format(Locale.US, "geo:%.5f,%.5f?z=16", lastLat, lastLon)));
-                    i.setPackage(mapPkg);
+                    i.setPackage(targetPkg);
                     if (pm.resolveActivity(i, 0) == null) i = null;
                 }
                 if (i == null) {
-                    i = pm.getLaunchIntentForPackage(mapPkg);
+                    i = pm.getLaunchIntentForPackage(targetPkg);
                 }
                 if (i == null) {
-                    i = pm.getLeanbackLaunchIntentForPackage(mapPkg);
+                    i = pm.getLeanbackLaunchIntentForPackage(targetPkg);
+                }
+                if (i == null && cachedCn != null) {
+                    i = new Intent(Intent.ACTION_MAIN);
+                    i.addCategory(Intent.CATEGORY_LAUNCHER);
+                    i.setComponent(cachedCn);
                 }
                 if (i != null) {
                     i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-                    recordRecentApp(mapPkg);
+                    recordRecentApp(targetPkg);
                     if (hostActivity != null && launchOpts != null) {
                         hostActivity.startActivity(i, launchOpts);
                         try { hostActivity.overridePendingTransition(android.R.anim.fade_in, 0); } catch (Throwable ignored) {}
@@ -2230,8 +2273,50 @@ public final class SystemBridge {
                     return true;
                 }
             } catch (Throwable ignored) {}
-            if (launchPackage(mapPkg)) {
+
+            // Official LauncherApps launch path (handles sideloaded iGO Primo/NextGen/World cleanly!)
+            if (launcherApps != null) {
+                try {
+                    List<LauncherActivityInfo> list = launcherApps.getActivityList(targetPkg, Process.myUserHandle());
+                    if (list != null && !list.isEmpty()) {
+                        launcherApps.startMainActivity(
+                                list.get(0).getComponentName(),
+                                Process.myUserHandle(),
+                                null,
+                                launchOpts);
+                        recordRecentApp(targetPkg);
+                        return true;
+                    }
+                } catch (Throwable ignored) {}
+            }
+
+            if (launchPackage(targetPkg)) {
                 return true;
+            }
+
+            // Try package-scoped geo: intent for custom GPS apps that only expose a geo: Activity
+            try {
+                Intent pkgGeo = new Intent(Intent.ACTION_VIEW,
+                        Uri.parse(String.format(Locale.US, "geo:%.5f,%.5f?z=16", lastLat, lastLon)));
+                pkgGeo.setPackage(targetPkg);
+                pkgGeo.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (pm.resolveActivity(pkgGeo, 0) != null) {
+                    recordRecentApp(targetPkg);
+                    if (hostActivity != null && launchOpts != null) {
+                        hostActivity.startActivity(pkgGeo, launchOpts);
+                    } else {
+                        appCtx.startActivity(pkgGeo);
+                    }
+                    return true;
+                }
+            } catch (Throwable ignored) {}
+
+            // If user explicitly chose an installed GPS app (e.g. iGO), never silently bounce to Google Maps
+            try {
+                pm.getPackageInfo(targetPkg, 0);
+                return false;
+            } catch (Throwable ignored) {
+                // Selected package was uninstalled -> safe to fall through to generic geo: handler
             }
         }
 

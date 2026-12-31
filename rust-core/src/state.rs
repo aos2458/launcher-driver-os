@@ -1762,17 +1762,18 @@ impl LauncherEngine {
                 y += ota_h_0;
             }
             1 => {
-                // === TAB 1: DISPLAY (Wallpapers + Custom Gallery + Home Right Widget 3 Modes + Video Live Wallpaper + 2x4 Display & System) ===
-                let sec1_hdr_1 = h * 0.038;
-                let wp_h_1 = h * 0.140;
-                let sw_h_1 = h * 0.054;
-                let gap_y_1 = (h * 0.012).max(4.0);
+                // === TAB 1: DISPLAY (Wallpapers + Custom Gallery + Home Right Widget 3 Modes + GPS App Pill + Video Live Wallpaper + 2x4 Display & System) ===
+                let sec1_hdr_1 = h * 0.036;
+                let wp_h_1 = h * 0.132;
+                let sw_h_1 = h * 0.052;
+                let gap_y_1 = (h * 0.011).max(4.0);
                 let gal_h_1 = h * 0.118;
-                let sec_gap_1 = h * 0.018;
-                let sec_hdr_1 = h * 0.038;
-                let rw_h_1 = h * 0.102;
-                let lw_h_1 = h * 0.098;
-                let row_h_1 = h * 0.095;
+                let sec_gap_1 = h * 0.014;
+                let sec_hdr_1 = h * 0.036;
+                let sec_hdr_rw = (h * 0.068).max(28.0).min(h * 0.082);
+                let rw_h_1 = h * 0.100;
+                let lw_h_1 = h * 0.096;
+                let row_h_1 = h * 0.093;
 
                 y += sec1_hdr_1;
                 let card_w = (c.w - gap_x * 5.0) / 6.0;
@@ -1805,7 +1806,18 @@ impl LauncherEngine {
                     id: settings_id::BG_GALLERY,
                     rect: Rect::new(c.x, y, c.w, gal_h_1),
                 });
-                y += gal_h_1 + sec_gap_1 + sec_hdr_1;
+                y += gal_h_1 + sec_gap_1;
+
+                // Right-aligned GPS / Navigation App Picker Pill beside "// Home Right Widget" (e.g. Google Maps, iGO, Waze, Sygic...)
+                let map_pill_gap = (h * 0.008).max(3.0);
+                let map_pill_h = (sec_hdr_rw - map_pill_gap).max(24.0).min(sec_hdr_rw - 2.0);
+                let map_pill_w = (c.w * 0.34).clamp(map_pill_h * 4.2, c.w * 0.44);
+                let map_pill_y = y + ((sec_hdr_rw - map_pill_h - map_pill_gap * 0.5).max(0.0) * 0.5);
+                items.push(SettingsHitItem {
+                    id: settings_id::PICK_MAP_APP,
+                    rect: Rect::new(c.right() - map_pill_w, map_pill_y, map_pill_w, map_pill_h),
+                });
+                y += sec_hdr_rw;
 
                 // Section 2: Home Right Widget Style (3 selectable cards: BT & Call / GPS & Trip / Mini Map)
                 let rw_gap = (c.w * 0.012).max(7.0);
@@ -2267,7 +2279,7 @@ impl LauncherEngine {
                     self.config.map_package = app.package_name;
                     self.config.map_label = app.label.clone();
                     self.save_config();
-                    self.show_toast(format!("Page 3 Map App set to {}", app.label));
+                    self.show_toast(format!("GPS / Map App set to {}", app.label));
                 }
                 self.overlay = Overlay::None;
             }
