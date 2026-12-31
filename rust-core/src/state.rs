@@ -126,9 +126,9 @@ impl Default for OtaState {
         Self {
             status: ota_status::IDLE,
             progress: 0,
-            current_version: "beta".to_string(),
+            current_version: "beta 2".to_string(),
             latest_version: String::new(),
-            message: "Beta Preview · Manual OTA".to_string(),
+            message: "Beta 2 · Native 60 FPS Map".to_string(),
         }
     }
 }

@@ -4,18 +4,19 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.LruCache;
+import android.view.MotionEvent;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -32,11 +33,14 @@ import java.util.concurrent.Executors;
 import javax.net.ssl.SSLException;
 
 /**
- * Ultra-lightweight pure-Java slippy-map dark tile renderer for Android 7.1+ car head units.
- * - Zero WebView / zero Google Play Services MapView overhead (~3 MB bounded RGB_565 RAM cache)
- * - Fetches CartoDB Dark Matter automotive dark road tiles (no API key) with HTTP/OSM fallback
- * - Persistent 120-tile disk cache (~5 MB) for instant cold start & offline driving resilience
- * - Zero background CPU/network when map widget is hidden or screen is off
+ * Native 60 FPS Interactive Dark Automotive Map Engine for Android 7.1+ car head units (beta 2).
+ * - ZERO WebView / ZERO Chromium process (~6 MB bounded RGB_565 RAM cache vs ~100 MB WebView)
+ * - Keyless Esri World_Street_Map (native Z11..Z18 detail with highways, alleys & Thai/English street names)
+ *   graded in a single GPU pass via Pioneer Midnight-Slate Night ColorMatrix (OSM automatic fallback)
+ * - Instant parent-tile zoom fallback (zero blank gaps while rapidly panning or pinching!)
+ * - Persistent 220-tile disk cache (~5 MB) for instant frame-1 startup & offline highway driving
+ * - True 1-finger pan + smooth fling inertia + 2-finger pinch-to-zoom + double-tap zoom
+ * - Real-time moving GPS car puck + North-Up / Heading-Up smooth map rotation
  */
 public final class LiveMapTileRenderer {
 
@@ -44,21 +48,508 @@ public final class LiveMapTileRenderer {
         void onMapTileReady();
     }
 
-    private static final int MAX_RAM_TILES = 24;
-    private static final int MAX_DISK_TILES = 120;
+    public static final float MIN_ZOOM = 11.0f;
+    public static final float MAX_ZOOM = 18.0f;
+
+    private static final int MAX_RAM_TILES = 48;
+    private static final int MAX_DISK_TILES = 220;
     private static final int MAX_TILE_BYTES = 256 * 1024;
     private static final int CONNECT_TIMEOUT_MS = 5_000;
     private static final int READ_TIMEOUT_MS = 6_000;
-    private static final long FAIL_RETRY_COOLDOWN_MS = 18_000L;
-    private static final String USER_AGENT = "DriveOS-Launcher/beta (Android Automotive)";
+    private static final long FAIL_RETRY_COOLDOWN_MS = 15_000L;
+    private static final String USER_AGENT = "DriveOS-Launcher/beta-2 (Android Automotive)";
+
+    // -------------------------------------------------------------------------
+    // Independent 60 FPS Interactive Camera (one for Mini Map, one for Page 3)
+    // -------------------------------------------------------------------------
+
+    public static final class MapCamera {
+        private static final int TOUCH_IDLE = 0;
+        private static final int TOUCH_DOWN_SINGLE = 1;
+        private static final int TOUCH_PAN = 2;
+        private static final int TOUCH_PINCH = 3;
+
+        private final float defaultZoom;
+        private final float anchorYFrac;
+        private final float baseTilePx;
+        private final float touchSlopPx;
+        private final float doubleTapSlopSq;
+
+        private boolean initialized = false;
+        private double lat = 13.7563;
+        private double lon = 100.5018;
+        private float zoom;
+        private float targetZoom;
+        private boolean followGps = true;
+        private boolean headingUp = false;
+        private float displayBearingDeg = 0f;
+
+        // Smooth fling & fly-to physics
+        private float velX = 0f;
+        private float velY = 0f;
+        private boolean flyAnimating = false;
+        private double flyTargetLat = 0.0;
+        private double flyTargetLon = 0.0;
+        private long lastTickMs = 0L;
+
+        // Touch tracking (zero per-frame allocations)
+        private int touchMode = TOUCH_IDLE;
+        private float downX = 0f;
+        private float downY = 0f;
+        private float lastX = 0f;
+        private float lastY = 0f;
+        private long lastMoveMs = 0L;
+        private float prevPinchSpan = 0f;
+        private float prevPinchMidX = 0f;
+        private float prevPinchMidY = 0f;
+        private long lastTapUpMs = 0L;
+        private float lastTapUpX = 0f;
+        private float lastTapUpY = 0f;
+
+        public MapCamera(float density, float defaultZoom, float anchorYFrac) {
+            this.defaultZoom = clampZoom(defaultZoom);
+            this.zoom = this.defaultZoom;
+            this.targetZoom = this.defaultZoom;
+            this.anchorYFrac = anchorYFrac;
+            float tileScale = Math.max(0.85f, Math.min(1.50f, density * 0.85f));
+            this.baseTilePx = 256f * tileScale;
+            this.touchSlopPx = Math.max(7f * density, 7f);
+            float dtSlop = Math.max(36f * density, 36f);
+            this.doubleTapSlopSq = dtSlop * dtSlop;
+        }
+
+        public boolean isFollowingGps() {
+            return followGps;
+        }
+
+        public boolean isHeadingUp() {
+            return headingUp;
+        }
+
+        public float getZoom() {
+            return zoom;
+        }
+
+        public int getZoomInt() {
+            return Math.round(zoom);
+        }
+
+        public float getDisplayBearingDeg() {
+            return headingUp ? displayBearingDeg : 0f;
+        }
+
+        public double getCenterLat() {
+            return lat;
+        }
+
+        public double getCenterLon() {
+            return lon;
+        }
+
+        public float getAnchorYFrac() {
+            return anchorYFrac;
+        }
+
+        public boolean onGpsUpdate(double gpsLat, double gpsLon, float gpsBearingDeg, boolean hasFix) {
+            if (!initialized) {
+                lat = clampLat(gpsLat);
+                lon = wrapLon(gpsLon);
+                displayBearingDeg = normalizeDeg(gpsBearingDeg);
+                initialized = true;
+                return false;
+            }
+            if (!followGps || touchMode != TOUCH_IDLE) {
+                return false;
+            }
+            double tLat = clampLat(gpsLat);
+            double tLon = wrapLon(gpsLon);
+            double dLat = Math.abs(tLat - lat);
+            double dLon = Math.abs(tLon - lon);
+            if (dLat > 0.08 || dLon > 0.08) {
+                lat = tLat;
+                lon = tLon;
+                flyAnimating = false;
+                return false;
+            }
+            boolean moved = (dLat > 0.000012 || dLon > 0.000012);
+            if (moved) {
+                flyTargetLat = tLat;
+                flyTargetLon = tLon;
+                flyAnimating = true;
+                lastTickMs = SystemClock.uptimeMillis();
+            }
+            boolean turned = hasFix && headingUp
+                    && Math.abs(shortestAngleDiff(displayBearingDeg, normalizeDeg(gpsBearingDeg))) > 0.8f;
+            return moved || turned;
+        }
+
+        public void syncFromGps(double gpsLat, double gpsLon, float gpsBearingDeg, boolean hasFix) {
+            if (!initialized) {
+                lat = clampLat(gpsLat);
+                lon = wrapLon(gpsLon);
+                displayBearingDeg = normalizeDeg(gpsBearingDeg);
+                initialized = true;
+            }
+        }
+
+        public void recenterOnGps(double gpsLat, double gpsLon, boolean resetZoom) {
+            followGps = true;
+            velX = 0f;
+            velY = 0f;
+            flyTargetLat = clampLat(gpsLat);
+            flyTargetLon = wrapLon(gpsLon);
+            flyAnimating = true;
+            if (resetZoom) {
+                targetZoom = defaultZoom;
+            }
+            lastTickMs = SystemClock.uptimeMillis();
+        }
+
+        /**
+         * Smart compass button action:
+         * - If user had panned away from GPS: smoothly flies back to GPS car position.
+         * - If already locked on GPS: toggles North-Up <-> Heading-Up (returns true if Heading-Up).
+         */
+        public boolean onCompassOrRecenterTapped(double gpsLat, double gpsLon, float gpsBearingDeg) {
+            if (!followGps) {
+                recenterOnGps(gpsLat, gpsLon, false);
+                return headingUp;
+            }
+            headingUp = !headingUp;
+            if (headingUp) {
+                displayBearingDeg = normalizeDeg(gpsBearingDeg);
+            }
+            lastTickMs = SystemClock.uptimeMillis();
+            return headingUp;
+        }
+
+        public void stepZoom(float delta) {
+            targetZoom = clampZoom(Math.round(targetZoom + delta));
+            lastTickMs = SystemClock.uptimeMillis();
+        }
+
+        public void cancelTouch() {
+            touchMode = TOUCH_IDLE;
+        }
+
+        /**
+         * Handles 1-finger pan, fling inertia, 2-finger pinch-to-zoom, and double-tap zoom.
+         * Returns:
+         *   0 = consumed (dragging / pinching / double-tap zoom / animations active)
+         *   1 = clean single tap (caller may handle as tap if desired)
+         */
+        public int onTouchEvent(MotionEvent ev, RectF mapBounds) {
+            if (ev == null || mapBounds == null || mapBounds.width() < 24f || mapBounds.height() < 24f) {
+                return 0;
+            }
+            int action = ev.getActionMasked();
+            long now = SystemClock.uptimeMillis();
+
+            switch (action) {
+                case MotionEvent.ACTION_DOWN: {
+                    touchMode = TOUCH_DOWN_SINGLE;
+                    downX = lastX = ev.getX();
+                    downY = lastY = ev.getY();
+                    lastMoveMs = now;
+                    velX = 0f;
+                    velY = 0f;
+                    flyAnimating = false;
+                    return 0;
+                }
+
+                case MotionEvent.ACTION_POINTER_DOWN: {
+                    if (ev.getPointerCount() >= 2) {
+                        touchMode = TOUCH_PINCH;
+                        followGps = false;
+                        flyAnimating = false;
+                        velX = 0f;
+                        velY = 0f;
+                        prevPinchSpan = computeSpan(ev);
+                        prevPinchMidX = (ev.getX(0) + ev.getX(1)) * 0.5f;
+                        prevPinchMidY = (ev.getY(0) + ev.getY(1)) * 0.5f;
+                        targetZoom = zoom;
+                    }
+                    return 0;
+                }
+
+                case MotionEvent.ACTION_MOVE: {
+                    if (touchMode == TOUCH_PINCH && ev.getPointerCount() >= 2) {
+                        float span = computeSpan(ev);
+                        float midX = (ev.getX(0) + ev.getX(1)) * 0.5f;
+                        float midY = (ev.getY(0) + ev.getY(1)) * 0.5f;
+
+                        // Pan by midpoint delta
+                        float mdx = midX - prevPinchMidX;
+                        float mdy = midY - prevPinchMidY;
+                        if (Math.abs(mdx) > 0.01f || Math.abs(mdy) > 0.01f) {
+                            panByScreenPixels(mdx, mdy);
+                        }
+
+                        // Continuous pinch zoom anchored around the exact midpoint between fingers!
+                        if (prevPinchSpan > 16f && span > 16f) {
+                            float ratio = span / prevPinchSpan;
+                            if (ratio > 0.5f && ratio < 2.0f) {
+                                float dz = (float) (Math.log(ratio) / Math.log(2.0));
+                                float nextZoom = clampZoom(zoom + dz);
+                                applyZoomAroundScreenPoint(nextZoom, midX, midY, mapBounds);
+                                targetZoom = zoom;
+                            }
+                        }
+
+                        prevPinchSpan = span;
+                        prevPinchMidX = midX;
+                        prevPinchMidY = midY;
+                        return 0;
+                    }
+
+                    if (touchMode == TOUCH_DOWN_SINGLE || touchMode == TOUCH_PAN) {
+                        float cx = ev.getX();
+                        float cy = ev.getY();
+                        if (touchMode == TOUCH_DOWN_SINGLE) {
+                            float tdx = cx - downX;
+                            float tdy = cy - downY;
+                            if ((tdx * tdx + tdy * tdy) < touchSlopPx * touchSlopPx) {
+                                return 0;
+                            }
+                            touchMode = TOUCH_PAN;
+                            followGps = false;
+                            flyAnimating = false;
+                            lastX = downX;
+                            lastY = downY;
+                        }
+                        float dx = cx - lastX;
+                        float dy = cy - lastY;
+                        long dtMs = Math.max(1L, now - lastMoveMs);
+                        panByScreenPixels(dx, dy);
+                        float instVx = dx / (dtMs * 0.001f);
+                        float instVy = dy / (dtMs * 0.001f);
+                        velX = velX * 0.45f + instVx * 0.55f;
+                        velY = velY * 0.45f + instVy * 0.55f;
+                        lastX = cx;
+                        lastY = cy;
+                        lastMoveMs = now;
+                        return 0;
+                    }
+                    return 0;
+                }
+
+                case MotionEvent.ACTION_POINTER_UP: {
+                    if (touchMode == TOUCH_PINCH) {
+                        int remaining = (ev.getActionIndex() == 0) ? 1 : 0;
+                        if (ev.getPointerCount() > 1 && remaining < ev.getPointerCount()) {
+                            touchMode = TOUCH_PAN;
+                            lastX = ev.getX(remaining);
+                            lastY = ev.getY(remaining);
+                            lastMoveMs = now;
+                            velX = 0f;
+                            velY = 0f;
+                        } else {
+                            touchMode = TOUCH_IDLE;
+                        }
+                    }
+                    return 0;
+                }
+
+                case MotionEvent.ACTION_UP: {
+                    int prev = touchMode;
+                    touchMode = TOUCH_IDLE;
+                    if (prev == TOUCH_PAN) {
+                        // Cap extreme velocity spikes; kick off smooth 60 FPS fling inertia
+                        float speed = (float) Math.hypot(velX, velY);
+                        float maxSpeed = 3200f;
+                        if (speed > maxSpeed) {
+                            float s = maxSpeed / speed;
+                            velX *= s;
+                            velY *= s;
+                        }
+                        if (now - lastMoveMs > 90L || speed < 45f) {
+                            velX = 0f;
+                            velY = 0f;
+                        }
+                        lastTickMs = now;
+                        return 0;
+                    }
+                    if (prev == TOUCH_DOWN_SINGLE) {
+                        float ux = ev.getX();
+                        float uy = ev.getY();
+                        float ddx = ux - lastTapUpX;
+                        float ddy = uy - lastTapUpY;
+                        if ((now - lastTapUpMs) <= 290L && (ddx * ddx + ddy * ddy) <= doubleTapSlopSq) {
+                            // Double-tap zoom +1.0 smoothly!
+                            lastTapUpMs = 0L;
+                            followGps = false;
+                            float nextZ = clampZoom(Math.min(MAX_ZOOM, Math.floor(targetZoom + 1.001f)));
+                            // Slightly nudge center toward tapped point before zooming in
+                            float pivX = mapBounds.centerX();
+                            float pivY = mapBounds.top + mapBounds.height() * anchorYFrac;
+                            panByScreenPixels((pivX - ux) * 0.35f, (pivY - uy) * 0.35f);
+                            targetZoom = nextZ;
+                            lastTickMs = now;
+                            return 0;
+                        }
+                        lastTapUpMs = now;
+                        lastTapUpX = ux;
+                        lastTapUpY = uy;
+                        return 1; // Single tap!
+                    }
+                    return 0;
+                }
+
+                case MotionEvent.ACTION_CANCEL: {
+                    touchMode = TOUCH_IDLE;
+                    velX = 0f;
+                    velY = 0f;
+                    return 0;
+                }
+
+                default:
+                    return 0;
+            }
+        }
+
+        /**
+         * Advances fling inertia, smooth zoom easing, fly-to-GPS, and bearing smoothing.
+         * Returns true while still animating (60 FPS); false when settled (0% CPU!).
+         */
+        public boolean tick(long nowMs, double gpsLat, double gpsLon, float gpsBearingDeg, boolean hasFix) {
+            if (lastTickMs == 0L) {
+                lastTickMs = nowMs;
+            }
+            float dt = Math.min(0.05f, Math.max(0.001f, (nowMs - lastTickMs) * 0.001f));
+            lastTickMs = nowMs;
+            boolean active = false;
+
+            // 1. Fling inertia
+            if (touchMode == TOUCH_IDLE && (Math.abs(velX) > 10f || Math.abs(velY) > 10f)) {
+                panByScreenPixels(velX * dt, velY * dt);
+                float decay = (float) Math.exp(-5.8 * dt);
+                velX *= decay;
+                velY *= decay;
+                if (Math.hypot(velX, velY) < 12f) {
+                    velX = 0f;
+                    velY = 0f;
+                } else {
+                    active = true;
+                }
+            }
+
+            // 2. Smooth fly-to GPS when Recenter tapped
+            if (flyAnimating) {
+                flyTargetLat = clampLat(gpsLat);
+                flyTargetLon = wrapLon(gpsLon);
+                double dLat = flyTargetLat - lat;
+                double dLon = flyTargetLon - lon;
+                double alpha = 1.0 - Math.exp(-11.0 * dt);
+                lat = clampLat(lat + dLat * alpha);
+                lon = wrapLon(lon + dLon * alpha);
+                if (Math.abs(dLat) < 0.000015 && Math.abs(dLon) < 0.000015) {
+                    lat = flyTargetLat;
+                    lon = flyTargetLon;
+                    flyAnimating = false;
+                } else {
+                    active = true;
+                }
+            }
+
+            // 3. Smooth zoom interpolation (+ / - / double-tap / recenter)
+            if (touchMode != TOUCH_PINCH && Math.abs(targetZoom - zoom) > 0.003f) {
+                float alpha = (float) (1.0 - Math.exp(-14.0 * dt));
+                zoom = clampZoom(zoom + (targetZoom - zoom) * alpha);
+                if (Math.abs(targetZoom - zoom) <= 0.005f) {
+                    zoom = targetZoom;
+                } else {
+                    active = true;
+                }
+            }
+
+            // 4. Smooth Heading-Up <-> North-Up bearing rotation
+            float goalBearing = (headingUp && hasFix) ? normalizeDeg(gpsBearingDeg) : 0f;
+            float bDiff = shortestAngleDiff(displayBearingDeg, goalBearing);
+            if (Math.abs(bDiff) > 0.25f) {
+                float alpha = (float) (1.0 - Math.exp(-10.0 * dt));
+                displayBearingDeg = normalizeDeg(displayBearingDeg + bDiff * alpha);
+                if (Math.abs(shortestAngleDiff(displayBearingDeg, goalBearing)) > 0.35f) {
+                    active = true;
+                } else {
+                    displayBearingDeg = goalBearing;
+                }
+            } else {
+                displayBearingDeg = goalBearing;
+            }
+
+            return active;
+        }
+
+        private void panByScreenPixels(float dx, float dy) {
+            double worldPx = baseTilePx * Math.pow(2.0, zoom);
+            if (worldPx <= 1.0) return;
+
+            double rotDeg = headingUp ? displayBearingDeg : 0.0;
+            double rad = Math.toRadians(rotDeg);
+            double cos = Math.cos(rad);
+            double sin = Math.sin(rad);
+            double dWorldX = (-dx * cos + dy * sin) / worldPx;
+            double dWorldY = (-dx * sin - dy * cos) / worldPx;
+
+            double nx = lonToNormX(lon) + dWorldX;
+            double ny = latToNormY(lat) + dWorldY;
+            ny = Math.max(0.001, Math.min(0.999, ny));
+
+            lon = wrapLon(normXToLon(nx));
+            lat = clampLat(normYToLat(ny));
+        }
+
+        private void applyZoomAroundScreenPoint(float newZoom, float screenX, float screenY, RectF bounds) {
+            float oldZoom = zoom;
+            if (Math.abs(newZoom - oldZoom) < 0.0001f) return;
+
+            float pivX = bounds.centerX();
+            float pivY = bounds.top + bounds.height() * anchorYFrac;
+            float ox = screenX - pivX;
+            float oy = screenY - pivY;
+
+            // Keep the exact geographic coordinate under (screenX, screenY) pinned during pinch!
+            double rotDeg = headingUp ? displayBearingDeg : 0.0;
+            double rad = Math.toRadians(rotDeg);
+            double cos = Math.cos(rad);
+            double sin = Math.sin(rad);
+            double oldWorldPx = baseTilePx * Math.pow(2.0, oldZoom);
+            double newWorldPx = baseTilePx * Math.pow(2.0, newZoom);
+
+            double wx = (ox * cos - oy * sin);
+            double wy = (ox * sin + oy * cos);
+
+            double scaleDiff = (1.0 / oldWorldPx) - (1.0 / newWorldPx);
+            double nx = lonToNormX(lon) + wx * scaleDiff;
+            double ny = Math.max(0.001, Math.min(0.999, latToNormY(lat) + wy * scaleDiff));
+
+            lon = wrapLon(normXToLon(nx));
+            lat = clampLat(normYToLat(ny));
+            zoom = newZoom;
+        }
+
+        private static float computeSpan(MotionEvent ev) {
+            float dx = ev.getX(0) - ev.getX(1);
+            float dy = ev.getY(0) - ev.getY(1);
+            return (float) Math.hypot(dx, dy);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Renderer State & Pre-Allocated Tools
+    // -------------------------------------------------------------------------
 
     private final Context appCtx;
     private final TileUpdateListener listener;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final ExecutorService tileExec = Executors.newFixedThreadPool(2);
+    private final ExecutorService tileExec = Executors.newFixedThreadPool(3);
     private final File diskCacheDir;
     private final float density;
-    private final ColorMatrixColorFilter coolDarkMapFilter;
+    private final float baseTilePx;
+    private final ColorMatrixColorFilter pioneerNightFilter;
+
+    private final MapCamera miniCamera;
+    private final MapCamera page3Camera;
 
     private final LruCache<String, Bitmap> ramCache = new LruCache<String, Bitmap>(MAX_RAM_TILES) {
         @Override
@@ -79,6 +570,7 @@ public final class LiveMapTileRenderer {
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path clipPath = new Path();
     private final Path chevronPath = new Path();
+    private final Rect tileSrc = new Rect();
     private final RectF tileDst = new RectF();
     private LinearGradient topScrimGrad;
     private LinearGradient botScrimGrad;
@@ -99,16 +591,25 @@ public final class LiveMapTileRenderer {
         this.appCtx = context.getApplicationContext();
         this.listener = listener;
         this.density = Math.max(1f, appCtx.getResources().getDisplayMetrics().density);
-        this.diskCacheDir = new File(appCtx.getCacheDir(), "driveos_map_tiles_v2");
-        // Subtle cool automotive midnight-slate tint over Esri Dark Gray Canvas (zero per-frame allocs)
+        float tileScale = Math.max(0.85f, Math.min(1.50f, density * 0.85f));
+        this.baseTilePx = 256f * tileScale;
+        // v3 cache stores crisp Esri World_Street_Map tiles (Z11..Z18) graded in GPU to Pioneer Night Slate
+        this.diskCacheDir = new File(appCtx.getCacheDir(), "driveos_map_tiles_v3");
+
+        // Single-pass GPU ColorMatrix: invert + 180deg hue-preserve + Pioneer midnight-slate automotive grading
+        // (dark charcoal land, midnight-blue water, glowing amber highways, crisp white Thai/EN street names!)
         ColorMatrix cm = new ColorMatrix(new float[]{
-                0.84f, 0f, 0f, 0f, -6f,
-                0f, 0.94f, 0f, 0f, -2f,
-                0f, 0f, 1.16f, 0f, 8f,
-                0f, 0f, 0f, 1f, 0f
+                 0.36f, -1.16f, -0.15f, 0f, 250f,
+                -0.48f, -0.36f, -0.15f, 0f, 264f,
+                -0.48f, -1.10f,  0.58f, 0f, 278f,
+                 0f,     0f,     0f,    1f,   0f
         });
-        this.coolDarkMapFilter = new ColorMatrixColorFilter(cm);
-        this.bmpPaint.setColorFilter(coolDarkMapFilter);
+        this.pioneerNightFilter = new ColorMatrixColorFilter(cm);
+        this.bmpPaint.setColorFilter(pioneerNightFilter);
+
+        this.miniCamera = new MapCamera(density, 15.0f, 0.56f);
+        this.page3Camera = new MapCamera(density, 16.0f, 0.54f);
+
         try {
             if (!diskCacheDir.exists()) {
                 diskCacheDir.mkdirs();
@@ -117,12 +618,23 @@ public final class LiveMapTileRenderer {
         strokePaint.setStyle(Paint.Style.STROKE);
     }
 
+    public MapCamera getMiniCamera() {
+        return miniCamera;
+    }
+
+    public MapCamera getPage3Camera() {
+        return page3Camera;
+    }
+
     public void onHostResume() {
         paused = false;
+        lastNetworkFailMs = 0L;
     }
 
     public void onHostPause() {
         paused = true;
+        miniCamera.cancelTouch();
+        page3Camera.cancelTouch();
     }
 
     public void onTrimMemory() {
@@ -140,7 +652,41 @@ public final class LiveMapTileRenderer {
     }
 
     /**
-     * Renders the clipped dark automotive live map centered on (lat, lon) with GPS navigation puck.
+     * Renders the clipped 60 FPS Native Interactive Dark Map using the specified camera,
+     * with smooth fractional zoom, parent-tile instant zoom fallback, Heading-Up rotation,
+     * and world-accurate live GPS car puck.
+     */
+    public void drawInteractiveMap(
+            Canvas canvas,
+            RectF bounds,
+            float cornerRad,
+            MapCamera camera,
+            double gpsLat,
+            double gpsLon,
+            float gpsBearingDeg,
+            boolean hasGpsFix,
+            boolean fetchAllowed) {
+        if (bounds == null || bounds.width() < 24f || bounds.height() < 24f || camera == null) return;
+
+        camera.syncFromGps(gpsLat, gpsLon, gpsBearingDeg, hasGpsFix);
+        drawMapInternal(
+                canvas,
+                bounds,
+                cornerRad,
+                camera.getCenterLat(),
+                camera.getCenterLon(),
+                camera.getZoom(),
+                camera.getDisplayBearingDeg(),
+                camera.getAnchorYFrac(),
+                gpsLat,
+                gpsLon,
+                gpsBearingDeg,
+                hasGpsFix,
+                fetchAllowed);
+    }
+
+    /**
+     * Convenience overload for static snapshot / zoom-in-out transitions.
      */
     public void drawLiveMap(
             Canvas canvas,
@@ -154,97 +700,183 @@ public final class LiveMapTileRenderer {
             boolean fetchAllowed,
             float markerOffsetYFrac) {
         if (bounds == null || bounds.width() < 24f || bounds.height() < 24f) return;
+        drawMapInternal(
+                canvas,
+                bounds,
+                cornerRad,
+                lat,
+                lon,
+                clampZoom(zoomLevel),
+                0f,
+                markerOffsetYFrac,
+                lat,
+                lon,
+                bearingDeg,
+                hasGpsFix,
+                fetchAllowed);
+    }
 
-        int z = Math.max(11, Math.min(18, zoomLevel));
-        // Esri World_Dark_Gray_Base native detail covers Z11..Z16; oversample Z16 cleanly for Z17..Z18
-        int tileZ = Math.min(16, z);
-        float overScale = (float) (1 << (z - tileZ));
-        double clampedLat = Math.max(-85.0511, Math.min(85.0511, lat));
-        double clampedLon = ((lon + 180.0) % 360.0 + 360.0) % 360.0 - 180.0;
+    private void drawMapInternal(
+            Canvas canvas,
+            RectF bounds,
+            float cornerRad,
+            double camLat,
+            double camLon,
+            float zoomF,
+            float mapRotateDeg,
+            float pivotYFrac,
+            double gpsLat,
+            double gpsLon,
+            float gpsBearingDeg,
+            boolean hasGpsFix,
+            boolean fetchAllowed) {
 
-        int n = 1 << tileZ;
-        double fx = ((clampedLon + 180.0) / 360.0) * n;
-        double latRad = Math.toRadians(clampedLat);
-        double fy = (1.0 - Math.log(Math.tan(latRad) + 1.0 / Math.cos(latRad)) / Math.PI) * 0.5 * n;
+        float clampedZ = clampZoom(zoomF);
+        int baseZ = Math.max(11, Math.min(18, (int) Math.floor(clampedZ)));
+        float fracScale = (float) Math.pow(2.0, clampedZ - baseZ);
+        float tilePx = baseTilePx * fracScale;
 
-        float tileScale = Math.max(0.85f, Math.min(1.50f, density * 0.85f)) * overScale;
-        float tilePx = 256f * tileScale;
+        int n = 1 << baseZ;
+        double fx = lonToNormX(wrapLon(camLon)) * n;
+        double fy = latToNormY(clampLat(camLat)) * n;
 
-        float markerX = bounds.centerX();
-        float markerY = bounds.top + bounds.height() * markerOffsetYFrac;
+        float pivotX = bounds.centerX();
+        float pivotY = bounds.top + bounds.height() * pivotYFrac;
 
         canvas.save();
         clipPath.reset();
         clipPath.addRoundRect(bounds, cornerRad, cornerRad, Path.Direction.CW);
         canvas.clipPath(clipPath);
 
-        // 1. Deep dark automotive map base + subtle dark orientation grid (shown cleanly while loading/offline)
+        // 1. Deep midnight-slate base backdrop (never white/gray!)
         fillPaint.setShader(null);
-        fillPaint.setColor(0xFF0A111B);
+        fillPaint.setColor(0xFF0B111A);
         canvas.drawRect(bounds, fillPaint);
+
+        // Rotate world layer around pivot when Heading-Up is enabled
+        boolean rotated = Math.abs(mapRotateDeg) > 0.25f;
+        canvas.save();
+        if (rotated) {
+            canvas.rotate(-mapRotateDeg, pivotX, pivotY);
+        }
 
         int centerTx = (int) Math.floor(fx);
         int centerTy = (int) Math.floor(fy);
-        float centerOriginX = markerX - (float) ((fx - centerTx) * tilePx);
-        float centerOriginY = markerY - (float) ((fy - centerTy) * tilePx);
+        float centerOriginX = pivotX - (float) ((fx - centerTx) * tilePx);
+        float centerOriginY = pivotY - (float) ((fy - centerTy) * tilePx);
 
-        int minDx = (int) Math.floor((bounds.left - centerOriginX) / tilePx) - 1;
-        int maxDx = (int) Math.ceil((bounds.right - centerOriginX) / tilePx);
-        int minDy = (int) Math.floor((bounds.top - centerOriginY) / tilePx) - 1;
-        int maxDy = (int) Math.ceil((bounds.bottom - centerOriginY) / tilePx);
+        // Expand tile coverage radius cleanly when rotated so corners NEVER show empty triangles!
+        float covLeft;
+        float covRight;
+        float covTop;
+        float covBottom;
+        if (rotated) {
+            float halfDiag = (float) (Math.hypot(bounds.width(), bounds.height()) * 0.58);
+            covLeft = pivotX - halfDiag;
+            covRight = pivotX + halfDiag;
+            covTop = pivotY - halfDiag;
+            covBottom = pivotY + halfDiag;
+        } else {
+            covLeft = bounds.left;
+            covRight = bounds.right;
+            covTop = bounds.top;
+            covBottom = bounds.bottom;
+        }
+
+        int minDx = (int) Math.floor((covLeft - centerOriginX) / tilePx) - 1;
+        int maxDx = (int) Math.ceil((covRight - centerOriginX) / tilePx);
+        int minDy = (int) Math.floor((covTop - centerOriginY) / tilePx) - 1;
+        int maxDy = (int) Math.ceil((covBottom - centerOriginY) / tilePx);
 
         int drawnTiles = 0;
         for (int dy = minDy; dy <= maxDy; dy++) {
             int ty = centerTy + dy;
             if (ty < 0 || ty >= n) continue;
             float top = centerOriginY + dy * tilePx;
-            if (top > bounds.bottom || top + tilePx < bounds.top) continue;
+            if (top > covBottom || top + tilePx < covTop) continue;
 
             for (int dx = minDx; dx <= maxDx; dx++) {
                 int tx = ((centerTx + dx) % n + n) % n;
                 float left = centerOriginX + dx * tilePx;
-                if (left > bounds.right || left + tilePx < bounds.left) continue;
+                if (left > covRight || left + tilePx < covLeft) continue;
 
-                String key = tileZ + "_" + tx + "_" + ty;
+                tileDst.set(left - 0.5f, top - 0.5f, left + tilePx + 0.5f, top + tilePx + 0.5f);
+                String key = baseZ + "_" + tx + "_" + ty;
                 Bitmap tile = ramCache.get(key);
                 if (tile != null && !tile.isRecycled()) {
-                    // Draw 0.5px bleed to eliminate hairline tile seams at fractional scales
-                    tileDst.set(left - 0.5f, top - 0.5f, left + tilePx + 0.5f, top + tilePx + 0.5f);
                     canvas.drawBitmap(tile, null, tileDst, bmpPaint);
                     drawnTiles++;
                 } else {
-                    drawFallbackGridCell(canvas, left, top, tilePx);
+                    // Instant parent-tile fallback while zooming/panning -> zero blank flashes!
+                    if (!drawParentFallbackTile(canvas, baseZ, tx, ty, tileDst)) {
+                        drawFallbackGridCell(canvas, left, top, tilePx);
+                    } else {
+                        drawnTiles++;
+                    }
                     if (fetchAllowed && !paused && !destroyed) {
-                        enqueueTileLoad(tileZ, tx, ty, key);
+                        enqueueTileLoad(baseZ, tx, ty, key);
                     }
                 }
             }
         }
 
-        // Subtle dark automotive glass veil so bright labels remain crisp & WCAG AA compliant
-        if (drawnTiles > 0) {
-            fillPaint.setShader(null);
-            fillPaint.setColor(0x1E060B14);
-            canvas.drawRect(bounds, fillPaint);
+        // 2. Live GPS Navigation Puck rendered at car's TRUE geographic world coordinate!
+        double gpsFx = lonToNormX(wrapLon(gpsLon)) * n;
+        double gpsFy = latToNormY(clampLat(gpsLat)) * n;
+        float puckX = pivotX + (float) ((gpsFx - fx) * tilePx);
+        float puckY = pivotY + (float) ((gpsFy - fy) * tilePx);
+        float margin = Math.max(bounds.width(), bounds.height());
+        if (puckX >= bounds.left - margin && puckX <= bounds.right + margin
+                && puckY >= bounds.top - margin && puckY <= bounds.bottom + margin) {
+            float puckR = Math.max(12f, Math.min(22f, Math.min(bounds.width(), bounds.height()) * 0.068f));
+            drawGpsNavigationPuck(canvas, puckX, puckY, puckR, gpsBearingDeg, hasGpsFix);
         }
 
-        // Top & bottom subtle contrast scrims for HUD legibility
+        canvas.restore(); // End map rotation transform
+
+        // Subtle dark automotive glass veil + top/bottom HUD contrast scrims
+        if (drawnTiles > 0) {
+            fillPaint.setShader(null);
+            fillPaint.setColor(0x16050912);
+            canvas.drawRect(bounds, fillPaint);
+        }
         ensureScrimShaders(bounds);
         if (topScrimGrad != null) {
             fillPaint.setShader(topScrimGrad);
-            canvas.drawRect(bounds.left, bounds.top, bounds.right, bounds.top + bounds.height() * 0.28f, fillPaint);
+            canvas.drawRect(bounds.left, bounds.top, bounds.right, bounds.top + bounds.height() * 0.25f, fillPaint);
         }
         if (botScrimGrad != null) {
             fillPaint.setShader(botScrimGrad);
-            canvas.drawRect(bounds.left, bounds.bottom - bounds.height() * 0.34f, bounds.right, bounds.bottom, fillPaint);
+            canvas.drawRect(bounds.left, bounds.bottom - bounds.height() * 0.30f, bounds.right, bounds.bottom, fillPaint);
         }
         fillPaint.setShader(null);
 
-        // 2. Live GPS Navigation Puck & Directional Chevron
-        float puckR = Math.max(12f, Math.min(22f, Math.min(bounds.width(), bounds.height()) * 0.068f));
-        drawGpsNavigationPuck(canvas, markerX, markerY, puckR, bearingDeg, hasGpsFix);
-
         canvas.restore();
+    }
+
+    private boolean drawParentFallbackTile(Canvas canvas, int z, int tx, int ty, RectF dst) {
+        for (int shift = 1; shift <= 3; shift++) {
+            int pz = z - shift;
+            if (pz < 11) break;
+            int ptx = tx >> shift;
+            int pty = ty >> shift;
+            Bitmap parent = ramCache.get(pz + "_" + ptx + "_" + pty);
+            if (parent != null && !parent.isRecycled()) {
+                int div = 1 << shift;
+                int subX = tx & (div - 1);
+                int subY = ty & (div - 1);
+                int pw = parent.getWidth();
+                int ph = parent.getHeight();
+                int sx = (subX * pw) / div;
+                int sy = (subY * ph) / div;
+                int sw = Math.max(1, pw / div);
+                int sh = Math.max(1, ph / div);
+                tileSrc.set(sx, sy, Math.min(pw, sx + sw), Math.min(ph, sy + sh));
+                canvas.drawBitmap(parent, tileSrc, dst, bmpPaint);
+                return true;
+            }
+        }
+        return false;
     }
 
     private void ensureScrimShaders(RectF bounds) {
@@ -256,16 +888,16 @@ public final class LiveMapTileRenderer {
         cachedScrimTop = bounds.top;
         cachedScrimBot = bounds.bottom;
         topScrimGrad = new LinearGradient(
-                0f, bounds.top, 0f, bounds.top + Math.max(1f, bounds.height() * 0.28f),
-                0x88050912, 0x00050912, Shader.TileMode.CLAMP);
+                0f, bounds.top, 0f, bounds.top + Math.max(1f, bounds.height() * 0.25f),
+                0x76050912, 0x00050912, Shader.TileMode.CLAMP);
         botScrimGrad = new LinearGradient(
-                0f, bounds.bottom - Math.max(1f, bounds.height() * 0.34f), 0f, bounds.bottom,
-                0x00050912, 0xB8050912, Shader.TileMode.CLAMP);
+                0f, bounds.bottom - Math.max(1f, bounds.height() * 0.30f), 0f, bounds.bottom,
+                0x00050912, 0xA6050912, Shader.TileMode.CLAMP);
     }
 
     private void drawFallbackGridCell(Canvas c, float left, float top, float tilePx) {
         strokePaint.setShader(null);
-        strokePaint.setColor(0x18587898);
+        strokePaint.setColor(0x16587898);
         strokePaint.setStrokeWidth(Math.max(1f, density * 0.7f));
         float step = tilePx * 0.25f;
         for (int i = 0; i < 4; i++) {
@@ -280,15 +912,15 @@ public final class LiveMapTileRenderer {
             Canvas c, float cx, float cy, float r, float bearingDeg, boolean hasFix) {
         // Soft automotive GPS lock halo
         fillPaint.setShader(null);
-        fillPaint.setColor(hasFix ? 0x361C94FF : 0x227890A8);
-        c.drawCircle(cx, cy, r * 1.65f, fillPaint);
+        fillPaint.setColor(hasFix ? 0x3C1C94FF : 0x247890A8);
+        c.drawCircle(cx, cy, r * 1.68f, fillPaint);
 
-        // Outer solid disc (Google Maps / Pioneer automotive navigation blue)
+        // Outer solid disc (Pioneer / CarPlay navigation blue)
         fillPaint.setColor(hasFix ? 0xFF1A84F8 : 0xFF4A627A);
         c.drawCircle(cx, cy, r, fillPaint);
 
         strokePaint.setShader(null);
-        strokePaint.setColor(hasFix ? 0xFFE8F6FF : 0xB0C8D8E8);
+        strokePaint.setColor(hasFix ? 0xFFEAF7FF : 0xB8C8D8E8);
         strokePaint.setStrokeWidth(Math.max(1.8f, r * 0.14f));
         c.drawCircle(cx, cy, r, strokePaint);
 
@@ -358,24 +990,31 @@ public final class LiveMapTileRenderer {
     private void postTileReady() {
         if (destroyed || paused || tileNotifyPosted) return;
         tileNotifyPosted = true;
-        mainHandler.postDelayed(notifyMainRunnable, 32L);
+        mainHandler.postDelayed(notifyMainRunnable, 24L);
     }
 
     private byte[] fetchTileBytes(int z, int x, int y) {
-        // Keyless Esri World Dark Gray Canvas (native dark automotive roads + Thai/local street labels, {z}/{y}/{x})
-        String esriHttps = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/"
+        // Primary: Keyless Esri World_Street_Map (full Z11..Z18 detail + Thai/EN street names & highways, {z}/{y}/{x})
+        String esriHttps = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/"
                 + z + "/" + y + "/" + x;
-        String esriHttp = "http://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/"
+        String esriHttp = "http://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/"
                 + z + "/" + y + "/" + x;
         try {
             byte[] data = downloadUrl(esriHttps);
-            if (data != null && data.length > 2800) return data;
+            if (data != null && data.length > 600) return data;
         } catch (SSLException sslErr) {
             // Older Android 7.1 head units with outdated root certs fall back cleanly to HTTP
             try {
                 byte[] data = downloadUrl(esriHttp);
-                if (data != null && data.length > 2800) return data;
+                if (data != null && data.length > 600) return data;
             } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {}
+
+        // Secondary fallback: OpenStreetMap standard tiles (graded identically to dark night-mode by GPU ColorMatrix)
+        try {
+            String osmUrl = "https://tile.openstreetmap.org/" + z + "/" + x + "/" + y + ".png";
+            byte[] data = downloadUrl(osmUrl);
+            if (data != null && data.length > 600) return data;
         } catch (Throwable ignored) {}
         return null;
     }
@@ -390,11 +1029,11 @@ public final class LiveMapTileRenderer {
             conn.setReadTimeout(READ_TIMEOUT_MS);
             conn.setInstanceFollowRedirects(true);
             conn.setRequestProperty("User-Agent", USER_AGENT);
-            conn.setRequestProperty("Accept", "image/png,image/*");
+            conn.setRequestProperty("Accept", "image/jpeg,image/png,image/*");
             int code = conn.getResponseCode();
             if (code != 200) return null;
             in = conn.getInputStream();
-            ByteArrayOutputStream bos = new ByteArrayOutputStream(8192);
+            ByteArrayOutputStream bos = new ByteArrayOutputStream(16384);
             byte[] buf = new byte[4096];
             int total = 0;
             int read;
@@ -454,7 +1093,7 @@ public final class LiveMapTileRenderer {
             if (!tmp.renameTo(dst)) {
                 tmp.delete();
             }
-            if (++diskTrimCounter >= 20) {
+            if (++diskTrimCounter >= 25) {
                 diskTrimCounter = 0;
                 trimDiskCache();
             }
@@ -477,5 +1116,49 @@ public final class LiveMapTileRenderer {
                 try { files[i].delete(); } catch (Throwable ignored) {}
             }
         } catch (Throwable ignored) {}
+    }
+
+    // -------------------------------------------------------------------------
+    // Web Mercator & Angle Utilities
+    // -------------------------------------------------------------------------
+
+    private static float clampZoom(float z) {
+        return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
+    }
+
+    private static double clampLat(double lat) {
+        return Math.max(-85.0511, Math.min(85.0511, lat));
+    }
+
+    private static double wrapLon(double lon) {
+        return ((lon + 180.0) % 360.0 + 360.0) % 360.0 - 180.0;
+    }
+
+    private static double lonToNormX(double lon) {
+        return (lon + 180.0) / 360.0;
+    }
+
+    private static double normXToLon(double nx) {
+        return nx * 360.0 - 180.0;
+    }
+
+    private static double latToNormY(double lat) {
+        double rad = Math.toRadians(lat);
+        return (1.0 - Math.log(Math.tan(rad) + 1.0 / Math.cos(rad)) / Math.PI) * 0.5;
+    }
+
+    private static double normYToLat(double ny) {
+        double n = Math.PI - 2.0 * Math.PI * ny;
+        return Math.toDegrees(Math.atan(0.5 * (Math.exp(n) - Math.exp(-n))));
+    }
+
+    private static float normalizeDeg(float deg) {
+        float d = deg % 360f;
+        return d < 0f ? d + 360f : d;
+    }
+
+    private static float shortestAngleDiff(float from, float to) {
+        float diff = ((to - from + 540f) % 360f) - 180f;
+        return diff;
     }
 }

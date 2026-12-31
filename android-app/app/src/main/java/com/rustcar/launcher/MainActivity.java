@@ -46,7 +46,6 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
     private RecentAppsOverlay recentAppsOverlay;
     private LiveWallpaperHost liveWallpaperHost;
     private LiveMapTileRenderer liveMapTileRenderer;
-    private EmbeddedWebMapHost embeddedWebMapHost;
     private WallpaperProfileManager.Profile wallpaperProfile;
     private int liveWallpaperResPreset = WallpaperProfileManager.RES_AUTO;
     private SystemBridge systemBridge;
@@ -146,30 +145,6 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         });
         launcherView.setLiveMapTileRenderer(liveMapTileRenderer);
 
-        embeddedWebMapHost = new EmbeddedWebMapHost(this, new EmbeddedWebMapHost.HostCallback() {
-            @Override
-            public void onFullScreenRequested(boolean fromPage3, String mapPackage) {
-                launchMapWithSmoothZoom(fromPage3 ? "page3" : "mini", mapPackage, false);
-            }
-
-            @Override
-            public void onSelectMapAppRequested() {
-                NativeBridge.nativeOpenMapAppPicker();
-                if (launcherView != null) {
-                    launcherView.syncFromRust();
-                    launcherView.invalidate();
-                }
-            }
-
-            @Override
-            public void onWebMapReadyStateChanged(boolean webMapVisibleAndReady) {
-                if (launcherView != null) {
-                    launcherView.invalidate();
-                }
-            }
-        });
-        launcherView.setEmbeddedWebMapHost(embeddedWebMapHost);
-
         recentAppsOverlay = new RecentAppsOverlay(this, systemBridge, new RecentAppsOverlay.HostCallback() {
             @Override
             public void onSwitchToApp(String packageName) {
@@ -217,15 +192,13 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             }
         });
 
-        // Zero-waste layered root: LiveWallpaperHost -> LauncherView -> EmbeddedWebMapHost -> RecentAppsOverlay
+        // Zero-waste layered root (beta 2): LiveWallpaperHost -> LauncherView (60 FPS Native Map) -> RecentAppsOverlay
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         root.addView(liveWallpaperHost, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(launcherView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        root.addView(embeddedWebMapHost, new FrameLayout.LayoutParams(
-                0, 0));
         root.addView(recentAppsOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
@@ -290,9 +263,6 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         if (liveMapTileRenderer != null) {
             liveMapTileRenderer.onHostResume();
         }
-        if (embeddedWebMapHost != null) {
-            embeddedWebMapHost.onHostResume();
-        }
         if (systemBridge != null) {
             systemBridge.resume();
             systemBridge.onActivityResumedOta(this);
@@ -329,9 +299,6 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         if (liveMapTileRenderer != null) {
             liveMapTileRenderer.onHostPause();
         }
-        if (embeddedWebMapHost != null) {
-            embeddedWebMapHost.onHostPause();
-        }
         if (systemBridge != null) {
             systemBridge.pause();
         }
@@ -343,9 +310,6 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         if (liveWallpaperHost != null) {
             liveWallpaperHost.onHostStop();
         }
-        if (embeddedWebMapHost != null) {
-            embeddedWebMapHost.onHostStop(wallpaperProfile != null && wallpaperProfile.isLowRam);
-        }
     }
 
     @Override
@@ -355,11 +319,6 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
                 && (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
                 || level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE)) {
             liveWallpaperHost.enterLowMemoryFallback();
-        }
-        if (embeddedWebMapHost != null
-                && (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
-                || level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE)) {
-            embeddedWebMapHost.onTrimMemoryCritical();
         }
         if (liveMapTileRenderer != null && level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             liveMapTileRenderer.onTrimMemory();
@@ -377,9 +336,6 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         unregisterSystemReceivers();
         if (liveWallpaperHost != null) {
             liveWallpaperHost.onHostDestroy();
-        }
-        if (embeddedWebMapHost != null) {
-            embeddedWebMapHost.onHostDestroy();
         }
         if (liveMapTileRenderer != null) {
             liveMapTileRenderer.release();
@@ -846,6 +802,7 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
                     systemBridge.startLocationUpdates();
                 }
                 if (launcherView != null) {
+                    launcherView.handleMapControlAction(arg);
                     launcherView.invalidate();
                 }
                 break;
@@ -998,9 +955,6 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         } catch (Throwable ignored) {}
         if (liveWallpaperHost != null) {
             liveWallpaperHost.onDisplayBlackoutChanged(off);
-        }
-        if (off && embeddedWebMapHost != null) {
-            embeddedWebMapHost.hideImmediately();
         }
         if (systemBridge != null) {
             systemBridge.onDisplayBlackoutChanged(off);
