@@ -137,6 +137,46 @@ public final class NativeRouteManager {
         }
     }
 
+    public static final class RoadSign {
+        public static final int KIND_SHARP_LEFT = 0;
+        public static final int KIND_SHARP_RIGHT = 1;
+        public static final int KIND_SPEED_CAMERA = 2;
+        public static final int KIND_TOLL = 3;
+        public static final int KIND_RAILWAY = 4;
+        public static final int KIND_CONSTRUCTION = 5;
+        public static final int KIND_UTURN = 6;
+        public static final int KIND_ROUNDABOUT = 7;
+
+        public final String id;
+        public final int kind;
+        public final double lat;
+        public final double lon;
+        public final int polyIndex;
+        public final String titleTh;
+        public final String detailTh;
+
+        public RoadSign(
+                String id, int kind, double lat, double lon, int polyIndex, String titleTh, String detailTh) {
+            this.id = id != null ? id : "";
+            this.kind = kind;
+            this.lat = lat;
+            this.lon = lon;
+            this.polyIndex = polyIndex;
+            this.titleTh = titleTh != null ? titleTh : "";
+            this.detailTh = detailTh != null ? detailTh : "";
+        }
+
+        public int getAccentColor() {
+            switch (kind) {
+                case KIND_SPEED_CAMERA: return 0xFF60A5FA;
+                case KIND_TOLL:         return 0xFF38BDF8;
+                case KIND_CONSTRUCTION: return 0xFFF97316;
+                case KIND_RAILWAY:      return 0xFFEF4444;
+                default:                return 0xFFF59E0B;
+            }
+        }
+    }
+
     public static final class RouteStep {
         public final int arrowKind;
         public final String instruction;
@@ -145,6 +185,7 @@ public final class NativeRouteManager {
         public final double durationSec;
         public final double lat;
         public final double lon;
+        public int polyIndex = 0;
 
         public RouteStep(
                 int arrowKind,
@@ -162,6 +203,21 @@ public final class NativeRouteManager {
             this.lat = lat;
             this.lon = lon;
         }
+
+        public String getShortActionLabel() {
+            if (roadName != null && !roadName.isEmpty()) return roadName;
+            if (instruction != null && !instruction.isEmpty()) return instruction;
+            switch (arrowKind) {
+                case ARROW_LEFT:         return "เลี้ยวซ้าย";
+                case ARROW_SLIGHT_LEFT:  return "เบี่ยงซ้าย";
+                case ARROW_RIGHT:        return "เลี้ยวขวา";
+                case ARROW_SLIGHT_RIGHT: return "เบี่ยงขวา";
+                case ARROW_UTURN:        return "กลับรถ";
+                case ARROW_ROUNDABOUT:   return "เข้าวงเวียน";
+                case ARROW_ARRIVE:       return "ถึงปลายทาง";
+                default:                 return "ตรงไป";
+            }
+        }
     }
 
     public static final class ActiveRoute {
@@ -174,6 +230,7 @@ public final class NativeRouteManager {
         public final RouteStep[] steps;
         public final double totalDistanceMeters;
         public final double totalDurationSec;
+        public volatile List<RoadSign> roadSigns = new ArrayList<>();
 
         // Live driving progress fields (updated smoothly on GPS fixes)
         public volatile boolean navigatingStarted = false;
@@ -214,15 +271,43 @@ public final class NativeRouteManager {
                 acc += Math.max(0.0, distBuf[0]);
                 this.cumRemainingMeters[i] = acc;
             }
+            if (steps != null && steps.length > 0 && n >= 2) {
+                // Map every RouteStep monotonically to its exact polyline vertex for 3D on-road turn arrows
+                int searchFrom = 0;
+                for (int s = 0; s < steps.length; s++) {
+                    RouteStep st = steps[s];
+                    int bestIdx = searchFrom;
+                    double bestD2 = Double.MAX_VALUE;
+                    for (int k = searchFrom; k < n; k++) {
+                        double dLat = polyLats[k] - st.lat;
+                        double dLon = polyLons[k] - st.lon;
+                        double d2 = dLat * dLat + dLon * dLon;
+                        if (d2 < bestD2) {
+                            bestD2 = d2;
+                            bestIdx = k;
+                        }
+                    }
+                    st.polyIndex = bestIdx;
+                    searchFrom = bestIdx;
+                }
+            }
             if (steps != null && steps.length > 1) {
                 this.currentStepIndex = 1; // Step 0 is "depart", Step 1 is the first upcoming maneuver
             }
+            this.roadSigns = buildInitialRoadSigns(polyLats, polyLons, this.cumRemainingMeters, steps);
         }
 
         public RouteStep getDisplayStep() {
             if (steps == null || steps.length == 0) return null;
             int idx = Math.max(0, Math.min(steps.length - 1, currentStepIndex));
             return steps[idx];
+        }
+
+        public RouteStep getNextAfterDisplayStep() {
+            if (arrived || steps == null || steps.length < 2) return null;
+            int nextIdx = Math.max(0, currentStepIndex) + 1;
+            if (nextIdx >= steps.length) return null;
+            return steps[nextIdx];
         }
 
         public int getDisplayArrowKind() {
@@ -286,9 +371,9 @@ public final class NativeRouteManager {
     private static final long REROUTE_COOLDOWN_MS = 14_000L;
     private static final double OFF_ROUTE_THRESHOLD_M = 85.0;
     private static final String USER_AGENT =
-            "DriveOS-Launcher/beta-gmap-16 (Android Automotive; https://github.com/aos2458/launcher-driver-os)";
+            "DriveOS-Launcher/beta-gmap-17 (Android Automotive; https://github.com/aos2458/launcher-driver-os)";
     private static final String GMAP_WEB_UA =
-            "Mozilla/5.0 (Linux; Android 11; DriveOS beta-gmap-16) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
+            "Mozilla/5.0 (Linux; Android 11; DriveOS beta-gmap-17) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
 
     private final Context appCtx;
     private final RouteListener listener;
@@ -735,8 +820,205 @@ public final class NativeRouteManager {
                 voiceGuide.resetRouteTracking();
             }
             notifyListener();
+            fetchRouteRoadSignsAsync(built, gen);
         });
         return gen;
+    }
+
+    /**
+     * Derives real geometric highway warning signs directly from the OSRM route (U-turns, roundabouts,
+     * and sharp open-road curves >= 64 deg) with generous spacing so the map stays clean & authoritative.
+     */
+    private static List<RoadSign> buildInitialRoadSigns(
+            double[] lats, double[] lons, double[] cumRem, RouteStep[] steps) {
+        ArrayList<RoadSign> out = new ArrayList<>();
+        if (lats == null || lons == null || lats.length < 3) return out;
+        int n = lats.length;
+
+        // 1. Authoritative U-turn & Roundabout warning signs from real OSRM maneuver steps
+        if (steps != null) {
+            for (int i = 1; i < steps.length && out.size() < 12; i++) {
+                RouteStep st = steps[i];
+                if (st.arrowKind == ARROW_UTURN) {
+                    out.add(new RoadSign(
+                            "rs_uturn_" + st.polyIndex, RoadSign.KIND_UTURN,
+                            st.lat, st.lon, st.polyIndex,
+                            "จุดกลับรถข้างหน้า",
+                            "ชะลอความเร็ว เตรียมชิดช่องทางกลับรถ"));
+                } else if (st.arrowKind == ARROW_ROUNDABOUT) {
+                    out.add(new RoadSign(
+                            "rs_rab_" + st.polyIndex, RoadSign.KIND_ROUNDABOUT,
+                            st.lat, st.lon, st.polyIndex,
+                            "วงเวียนข้างหน้า",
+                            "โปรดลดความเร็วและให้ทางรถในวงเวียน"));
+                }
+            }
+        }
+
+        // 2. Real open-road sharp curve detector (>= 64 deg bend over ~55m chord, skipping turn intersections)
+        double lastCurveRem = Double.MAX_VALUE;
+        for (int i = 2; i < n - 2 && out.size() < 16; i++) {
+            double hereRem = cumRem[i];
+            if (lastCurveRem - hereRem < 480.0) continue;
+
+            // Find vertex ~45m behind and ~45m ahead
+            int prevIdx = i - 1;
+            while (prevIdx > 0 && (cumRem[prevIdx] - hereRem) < 42.0) prevIdx--;
+            int nextIdx = i + 1;
+            while (nextIdx < n - 1 && (hereRem - cumRem[nextIdx]) < 42.0) nextIdx++;
+            if ((cumRem[prevIdx] - hereRem) < 28.0 || (hereRem - cumRem[nextIdx]) < 28.0) continue;
+
+            // Skip vertices right on top of a normal intersection step (already gets a 3D white turn arrow!)
+            boolean nearStep = false;
+            if (steps != null) {
+                for (int s = 0; s < steps.length; s++) {
+                    if (Math.abs(steps[s].polyIndex - i) <= 2) {
+                        nearStep = true;
+                        break;
+                    }
+                }
+            }
+            if (nearStep) continue;
+
+            double inBear = bearingBetweenDeg(lats[prevIdx], lons[prevIdx], lats[i], lons[i]);
+            double outBear = bearingBetweenDeg(lats[i], lons[i], lats[nextIdx], lons[nextIdx]);
+            double delta = ((outBear - inBear + 540.0) % 360.0) - 180.0;
+            if (delta < -180.0) delta += 360.0;
+            double absDelta = Math.abs(delta);
+            if (absDelta >= 64.0 && absDelta <= 148.0) {
+                boolean turnRight = delta > 0.0;
+                out.add(new RoadSign(
+                        "rs_curve_" + i,
+                        turnRight ? RoadSign.KIND_SHARP_RIGHT : RoadSign.KIND_SHARP_LEFT,
+                        lats[i], lons[i], i,
+                        turnRight ? "โค้งหักศอกขวาข้างหน้า" : "โค้งหักศอกซ้ายข้างหน้า",
+                        "โปรดลดความเร็วก่อนเข้าโค้งอันตราย"));
+                lastCurveRem = hereRem;
+            }
+        }
+        return out;
+    }
+
+    private static double bearingBetweenDeg(double lat1, double lon1, double lat2, double lon2) {
+        double dLon = Math.toRadians(lon2 - lon1);
+        double r1 = Math.toRadians(lat1);
+        double r2 = Math.toRadians(lat2);
+        double y = Math.sin(dLon) * Math.cos(r2);
+        double x = Math.cos(r1) * Math.sin(r2) - Math.sin(r1) * Math.cos(r2) * Math.cos(dLon);
+        double deg = Math.toDegrees(Math.atan2(y, x));
+        return (deg + 360.0) % 360.0;
+    }
+
+    /**
+     * Lightweight background Overpass lookup for REAL mapped Thai road warning signs along the route
+     * (speed cameras, toll booths, railway crossings, active road construction), filtered within 48m of route.
+     */
+    private void fetchRouteRoadSignsAsync(final ActiveRoute route, final int gen) {
+        if (route == null || route.polyLats == null || route.polyLats.length < 2) return;
+        netExec.execute(() -> {
+            if (destroyed || gen != routeRequestGen) return;
+            try {
+                double minLat = 90.0, maxLat = -90.0, minLon = 180.0, maxLon = -180.0;
+                int n = route.polyLats.length;
+                int step = Math.max(1, n / 120);
+                for (int i = 0; i < n; i += step) {
+                    double la = route.polyLats[i];
+                    double lo = route.polyLons[i];
+                    if (la < minLat) minLat = la;
+                    if (la > maxLat) maxLat = la;
+                    if (lo < minLon) minLon = lo;
+                    if (lo > maxLon) maxLon = lo;
+                }
+                // Skip overly massive cross-country bbox (> 2.2 deg span) to keep Overpass query fast & polite
+                if ((maxLat - minLat) > 2.2 || (maxLon - minLon) > 2.2) return;
+                minLat -= 0.004; maxLat += 0.004;
+                minLon -= 0.004; maxLon += 0.004;
+
+                String q = String.format(Locale.US,
+                        "[out:json][timeout:4];("
+                                + "node[\"highway\"=\"speed_camera\"](%.5f,%.5f,%.5f,%.5f);"
+                                + "node[\"barrier\"=\"toll_booth\"](%.5f,%.5f,%.5f,%.5f);"
+                                + "node[\"railway\"=\"level_crossing\"](%.5f,%.5f,%.5f,%.5f);"
+                                + "node[\"highway\"=\"construction\"](%.5f,%.5f,%.5f,%.5f);"
+                                + ");out body 24;",
+                        minLat, minLon, maxLat, maxLon,
+                        minLat, minLon, maxLat, maxLon,
+                        minLat, minLon, maxLat, maxLon,
+                        minLat, minLon, maxLat, maxLon);
+                String url = "https://overpass-api.de/api/interpreter?data=" + URLEncoder.encode(q, "UTF-8");
+                String body = httpGetText(url);
+                if (body == null || body.isEmpty() || destroyed || gen != routeRequestGen) return;
+
+                JSONObject root = new JSONObject(body);
+                JSONArray els = root.optJSONArray("elements");
+                if (els == null || els.length() == 0) return;
+
+                ArrayList<RoadSign> merged = new ArrayList<>(route.roadSigns);
+                float[] dBuf = new float[1];
+                int added = 0;
+                for (int i = 0; i < els.length() && added < 16; i++) {
+                    JSONObject el = els.optJSONObject(i);
+                    if (el == null) continue;
+                    double nLat = el.optDouble("lat", Double.NaN);
+                    double nLon = el.optDouble("lon", Double.NaN);
+                    if (Double.isNaN(nLat) || Double.isNaN(nLon)) continue;
+
+                    // Verify node lies genuinely on/along this route (within 48m of polyline)
+                    int bestPolyIdx = -1;
+                    float bestM = 48f;
+                    int stride = Math.max(1, n / 350);
+                    for (int k = 0; k < n; k += stride) {
+                        if (Math.abs(route.polyLats[k] - nLat) > 0.0012
+                                || Math.abs(route.polyLons[k] - nLon) > 0.0012) continue;
+                        Location.distanceBetween(nLat, nLon, route.polyLats[k], route.polyLons[k], dBuf);
+                        if (dBuf[0] < bestM) {
+                            bestM = dBuf[0];
+                            bestPolyIdx = k;
+                        }
+                    }
+                    if (bestPolyIdx < 0) continue;
+
+                    JSONObject tags = el.optJSONObject("tags");
+                    if (tags == null) continue;
+                    long elId = el.optLong("id", i);
+                    String hw = tags.optString("highway", "");
+                    String bar = tags.optString("barrier", "");
+                    String rw = tags.optString("railway", "");
+                    String name = tags.optString("name", "").trim();
+                    String maxSpd = tags.optString("maxspeed", "").trim();
+
+                    RoadSign rs = null;
+                    if ("speed_camera".equals(hw)) {
+                        String det = !maxSpd.isEmpty()
+                                ? ("จำกัดความเร็ว " + maxSpd + " กม./ชม. | ข้อมูลจุดกล้องบนเส้นทาง")
+                                : "จุดกล้องตรวจจับความเร็ว โปรดควบคุมความเร็ว";
+                        rs = new RoadSign("osm_cam_" + elId, RoadSign.KIND_SPEED_CAMERA,
+                                nLat, nLon, bestPolyIdx, "กล้องจับความเร็วข้างหน้า", det);
+                    } else if ("toll_booth".equals(bar)) {
+                        String det = !name.isEmpty() ? ("ด่าน" + name + " | เตรียมชะลอเข้าช่องเก็บเงิน")
+                                : "เตรียมชะลอความเร็วเข้าช่องทางด่านเก็บค่าผ่านทาง";
+                        rs = new RoadSign("osm_toll_" + elId, RoadSign.KIND_TOLL,
+                                nLat, nLon, bestPolyIdx, "ด่านเก็บค่าผ่านทางข้างหน้า", det);
+                    } else if ("level_crossing".equals(rw)) {
+                        rs = new RoadSign("osm_rail_" + elId, RoadSign.KIND_RAILWAY,
+                                nLat, nLon, bestPolyIdx, "ทางข้ามทางรถไฟข้างหน้า",
+                                "โปรดชะลอความเร็วและสังเกตสัญญาณรถไฟ");
+                    } else if ("construction".equals(hw)) {
+                        rs = new RoadSign("osm_con_" + elId, RoadSign.KIND_CONSTRUCTION,
+                                nLat, nLon, bestPolyIdx, "จราจรชะลอตัวจากเขตก่อสร้าง",
+                                "สาเหตุ: งานก่อสร้าง/ซ่อมบำรุงถนนตามแผนที่เส้นทาง");
+                    }
+                    if (rs != null) {
+                        merged.add(rs);
+                        added++;
+                    }
+                }
+                if (added > 0 && !destroyed && gen == routeRequestGen) {
+                    route.roadSigns = merged;
+                    notifyListener();
+                }
+            } catch (Throwable ignored) {}
+        });
     }
 
     /**

@@ -24,7 +24,7 @@ import android.widget.TextView;
 import java.util.Locale;
 
 /**
- * Kenwood + Pioneer Frosted-Matte Google Maps Place Details Sheet (beta gmap 16).
+ * Kenwood + Pioneer Frosted-Matte Google Maps Place Details Sheet (beta gmap 17).
  * - Triggered when long-pressing any Google Maps POI pin or location on the map.
  * - Immediately shows coordinates & loading status, then populates real Google Maps
  *   place name, category, star rating, review count, live open/closed hours, full Thai address,

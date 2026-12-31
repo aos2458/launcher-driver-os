@@ -3,14 +3,14 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${OTA_REPO_SLUG:-aos2458/launcher-driver-os}"
-RELEASE_TAG="${OTA_RELEASE_TAG:-beta-gmap-16}"
-LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-beta-gmap-16-android7.1+.apk}"
-STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-beta-gmap-16-android7.1+.apk}"
+RELEASE_TAG="${OTA_RELEASE_TAG:-beta-gmap-17}"
+LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-beta-gmap-17-android7.1+.apk}"
+STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-beta-gmap-17-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta gmap 16 (Car Stereo Edition): True 2-Pass Frosted-Matte Backdrop Blur on Map HUD, Fix Shader Alpha-Bleed Bug (applyUnitShader) for Effortless Driving Legibility Over Satellite & Daylight Maps, Recessed ETA Bar Controls & Real Google Maps POI Details / Search}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta gmap 16 (Standard Edition): True 2-Pass Frosted-Matte Backdrop Blur on Map HUD, Fix Shader Alpha-Bleed Bug (applyUnitShader) for Effortless Driving Legibility Over Satellite & Daylight Maps, Recessed ETA Bar Controls & Real Google Maps POI Details / Search}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta gmap 17 (Car Stereo Edition): Google-Maps 3D On-Road Turn Arrows & Stacked Next-Turn Strip, Highway Warning Signs (Curves, Speed Cameras, Tolls, Railway, Construction, Lane Closed) & Frosted-Matte Ahead Alert Card with Yes/No Live Verification}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta gmap 17 (Standard Edition): Google-Maps 3D On-Road Turn Arrows & Stacked Next-Turn Strip, Highway Warning Signs (Curves, Speed Cameras, Tolls, Railway, Construction, Lane Closed) & Frosted-Matte Ahead Alert Card with Yes/No Live Verification}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-v1.3.H16: อ่านแบตตรงจาก BatteryManager.BATTERY_PROPERTY_CAPACITY 1:1 กับแถบสถานะมือถือ + ส่งข้อมูลไวขึ้น (150ms debounce / 12s keepalive) เพื่อแสดงแบต Realtime บนจอติดรถ}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"

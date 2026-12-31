@@ -114,6 +114,11 @@ public final class LauncherView extends View {
     private static final int P3_HUD_VOICE = 10;
     private static final int P3_HUD_3D = 11;
     private static final int P3_HUD_TRAFFIC_REPORT = 12;
+    private static final int P3_HUD_ALERT_YES = 13;
+    private static final int P3_HUD_ALERT_NO = 14;
+    private static final int P3_HUD_ALERT_CLOSE = 15;
+    private static final int P3_HUD_ALERT_BODY = 16;
+    private static final int P3_HUD_HAZARD_PILL = 17;
     private int activeMapTouchTarget = MAP_TOUCH_NONE;
     private int activeMapHudBtn = P3_HUD_NONE;
     private final RectF activeMapBounds = new RectF();
@@ -126,12 +131,19 @@ public final class LauncherView extends View {
     private final RectF page3LayersBtnRect = new RectF();
     private final RectF page3TrafficBtnRect = new RectF();
     private final RectF page3HazardAlertRect = new RectF();
+    private final RectF page3AlertCardRect = new RectF();
+    private final RectF page3AlertYesRect = new RectF();
+    private final RectF page3AlertNoRect = new RectF();
+    private final RectF page3AlertCloseRect = new RectF();
     private final RectF page3SearchBtnRect = new RectF();
     private final RectF page3CancelRouteRect = new RectF();
     private final RectF page3StartNavBtnRect = new RectF();
     private final RectF page3VoiceBtnRect = new RectF();
     private final RectF fullScreenBoundsTmp = new RectF();
     private final RectF tmpCircleBounds = new RectF();
+    private float p3TouchDownX = 0f;
+    private float p3TouchDownY = 0f;
+    private boolean p3TouchMoved = false;
     public interface MapLongPressListener {
         void onMapLongPressed(double lat, double lon, int mapZoomInt);
     }
@@ -340,6 +352,11 @@ public final class LauncherView extends View {
                     }
                 }
                 keepGoing |= liveMapTileRenderer.hasActiveTileFades();
+                if (navTrafficAlertsEnabled && trafficIncidentManager != null
+                        && trafficIncidentManager.getActiveAheadPrompt() != null
+                        && (mapZoomMode == MAP_ZOOM_FULLSCREEN || fState[0] > 1.28f)) {
+                    keepGoing = true;
+                }
             }
             invalidate();
 
@@ -940,11 +957,17 @@ public final class LauncherView extends View {
                 nativeRouteManager.updateLiveGps(gLat, gLon, gFix);
             }
             if (trafficIncidentManager != null) {
+                NativeRouteManager.ActiveRoute curRt = (nativeRouteManager != null)
+                        ? nativeRouteManager.getActiveRoute() : null;
                 TrafficIncidentManager.NearbyAlert voiceAlert =
-                        trafficIncidentManager.updateProximity(gLat, gLon, gFix);
+                        trafficIncidentManager.updateProximityAndAlerts(
+                                gLat, gLon, fState[3], gBear, gFix, curRt);
                 if (navTrafficAlertsEnabled && voiceAlert != null && nativeRouteManager != null) {
                     nativeRouteManager.speakTrafficHazard(
                             voiceAlert.incident.getVoiceWarningTh(), voiceAlert.distanceMeters);
+                }
+                if (navTrafficAlertsEnabled && trafficIncidentManager.getActiveAheadPrompt() != null) {
+                    gpsGlide = true;
                 }
             }
             boolean miniGlide = liveMapTileRenderer.getMiniCamera().onGpsUpdate(gLat, gLon, gBear, gFix);
@@ -1086,8 +1109,17 @@ public final class LauncherView extends View {
             case P3_HUD_START_NAV: return !page3StartNavBtnRect.isEmpty() && page3StartNavBtnRect.contains(x, y);
             case P3_HUD_VOICE: return !page3VoiceBtnRect.isEmpty() && page3VoiceBtnRect.contains(x, y);
             case P3_HUD_TRAFFIC_REPORT:
-                return (!page3TrafficBtnRect.isEmpty() && page3TrafficBtnRect.contains(x, y))
-                        || (!page3HazardAlertRect.isEmpty() && page3HazardAlertRect.contains(x, y));
+                return !page3TrafficBtnRect.isEmpty() && page3TrafficBtnRect.contains(x, y);
+            case P3_HUD_HAZARD_PILL:
+                return !page3HazardAlertRect.isEmpty() && page3HazardAlertRect.contains(x, y);
+            case P3_HUD_ALERT_YES:
+                return !page3AlertYesRect.isEmpty() && page3AlertYesRect.contains(x, y);
+            case P3_HUD_ALERT_NO:
+                return !page3AlertNoRect.isEmpty() && page3AlertNoRect.contains(x, y);
+            case P3_HUD_ALERT_CLOSE:
+                return !page3AlertCloseRect.isEmpty() && page3AlertCloseRect.contains(x, y);
+            case P3_HUD_ALERT_BODY:
+                return !page3AlertCardRect.isEmpty() && page3AlertCardRect.contains(x, y);
             default: return false;
         }
     }
@@ -1137,6 +1169,31 @@ public final class LauncherView extends View {
                 }
 
                 if (fsOpen || (onPage3Settled && hitRectIdx(264, x, y))) {
+                    if (isPointInActiveMapHud(P3_HUD_ALERT_YES, x, y)) {
+                        activeMapHudBtn = P3_HUD_ALERT_YES;
+                        invalidate();
+                        return true;
+                    }
+                    if (isPointInActiveMapHud(P3_HUD_ALERT_NO, x, y)) {
+                        activeMapHudBtn = P3_HUD_ALERT_NO;
+                        invalidate();
+                        return true;
+                    }
+                    if (isPointInActiveMapHud(P3_HUD_ALERT_CLOSE, x, y)) {
+                        activeMapHudBtn = P3_HUD_ALERT_CLOSE;
+                        invalidate();
+                        return true;
+                    }
+                    if (isPointInActiveMapHud(P3_HUD_ALERT_BODY, x, y)) {
+                        activeMapHudBtn = P3_HUD_ALERT_BODY;
+                        invalidate();
+                        return true;
+                    }
+                    if (isPointInActiveMapHud(P3_HUD_HAZARD_PILL, x, y)) {
+                        activeMapHudBtn = P3_HUD_HAZARD_PILL;
+                        invalidate();
+                        return true;
+                    }
                     if (isPointInActiveMapHud(P3_HUD_FULLSCREEN, x, y)) {
                         activeMapHudBtn = P3_HUD_FULLSCREEN;
                         invalidate();
@@ -1205,6 +1262,9 @@ public final class LauncherView extends View {
                     if (nativeRouteManager != null) {
                         p3LongPressX = x;
                         p3LongPressY = y;
+                        p3TouchDownX = x;
+                        p3TouchDownY = y;
+                        p3TouchMoved = false;
                         p3LongPressArmed = true;
                         postDelayed(p3LongPressRunnable, 500L);
                     }
@@ -1286,6 +1346,41 @@ public final class LauncherView extends View {
                             } catch (Throwable ignored) {}
                         } else if (btn == P3_HUD_TRAFFIC_REPORT) {
                             if (trafficReportTrigger != null) trafficReportTrigger.run();
+                        } else if (btn == P3_HUD_HAZARD_PILL) {
+                            if (trafficIncidentManager != null) {
+                                TrafficIncidentManager.NearbyAlert na = trafficIncidentManager.getActiveNearbyAlert();
+                                if (na != null && na.incident != null) {
+                                    trafficIncidentManager.openPromptForIncident(
+                                            na.incident, bridge.getLastLat(), bridge.getLastLon());
+                                } else if (trafficReportTrigger != null) {
+                                    trafficReportTrigger.run();
+                                }
+                            }
+                        } else if (btn == P3_HUD_ALERT_YES) {
+                            if (trafficIncidentManager != null) {
+                                String fb = trafficIncidentManager.voteActivePromptYes(
+                                        bridge.getLastLat(), bridge.getLastLon());
+                                if (fb != null && !fb.isEmpty()) {
+                                    try {
+                                        android.widget.Toast.makeText(getContext(), fb, android.widget.Toast.LENGTH_SHORT).show();
+                                    } catch (Throwable ignored) {}
+                                }
+                            }
+                        } else if (btn == P3_HUD_ALERT_NO) {
+                            if (trafficIncidentManager != null) {
+                                String fb = trafficIncidentManager.voteActivePromptNo();
+                                if (fb != null && !fb.isEmpty()) {
+                                    try {
+                                        android.widget.Toast.makeText(getContext(), fb, android.widget.Toast.LENGTH_SHORT).show();
+                                    } catch (Throwable ignored) {}
+                                }
+                            }
+                        } else if (btn == P3_HUD_ALERT_CLOSE) {
+                            if (trafficIncidentManager != null) {
+                                trafficIncidentManager.snoozeActivePrompt();
+                            }
+                        } else if (btn == P3_HUD_ALERT_BODY) {
+                            // Deliberately absorb stray tap on alert card surface without moving map
                         } else if (btn == P3_HUD_MINI_RECENTER) {
                             liveMapTileRenderer.getMiniCamera().recenterOnGps(
                                     bridge.getLastLat(), bridge.getLastLon(), true);
@@ -1302,6 +1397,16 @@ public final class LauncherView extends View {
                 }
                 return true;
             } else if (activeMapTouchTarget != MAP_TOUCH_NONE) {
+                boolean wasTapBeforeUp = (activeMapTouchTarget == MAP_TOUCH_PAGE3 && !p3TouchMoved && p3LongPressArmed);
+                if (!p3TouchMoved) {
+                    float tdx = x - p3TouchDownX;
+                    float tdy = y - p3TouchDownY;
+                    if (masked == MotionEvent.ACTION_POINTER_DOWN
+                            || (tdx * tdx + tdy * tdy) > (12f * density) * (12f * density)) {
+                        p3TouchMoved = true;
+                        wasTapBeforeUp = false;
+                    }
+                }
                 if (p3LongPressArmed) {
                     float mdx = x - p3LongPressX;
                     float mdy = y - p3LongPressY;
@@ -1318,7 +1423,26 @@ public final class LauncherView extends View {
                 if (cam != null) {
                     cam.onTouchEvent(event, activeMapBounds);
                 }
-                if (masked == MotionEvent.ACTION_UP || masked == MotionEvent.ACTION_CANCEL) {
+                if (masked == MotionEvent.ACTION_UP) {
+                    if (wasTapBeforeUp && cam != null && trafficIncidentManager != null) {
+                        List<TrafficIncidentManager.Incident> incSnap =
+                                trafficIncidentManager.getActiveIncidentsSnapshot();
+                        TrafficIncidentManager.Incident hitInc = liveMapTileRenderer.findTappedIncident(
+                                x, y, activeMapBounds, cam, incSnap);
+                        if (hitInc != null) {
+                            trafficIncidentManager.openPromptForIncident(
+                                    hitInc, bridge.getLastLat(), bridge.getLastLon());
+                        } else if (nativeRouteManager != null) {
+                            NativeRouteManager.RoadSign hitSign = liveMapTileRenderer.findTappedRoadSign(
+                                    x, y, activeMapBounds, cam, nativeRouteManager.getActiveRoute());
+                            if (hitSign != null) {
+                                trafficIncidentManager.openPromptForRoadSign(
+                                        hitSign, bridge.getLastLat(), bridge.getLastLon());
+                            }
+                        }
+                    }
+                    activeMapTouchTarget = MAP_TOUCH_NONE;
+                } else if (masked == MotionEvent.ACTION_CANCEL) {
                     activeMapTouchTarget = MAP_TOUCH_NONE;
                 }
                 kickAnimation();
@@ -3951,10 +4075,10 @@ public final class LauncherView extends View {
     }
 
     // -------------------------------------------------------------------------
-    // PAGE 3 & FULL-SCREEN: KENWOOD + PIONEER FROSTED-MATTE 3D MAP (beta gmap 16)
+    // PAGE 3 & FULL-SCREEN: KENWOOD + PIONEER FROSTED-MATTE 3D MAP (beta gmap 17)
     // (Real 2-pass blurred map backdrop + cloudy frosted-matte acrylic finish,
-    //  effortless driving legibility over bright daylight, satellite & dark night maps,
-    //  crisp 10-12px automotive squircle geometry, zero AI slop!)
+    //  Google-Maps 3D on-road turn arrows, stacked "ถัดไป" next-turn strip,
+    //  highway warning signs & interactive Yes/No ahead alert card, zero AI slop!)
     // -------------------------------------------------------------------------
 
     private void applyMistTextShadow() {
@@ -4293,6 +4417,10 @@ public final class LauncherView extends View {
         page3StartNavBtnRect.setEmpty();
         page3VoiceBtnRect.setEmpty();
         page3HazardAlertRect.setEmpty();
+        page3AlertCardRect.setEmpty();
+        page3AlertYesRect.setEmpty();
+        page3AlertNoRect.setEmpty();
+        page3AlertCloseRect.setEmpty();
 
         float topHudBottomY = bounds.top + mapPad;
 
@@ -4306,7 +4434,7 @@ public final class LauncherView extends View {
             drawKpMistCard(canvas, rTmp3, cardUiRad, mapMistGreenGrad, mapMistVeilGrad,
                     0x7886EFAC, Math.max(1.1f, 1.25f * sc), 0x9034D399);
 
-            drawTurnManeuverGlyph(canvas, rTmp3.left + bh * 0.45f, rTmp3.centerY(), bh * 0.27f, builtInRt.getDisplayArrowKind());
+            drawTurnManeuverGlyph(canvas, rTmp3.left + bh * 0.45f, rTmp3.centerY(), bh * 0.28f, builtInRt.getDisplayArrowKind());
 
             strokePaint.setShader(null);
             strokePaint.setColor(0x3CFFFFFF);
@@ -4339,6 +4467,42 @@ public final class LauncherView extends View {
                     sPr ? mapMistActiveGrad : mapMistSheerGrad, mapMistSheerVeilGrad,
                     sPr ? 0xCC58C4FF : 0x60FFFFFF, Math.max(1.1f, 1.2f * sc), 0);
             drawSearchMagnifierGlyph(canvas, page3SearchBtnRect.centerX(), page3SearchBtnRect.centerY(), actBtnSz * 0.24f, 0xFFFFFFFF);
+
+            // Google-Maps-Style Stacked "ถัดไป" (Then Turn) Sub-Strip right below the Green Turn Banner
+            NativeRouteManager.RouteStep nextStep = builtInRt.getNextAfterDisplayStep();
+            if (nextStep != null && !builtInRt.arrived) {
+                float ntH = Math.max(28f, Math.min(bh * 0.44f, 35f * sc));
+                float ntTop = rTmp3.bottom + Math.max(4f, 4.5f * sc);
+                String ntPrefix = "ถัดไป";
+                String ntRoad = nextStep.getShortActionLabel();
+                textPaint.setTypeface(tfBold);
+                textPaint.setTextSize(Math.max(10.5f, ntH * 0.39f));
+                float preW = textPaint.measureText(ntPrefix);
+                textPaint.setTypeface(tfRegular);
+                float roadW = textPaint.measureText(ntRoad);
+                float iconBox = ntH * 0.85f;
+                float ntW = Math.min(bw * 0.82f, preW + iconBox + roadW + ntH * 0.95f);
+                rTmp4.set(rTmp3.left, ntTop, rTmp3.left + ntW, ntTop + ntH);
+                topHudBottomY = rTmp4.bottom;
+                drawKpMistCard(canvas, rTmp4, Math.max(7f, cardUiRad * 0.78f),
+                        mapMistGreenGrad, mapMistVeilGrad, 0x5C86EFAC, Math.max(1.0f, 1.1f * sc), 0);
+                applyMistTextShadow();
+                textPaint.setTypeface(tfBold);
+                textPaint.setTextAlign(Paint.Align.LEFT);
+                textPaint.setColor(0xD8D1FAE5);
+                textPaint.setTextSize(Math.max(10.5f, ntH * 0.39f));
+                float ntX = rTmp4.left + ntH * 0.36f;
+                canvasDrawCenteredText(canvas, ntPrefix, ntX, rTmp4.centerY());
+                float ntIcX = ntX + preW + iconBox * 0.56f;
+                drawTurnManeuverGlyph(canvas, ntIcX, rTmp4.centerY(), ntH * 0.27f, nextStep.arrowKind);
+                textPaint.setTypeface(tfRegular);
+                textPaint.setColor(0xFFF4FFF8);
+                float ntTxtX = ntIcX + iconBox * 0.50f;
+                float ntAvail = Math.max(30f, rTmp4.right - ntTxtX - ntH * 0.30f);
+                CharSequence ellNt = TextUtils.ellipsize(ntRoad, textPaint, ntAvail, TextUtils.TruncateAt.END);
+                canvasDrawCenteredText(canvas, ellNt.toString(), ntTxtX, rTmp4.centerY());
+                clearMistTextShadow();
+            }
         } else if (routingBusy) {
             float bh = Math.max(40f, Math.min(cardH * 0.088f, 50f * sc));
             String busyTxt = (nativeRouteManager != null && !nativeRouteManager.getRoutingStatusLabel().isEmpty())
@@ -4439,28 +4603,33 @@ public final class LauncherView extends View {
             textPaint.setTypeface(tfRegular);
         }
 
-        // 6. Live Traffic Hazard Proximity Banner (Architectural Smoked-Glass Alert Card)
-        if (navTrafficAlertsEnabled && nearbyAlert != null && nearbyAlert.incident != null) {
+        // 6. Compact Top Hazard Pill (shown when an incident is nearby & full Yes/No verification card is closed)
+        TrafficIncidentManager.AheadPrompt activePrompt =
+                (navTrafficAlertsEnabled && trafficIncidentManager != null)
+                        ? trafficIncidentManager.getActiveAheadPrompt() : null;
+        if (activePrompt == null && navTrafficAlertsEnabled && nearbyAlert != null && nearbyAlert.incident != null) {
             float alH = Math.max(36f, Math.min(cardH * 0.078f, 44f * sc));
             float alTop = topHudBottomY + Math.max(7f, mapPad * 0.5f);
-            String alertTxt = nearbyAlert.incident.getTitleTh() + "  |  อีก "
+            String alertTxt = nearbyAlert.incident.getAlertHeadlineTh() + "  |  อีก "
                     + NativeRouteManager.formatDistanceTh(nearbyAlert.distanceMeters);
             textPaint.setTypeface(tfBold);
-            textPaint.setTextSize(Math.max(11.5f, alH * 0.36f));
-            float maxAlW = Math.min(bannerMaxW, cardW * 0.46f);
-            float alW = Math.min(maxAlW, textPaint.measureText(alertTxt) + alH * 1.45f);
+            textPaint.setTextSize(Math.max(11.5f, alH * 0.35f));
+            float maxAlW = Math.min(bannerMaxW, cardW * 0.50f);
+            float alW = Math.min(maxAlW, textPaint.measureText(alertTxt) + alH * 1.55f);
             if (alTop + alH < bounds.bottom - mapPad * 5f && alW > 90f) {
                 page3HazardAlertRect.set(bounds.left + mapPad, alTop, bounds.left + mapPad + alW, alTop + alH);
                 int accent = nearbyAlert.incident.getAccentColor();
-                drawKpGlassCard(canvas, page3HazardAlertRect, tileUiRad, mapGlassAmberGrad,
-                        (accent & 0x00FFFFFF) | 0x8C000000, Math.max(1.1f, 1.25f * sc), accent);
-                drawKpHazardGlyph(canvas, page3HazardAlertRect.left + alH * 0.50f, page3HazardAlertRect.centerY(),
-                        alH * 0.28f, accent);
+                drawKpMistCard(canvas, page3HazardAlertRect, tileUiRad, mapMistEtaGrad, mapMistVeilGrad,
+                        (accent & 0x00FFFFFF) | 0x9C000000, Math.max(1.1f, 1.25f * sc), accent);
+                drawKpIncidentSignGlyph(canvas, page3HazardAlertRect.left + alH * 0.50f, page3HazardAlertRect.centerY(),
+                        alH * 0.27f, nearbyAlert.incident.type, accent);
+                applyMistTextShadow();
                 textPaint.setTextAlign(Paint.Align.LEFT);
-                textPaint.setColor(0xFFFFF6EB);
+                textPaint.setColor(0xFFFFF8F0);
                 CharSequence ellAl = TextUtils.ellipsize(alertTxt, textPaint,
-                        Math.max(50f, alW - alH * 1.10f), TextUtils.TruncateAt.END);
-                canvasDrawCenteredText(canvas, ellAl.toString(), page3HazardAlertRect.left + alH * 0.92f, page3HazardAlertRect.centerY());
+                        Math.max(50f, alW - alH * 1.15f), TextUtils.TruncateAt.END);
+                canvasDrawCenteredText(canvas, ellAl.toString(), page3HazardAlertRect.left + alH * 0.94f, page3HazardAlertRect.centerY());
+                clearMistTextShadow();
             }
             textPaint.setTypeface(tfRegular);
         }
@@ -4721,8 +4890,366 @@ public final class LauncherView extends View {
             }
         }
 
+        // 9. Google-Maps-Style Frosted-Matte Ahead Alert Verification Card ("ยังเกิดขึ้นอยู่หรือไม่? | ใช่ / ไม่ใช่")
+        if (activePrompt != null) {
+            float botConsoleH = !routeBarActive
+                    ? Math.max(50f, Math.min(cardH * 0.118f, 64f * sc))
+                    : (!builtInRt.navigatingStarted
+                            ? Math.max(58f, Math.min(cardH * 0.140f, 74f * sc))
+                            : Math.max(54f, Math.min(cardH * 0.130f, 68f * sc)));
+            float consoleTopY = bounds.bottom - mapPad - botConsoleH;
+            drawMapAheadAlertCard(
+                    canvas, bounds, activePrompt,
+                    bounds.left + mapPad, botRightBeforeTraffic,
+                    topHudBottomY + Math.max(6f, mapPad * 0.45f),
+                    consoleTopY - Math.max(8f, mapPad * 0.58f),
+                    cardUiRad, tileUiRad);
+        }
+
         activeMapFrostedBmp = null;
         canvas.restore();
+    }
+
+    /**
+     * Kenwood + Pioneer Frosted-Matte Google-Maps Ahead Alert Verification Card (beta gmap 17).
+     * Shows exact traffic congestion reason / road hazard ahead, live distance, "ยังเกิดขึ้นอยู่หรือไม่?",
+     * big automotive "ใช่" / "ไม่ใช่" buttons, and a calm 16s auto-dismiss countdown track.
+     */
+    private void drawMapAheadAlertCard(
+            Canvas c,
+            RectF mapBounds,
+            TrafficIncidentManager.AheadPrompt prompt,
+            float availLeft,
+            float availRight,
+            float minTopY,
+            float maxBotY,
+            float cardRad,
+            float btnRad) {
+        float availW = availRight - availLeft;
+        float availH = maxBotY - minTopY;
+        if (availW < 230f || availH < 88f) return;
+
+        float cardW = Math.min(availW, Math.max(mapBounds.width() * 0.49f, 405f * sc));
+        float cardH = Math.min(availH, Math.max(106f, Math.min(mapBounds.height() * 0.255f, 134f * sc)));
+        page3AlertCardRect.set(availLeft, maxBotY - cardH, availLeft + cardW, maxBotY);
+
+        int accent = prompt.accentColor;
+        drawKpMistCard(c, page3AlertCardRect, cardRad, mapMistEtaGrad, mapMistVeilGrad,
+                (accent & 0x00FFFFFF) | 0xA4000000, Math.max(1.2f, 1.35f * sc), accent);
+
+        float padX = Math.max(12f, cardH * 0.115f);
+        float padY = Math.max(9f, cardH * 0.095f);
+        float topAreaH = cardH * 0.50f;
+
+        // Top-Right Close X Button
+        float closeSz = Math.max(26f, Math.min(34f * sc, topAreaH * 0.56f));
+        page3AlertCloseRect.set(
+                page3AlertCardRect.right - padX - closeSz,
+                page3AlertCardRect.top + padY,
+                page3AlertCardRect.right - padX,
+                page3AlertCardRect.top + padY + closeSz);
+        boolean clPr = (activeMapHudBtn == P3_HUD_ALERT_CLOSE);
+        fillPaint.setShader(null);
+        fillPaint.setAlpha(255);
+        fillPaint.setColor(clPr ? 0x90364254 : 0x52090D14);
+        float clRad = Math.min(closeSz * 0.26f, 8f * sc);
+        c.drawRoundRect(page3AlertCloseRect, clRad, clRad, fillPaint);
+        strokePaint.setShader(null);
+        strokePaint.setColor(0x36FFFFFF);
+        strokePaint.setStrokeWidth(Math.max(0.95f, 1.05f * sc));
+        c.drawRoundRect(page3AlertCloseRect, clRad, clRad, strokePaint);
+        float cxr = closeSz * 0.20f;
+        strokePaint.setColor(0xFFE6EFF8);
+        strokePaint.setStrokeWidth(Math.max(1.5f, 1.65f * sc));
+        strokePaint.setStrokeCap(Paint.Cap.BUTT);
+        c.drawLine(page3AlertCloseRect.centerX() - cxr, page3AlertCloseRect.centerY() - cxr,
+                page3AlertCloseRect.centerX() + cxr, page3AlertCloseRect.centerY() + cxr, strokePaint);
+        c.drawLine(page3AlertCloseRect.centerX() + cxr, page3AlertCloseRect.centerY() - cxr,
+                page3AlertCloseRect.centerX() - cxr, page3AlertCloseRect.centerY() + cxr, strokePaint);
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+
+        // Left Machined Warning Sign Socket
+        float sockSz = Math.max(36f, Math.min(46f * sc, topAreaH * 0.78f));
+        float sockTop = page3AlertCardRect.top + (topAreaH - sockSz) * 0.5f + padY * 0.25f;
+        rTmp4.set(page3AlertCardRect.left + padX, sockTop, page3AlertCardRect.left + padX + sockSz, sockTop + sockSz);
+        fillPaint.setShader(null);
+        fillPaint.setAlpha(255);
+        fillPaint.setColor(0x78070B12);
+        float sockRad = Math.min(sockSz * 0.24f, 9.5f * sc);
+        c.drawRoundRect(rTmp4, sockRad, sockRad, fillPaint);
+        strokePaint.setShader(null);
+        strokePaint.setColor((accent & 0x00FFFFFF) | 0x80000000);
+        strokePaint.setStrokeWidth(Math.max(1.05f, 1.15f * sc));
+        c.drawRoundRect(rTmp4, sockRad, sockRad, strokePaint);
+        drawKpIncidentSignGlyph(c, rTmp4.centerX(), rTmp4.centerY(), sockSz * 0.31f, prompt.visualType, accent);
+
+        // Center Telemetry: Headline + Live Distance Badge + Exact Cause Line
+        float txtL = rTmp4.right + Math.max(10f, padX * 0.85f);
+        float txtR = page3AlertCloseRect.left - Math.max(8f, padX * 0.65f);
+        float row1Y = rTmp4.top + sockSz * 0.31f;
+        float row2Y = rTmp4.top + sockSz * 0.75f;
+
+        String distBadge = (prompt.distanceMeters >= 15f)
+                ? ("อีก " + NativeRouteManager.formatDistanceTh(prompt.distanceMeters))
+                : "";
+        float badgeW = 0f;
+        if (!distBadge.isEmpty()) {
+            textPaint.setTypeface(tfBold);
+            textPaint.setTextSize(Math.max(10.5f, cardH * 0.095f));
+            badgeW = textPaint.measureText(distBadge) + 12f * sc;
+            float badgeH = Math.max(18f, cardH * 0.165f);
+            rTmp2.set(txtR - badgeW, row1Y - badgeH * 0.5f, txtR, row1Y + badgeH * 0.5f);
+            fillPaint.setShader(null);
+            fillPaint.setAlpha(255);
+            fillPaint.setColor((accent & 0x00FFFFFF) | 0x30000000);
+            c.drawRoundRect(rTmp2, badgeH * 0.32f, badgeH * 0.32f, fillPaint);
+            strokePaint.setShader(null);
+            strokePaint.setColor((accent & 0x00FFFFFF) | 0x84000000);
+            strokePaint.setStrokeWidth(Math.max(0.9f, 1.0f * sc));
+            c.drawRoundRect(rTmp2, badgeH * 0.32f, badgeH * 0.32f, strokePaint);
+            applyMistTextShadow();
+            textPaint.setTextAlign(Paint.Align.CENTER);
+            textPaint.setColor(0xFFFFFFFF);
+            canvasDrawCenteredText(c, distBadge, rTmp2.centerX(), rTmp2.centerY());
+            clearMistTextShadow();
+            badgeW += 7f * sc;
+        }
+
+        applyMistTextShadow();
+        textPaint.setTypeface(tfBold);
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setColor(0xFFFFFFFF);
+        textPaint.setTextSize(Math.max(13f, cardH * 0.125f));
+        float headAvail = Math.max(50f, (txtR - badgeW) - txtL);
+        CharSequence ellHead = TextUtils.ellipsize(prompt.headlineTh, textPaint, headAvail, TextUtils.TruncateAt.END);
+        canvasDrawCenteredText(c, ellHead.toString(), txtL, row1Y);
+
+        textPaint.setTypeface(tfRegular);
+        textPaint.setColor(0xE8D6E4F2);
+        textPaint.setTextSize(Math.max(10.8f, cardH * 0.098f));
+        CharSequence ellCause = TextUtils.ellipsize(prompt.causeTh, textPaint, Math.max(60f, txtR - txtL), TextUtils.TruncateAt.END);
+        canvasDrawCenteredText(c, ellCause.toString(), txtL, row2Y);
+        clearMistTextShadow();
+
+        // Etched Divider between Telemetry and Verification Row
+        float divY = page3AlertCardRect.top + topAreaH + padY * 0.32f;
+        strokePaint.setShader(null);
+        strokePaint.setColor(0x28FFFFFF);
+        strokePaint.setStrokeWidth(Math.max(0.95f, 1.0f * sc));
+        c.drawLine(page3AlertCardRect.left + padX, divY, page3AlertCardRect.right - padX, divY, strokePaint);
+
+        // Bottom Row: Question Prompt (left) + Big Tactile "ใช่" / "ไม่ใช่" Controls (right)
+        float botTop = divY + Math.max(6f, cardH * 0.055f);
+        float botBot = page3AlertCardRect.bottom - Math.max(9f, cardH * 0.085f);
+        float btnH = Math.max(30f, botBot - botTop);
+        float btnGap = Math.max(7f, 8f * sc);
+
+        textPaint.setTypeface(tfBold);
+        textPaint.setTextSize(Math.max(11.5f, btnH * 0.38f));
+        float yesW = Math.max(btnH * 2.15f, textPaint.measureText(prompt.yesLabelTh) + btnH * 1.10f);
+        float noW = Math.max(btnH * 2.15f, textPaint.measureText(prompt.noLabelTh) + btnH * 1.05f);
+        float maxBtnsW = cardW * 0.56f;
+        if (yesW + noW + btnGap > maxBtnsW) {
+            float k = (maxBtnsW - btnGap) / Math.max(1f, yesW + noW);
+            yesW *= k;
+            noW *= k;
+        }
+
+        page3AlertNoRect.set(page3AlertCardRect.right - padX - noW, botTop,
+                page3AlertCardRect.right - padX, botBot);
+        page3AlertYesRect.set(page3AlertNoRect.left - btnGap - yesW, botTop,
+                page3AlertNoRect.left - btnGap, botBot);
+
+        // Left Question Prompt
+        float qAvail = Math.max(40f, page3AlertYesRect.left - (page3AlertCardRect.left + padX) - 8f * sc);
+        applyMistTextShadow();
+        textPaint.setTypeface(tfRegular);
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setColor(0xF0E6F0FA);
+        textPaint.setTextSize(Math.max(11f, btnH * 0.35f));
+        CharSequence ellQ = TextUtils.ellipsize(prompt.questionTh, textPaint, qAvail, TextUtils.TruncateAt.END);
+        canvasDrawCenteredText(c, ellQ.toString(), page3AlertCardRect.left + padX, (botTop + botBot) * 0.5f);
+        clearMistTextShadow();
+
+        // "ใช่ / ยังอยู่" Frosted Emerald Tactile Tile
+        boolean yesPr = (activeMapHudBtn == P3_HUD_ALERT_YES);
+        fillPaint.setShader(null);
+        fillPaint.setAlpha(255);
+        fillPaint.setColor(yesPr ? 0xEE14804B : 0xD40E5A35);
+        c.drawRoundRect(page3AlertYesRect, btnRad, btnRad, fillPaint);
+        strokePaint.setShader(null);
+        strokePaint.setColor(yesPr ? 0xEE86EFAC : 0x8E6EE7B7);
+        strokePaint.setStrokeWidth(Math.max(1.05f, 1.15f * sc));
+        c.drawRoundRect(page3AlertYesRect, btnRad, btnRad, strokePaint);
+        float yIcX = page3AlertYesRect.left + btnH * 0.42f;
+        float yIcY = page3AlertYesRect.centerY();
+        float yIr = btnH * 0.19f;
+        strokePaint.setColor(0xFFFFFFFF);
+        strokePaint.setStrokeWidth(Math.max(1.75f, 1.9f * sc));
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        strokePaint.setStrokeJoin(Paint.Join.ROUND);
+        pathTmp.reset();
+        pathTmp.moveTo(yIcX - yIr, yIcY + yIr * 0.05f);
+        pathTmp.lineTo(yIcX - yIr * 0.22f, yIcY + yIr * 0.72f);
+        pathTmp.lineTo(yIcX + yIr, yIcY - yIr * 0.65f);
+        c.drawPath(pathTmp, strokePaint);
+        applyMistTextShadow();
+        textPaint.setTypeface(tfBold);
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setColor(0xFFFFFFFF);
+        textPaint.setTextSize(Math.max(11.5f, btnH * 0.37f));
+        float yTxtL = yIcX + yIr + 5f * sc;
+        CharSequence ellYes = TextUtils.ellipsize(prompt.yesLabelTh, textPaint,
+                Math.max(24f, page3AlertYesRect.right - yTxtL - 5f * sc), TextUtils.TruncateAt.END);
+        canvasDrawCenteredText(c, ellYes.toString(), yTxtL, yIcY);
+        clearMistTextShadow();
+
+        // "ไม่ใช่ / เคลียร์แล้ว" Frosted Dark-Crimson Tactile Tile
+        boolean noPr = (activeMapHudBtn == P3_HUD_ALERT_NO);
+        fillPaint.setShader(null);
+        fillPaint.setAlpha(255);
+        fillPaint.setColor(noPr ? 0xE6641E2B : 0xC62C151D);
+        c.drawRoundRect(page3AlertNoRect, btnRad, btnRad, fillPaint);
+        strokePaint.setShader(null);
+        strokePaint.setColor(noPr ? 0xEEFCA5A5 : 0x86F87171);
+        strokePaint.setStrokeWidth(Math.max(1.05f, 1.15f * sc));
+        c.drawRoundRect(page3AlertNoRect, btnRad, btnRad, strokePaint);
+        float nIcX = page3AlertNoRect.left + btnH * 0.42f;
+        float nIcY = page3AlertNoRect.centerY();
+        float nIr = btnH * 0.16f;
+        strokePaint.setColor(0xFFFDE4E7);
+        strokePaint.setStrokeWidth(Math.max(1.75f, 1.9f * sc));
+        strokePaint.setStrokeCap(Paint.Cap.BUTT);
+        c.drawLine(nIcX - nIr, nIcY - nIr, nIcX + nIr, nIcY + nIr, strokePaint);
+        c.drawLine(nIcX + nIr, nIcY - nIr, nIcX - nIr, nIcY + nIr, strokePaint);
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        applyMistTextShadow();
+        textPaint.setTypeface(tfBold);
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setColor(0xFFFFF2F4);
+        textPaint.setTextSize(Math.max(11.5f, btnH * 0.37f));
+        float nTxtL = nIcX + nIr + 5f * sc;
+        CharSequence ellNo = TextUtils.ellipsize(prompt.noLabelTh, textPaint,
+                Math.max(24f, page3AlertNoRect.right - nTxtL - 5f * sc), TextUtils.TruncateAt.END);
+        canvasDrawCenteredText(c, ellNo.toString(), nTxtL, nIcY);
+        clearMistTextShadow();
+        textPaint.setTypeface(tfRegular);
+
+        // Calm Shrinking 16s Auto-Dismiss Countdown Hairline along Bottom Edge
+        float remFrac = prompt.getRemainingFraction(SystemClock.uptimeMillis());
+        float barL = page3AlertCardRect.left + cardRad;
+        float barR = page3AlertCardRect.right - cardRad;
+        float barY = page3AlertCardRect.bottom - 2.6f * sc;
+        if (barR > barL + 10f) {
+            strokePaint.setShader(null);
+            strokePaint.setStrokeCap(Paint.Cap.ROUND);
+            strokePaint.setStrokeWidth(Math.max(2.0f, 2.3f * sc));
+            strokePaint.setColor(0x22FFFFFF);
+            c.drawLine(barL, barY, barR, barY, strokePaint);
+            if (remFrac > 0.005f) {
+                strokePaint.setColor(accent);
+                c.drawLine(barL, barY, barL + (barR - barL) * remFrac, barY, strokePaint);
+            }
+        }
+    }
+
+    /** Bespoke geometric automotive warning glyphs matching all 8 Google Maps incident types (zero emoji). */
+    private void drawKpIncidentSignGlyph(Canvas c, float cx, float cy, float r, int type, int accentColor) {
+        strokePaint.setShader(null);
+        strokePaint.setStrokeWidth(Math.max(1.65f, 1.8f * sc));
+        strokePaint.setStrokeCap(Paint.Cap.BUTT);
+        strokePaint.setStrokeJoin(Paint.Join.MITER);
+        fillPaint.setShader(null);
+        fillPaint.setAlpha(255);
+
+        switch (type) {
+            case TrafficIncidentManager.TYPE_JAM: {
+                strokePaint.setColor(0xFFEAF2FA);
+                c.drawLine(cx - r, cy - r * 0.58f, cx + r * 0.42f, cy - r * 0.58f, strokePaint);
+                strokePaint.setColor(accentColor);
+                c.drawLine(cx - r * 0.45f, cy, cx + r, cy, strokePaint);
+                strokePaint.setColor(0xFFEAF2FA);
+                c.drawLine(cx - r, cy + r * 0.58f, cx + r * 0.55f, cy + r * 0.58f, strokePaint);
+                fillPaint.setColor(accentColor);
+                c.drawRect(cx + r * 0.62f, cy - r * 0.74f, cx + r, cy - r * 0.42f, fillPaint);
+                break;
+            }
+            case TrafficIncidentManager.TYPE_CRASH: {
+                strokePaint.setColor(0x46FFFFFF);
+                strokePaint.setStrokeWidth(Math.max(1.1f, 1.2f * sc));
+                c.drawCircle(cx, cy, r * 0.94f, strokePaint);
+                strokePaint.setStrokeWidth(Math.max(1.9f, 2.05f * sc));
+                strokePaint.setColor(accentColor);
+                float cr = r * 0.56f;
+                c.drawLine(cx - cr, cy - cr, cx + cr, cy + cr, strokePaint);
+                c.drawLine(cx + cr, cy - cr, cx - cr, cy + cr, strokePaint);
+                break;
+            }
+            case TrafficIncidentManager.TYPE_POLICE: {
+                pathTmp.reset();
+                pathTmp.moveTo(cx, cy - r * 0.94f);
+                pathTmp.lineTo(cx + r * 0.80f, cy - r * 0.46f);
+                pathTmp.lineTo(cx + r * 0.62f, cy + r * 0.52f);
+                pathTmp.lineTo(cx, cy + r * 0.96f);
+                pathTmp.lineTo(cx - r * 0.62f, cy + r * 0.52f);
+                pathTmp.lineTo(cx - r * 0.80f, cy - r * 0.46f);
+                pathTmp.close();
+                strokePaint.setColor(0xFFEAF2FA);
+                c.drawPath(pathTmp, strokePaint);
+                fillPaint.setColor(accentColor);
+                c.drawCircle(cx, cy - r * 0.04f, r * 0.26f, fillPaint);
+                break;
+            }
+            case TrafficIncidentManager.TYPE_ROADWORK: {
+                pathTmp.reset();
+                pathTmp.moveTo(cx - r * 0.22f, cy - r * 0.86f);
+                pathTmp.lineTo(cx + r * 0.22f, cy - r * 0.86f);
+                pathTmp.lineTo(cx + r * 0.70f, cy + r * 0.74f);
+                pathTmp.lineTo(cx - r * 0.70f, cy + r * 0.74f);
+                pathTmp.close();
+                strokePaint.setColor(0xFFEAF2FA);
+                c.drawPath(pathTmp, strokePaint);
+                strokePaint.setColor(accentColor);
+                c.drawLine(cx - r * 0.44f, cy - r * 0.12f, cx + r * 0.44f, cy - r * 0.12f, strokePaint);
+                c.drawLine(cx - r * 0.56f, cy + r * 0.34f, cx + r * 0.56f, cy + r * 0.34f, strokePaint);
+                break;
+            }
+            case TrafficIncidentManager.TYPE_SPEED_CAMERA: {
+                rTmp2.set(cx - r * 0.84f, cy - r * 0.50f, cx + r * 0.84f, cy + r * 0.58f);
+                strokePaint.setColor(0xFFEAF2FA);
+                c.drawRoundRect(rTmp2, r * 0.22f, r * 0.22f, strokePaint);
+                strokePaint.setColor(accentColor);
+                c.drawCircle(cx, cy + r * 0.04f, r * 0.32f, strokePaint);
+                fillPaint.setColor(accentColor);
+                c.drawCircle(cx, cy + r * 0.04f, r * 0.13f, fillPaint);
+                break;
+            }
+            case TrafficIncidentManager.TYPE_LANE_CLOSED: {
+                strokePaint.setColor(0xFFEAF2FA);
+                c.drawLine(cx - r * 0.58f, cy - r * 0.84f, cx - r * 0.58f, cy + r * 0.84f, strokePaint);
+                c.drawLine(cx + r * 0.58f, cy + r * 0.84f, cx + r * 0.58f, cy + r * 0.12f, strokePaint);
+                c.drawLine(cx + r * 0.58f, cy + r * 0.12f, cx + r * 0.06f, cy - r * 0.42f, strokePaint);
+                strokePaint.setColor(accentColor);
+                c.drawLine(cx + r * 0.24f, cy - r * 0.78f, cx + r * 0.84f, cy - r * 0.18f, strokePaint);
+                c.drawLine(cx + r * 0.84f, cy - r * 0.78f, cx + r * 0.24f, cy - r * 0.18f, strokePaint);
+                break;
+            }
+            case TrafficIncidentManager.TYPE_FLOOD: {
+                strokePaint.setColor(accentColor);
+                c.drawLine(cx - r, cy - r * 0.22f, cx, cy - r * 0.56f, strokePaint);
+                c.drawLine(cx, cy - r * 0.56f, cx + r, cy - r * 0.22f, strokePaint);
+                strokePaint.setColor(0xFFEAF2FA);
+                c.drawLine(cx - r, cy + r * 0.42f, cx, cy + r * 0.08f, strokePaint);
+                c.drawLine(cx, cy + r * 0.08f, cx + r, cy + r * 0.42f, strokePaint);
+                break;
+            }
+            default: {
+                drawKpHazardGlyph(c, cx, cy, r, accentColor);
+                break;
+            }
+        }
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        strokePaint.setStrokeJoin(Paint.Join.ROUND);
     }
 
     private void drawFullScreenOrExitPill(Canvas c, RectF r, boolean isFullScreen, boolean pressed) {
@@ -5072,62 +5599,99 @@ public final class LauncherView extends View {
     private void drawTurnManeuverGlyph(Canvas c, float cx, float cy, float r, int arrowKind) {
         strokePaint.setShader(null);
         strokePaint.setColor(0xFFFFFFFF);
-        strokePaint.setStrokeWidth(Math.max(2.2f, r * 0.22f));
+        strokePaint.setStrokeWidth(Math.max(2.4f, r * 0.24f));
         strokePaint.setStrokeCap(Paint.Cap.ROUND);
         strokePaint.setStrokeJoin(Paint.Join.ROUND);
+        fillPaint.setShader(null);
+        fillPaint.setAlpha(255);
+        fillPaint.setColor(0xFFFFFFFF);
 
         switch (arrowKind) {
-            case NativeRouteManager.ARROW_LEFT:
-            case NativeRouteManager.ARROW_SLIGHT_LEFT: {
-                c.drawLine(cx + r * 0.25f, cy + r * 0.90f, cx + r * 0.25f, cy - r * 0.08f, strokePaint);
-                c.drawLine(cx + r * 0.25f, cy - r * 0.08f, cx - r * 0.75f,
-                        arrowKind == NativeRouteManager.ARROW_SLIGHT_LEFT ? (cy - r * 0.68f) : (cy - r * 0.08f),
-                        strokePaint);
-                float tipX = cx - r * 0.75f;
-                float tipY = arrowKind == NativeRouteManager.ARROW_SLIGHT_LEFT ? (cy - r * 0.68f) : (cy - r * 0.08f);
+            case NativeRouteManager.ARROW_LEFT: {
                 pathTmp.reset();
-                pathTmp.moveTo(tipX + r * 0.42f, tipY - r * 0.36f);
-                pathTmp.lineTo(tipX, tipY);
-                pathTmp.lineTo(tipX + r * 0.42f, tipY + r * 0.36f);
+                pathTmp.moveTo(cx + r * 0.30f, cy + r * 0.90f);
+                pathTmp.lineTo(cx + r * 0.30f, cy + r * 0.06f);
+                pathTmp.quadTo(cx + r * 0.30f, cy - r * 0.20f, cx + r * 0.04f, cy - r * 0.20f);
+                pathTmp.lineTo(cx - r * 0.40f, cy - r * 0.20f);
                 c.drawPath(pathTmp, strokePaint);
+                // Crisp filled Google-Maps triangular arrowhead pointing left
+                pathTmp.reset();
+                pathTmp.moveTo(cx - r * 0.90f, cy - r * 0.20f);
+                pathTmp.lineTo(cx - r * 0.32f, cy - r * 0.62f);
+                pathTmp.lineTo(cx - r * 0.32f, cy + r * 0.22f);
+                pathTmp.close();
+                c.drawPath(pathTmp, fillPaint);
                 break;
             }
-            case NativeRouteManager.ARROW_RIGHT:
-            case NativeRouteManager.ARROW_SLIGHT_RIGHT: {
-                c.drawLine(cx - r * 0.25f, cy + r * 0.90f, cx - r * 0.25f, cy - r * 0.08f, strokePaint);
-                c.drawLine(cx - r * 0.25f, cy - r * 0.08f, cx + r * 0.75f,
-                        arrowKind == NativeRouteManager.ARROW_SLIGHT_RIGHT ? (cy - r * 0.68f) : (cy - r * 0.08f),
-                        strokePaint);
-                float tipX = cx + r * 0.75f;
-                float tipY = arrowKind == NativeRouteManager.ARROW_SLIGHT_RIGHT ? (cy - r * 0.68f) : (cy - r * 0.08f);
+            case NativeRouteManager.ARROW_SLIGHT_LEFT: {
                 pathTmp.reset();
-                pathTmp.moveTo(tipX - r * 0.42f, tipY - r * 0.36f);
-                pathTmp.lineTo(tipX, tipY);
-                pathTmp.lineTo(tipX - r * 0.42f, tipY + r * 0.36f);
+                pathTmp.moveTo(cx + r * 0.26f, cy + r * 0.90f);
+                pathTmp.lineTo(cx + r * 0.26f, cy + r * 0.06f);
+                pathTmp.lineTo(cx - r * 0.38f, cy - r * 0.56f);
                 c.drawPath(pathTmp, strokePaint);
+                pathTmp.reset();
+                pathTmp.moveTo(cx - r * 0.72f, cy - r * 0.88f);
+                pathTmp.lineTo(cx - r * 0.06f, cy - r * 0.76f);
+                pathTmp.lineTo(cx - r * 0.60f, cy - r * 0.22f);
+                pathTmp.close();
+                c.drawPath(pathTmp, fillPaint);
+                break;
+            }
+            case NativeRouteManager.ARROW_RIGHT: {
+                pathTmp.reset();
+                pathTmp.moveTo(cx - r * 0.30f, cy + r * 0.90f);
+                pathTmp.lineTo(cx - r * 0.30f, cy + r * 0.06f);
+                pathTmp.quadTo(cx - r * 0.30f, cy - r * 0.20f, cx - r * 0.04f, cy - r * 0.20f);
+                pathTmp.lineTo(cx + r * 0.40f, cy - r * 0.20f);
+                c.drawPath(pathTmp, strokePaint);
+                pathTmp.reset();
+                pathTmp.moveTo(cx + r * 0.90f, cy - r * 0.20f);
+                pathTmp.lineTo(cx + r * 0.32f, cy - r * 0.62f);
+                pathTmp.lineTo(cx + r * 0.32f, cy + r * 0.22f);
+                pathTmp.close();
+                c.drawPath(pathTmp, fillPaint);
+                break;
+            }
+            case NativeRouteManager.ARROW_SLIGHT_RIGHT: {
+                pathTmp.reset();
+                pathTmp.moveTo(cx - r * 0.26f, cy + r * 0.90f);
+                pathTmp.lineTo(cx - r * 0.26f, cy + r * 0.06f);
+                pathTmp.lineTo(cx + r * 0.38f, cy - r * 0.56f);
+                c.drawPath(pathTmp, strokePaint);
+                pathTmp.reset();
+                pathTmp.moveTo(cx + r * 0.72f, cy - r * 0.88f);
+                pathTmp.lineTo(cx + r * 0.06f, cy - r * 0.76f);
+                pathTmp.lineTo(cx + r * 0.60f, cy - r * 0.22f);
+                pathTmp.close();
+                c.drawPath(pathTmp, fillPaint);
                 break;
             }
             case NativeRouteManager.ARROW_UTURN: {
-                c.drawLine(cx + r * 0.45f, cy + r * 0.85f, cx + r * 0.45f, cy - r * 0.25f, strokePaint);
-                rTmp4.set(cx - r * 0.45f, cy - r * 0.70f, cx + r * 0.45f, cy + r * 0.20f);
+                c.drawLine(cx + r * 0.44f, cy + r * 0.86f, cx + r * 0.44f, cy - r * 0.24f, strokePaint);
+                rTmp4.set(cx - r * 0.44f, cy - r * 0.70f, cx + r * 0.44f, cy + r * 0.20f);
                 c.drawArc(rTmp4, 0f, -180f, false, strokePaint);
-                c.drawLine(cx - r * 0.45f, cy - r * 0.25f, cx - r * 0.45f, cy + r * 0.62f, strokePaint);
+                c.drawLine(cx - r * 0.44f, cy - r * 0.24f, cx - r * 0.44f, cy + r * 0.38f, strokePaint);
                 pathTmp.reset();
-                pathTmp.moveTo(cx - r * 0.80f, cy + r * 0.26f);
-                pathTmp.lineTo(cx - r * 0.45f, cy + r * 0.66f);
-                pathTmp.lineTo(cx - r * 0.10f, cy + r * 0.26f);
-                c.drawPath(pathTmp, strokePaint);
+                pathTmp.moveTo(cx - r * 0.44f, cy + r * 0.88f);
+                pathTmp.lineTo(cx - r * 0.84f, cy + r * 0.30f);
+                pathTmp.lineTo(cx - r * 0.04f, cy + r * 0.30f);
+                pathTmp.close();
+                c.drawPath(pathTmp, fillPaint);
                 break;
             }
             case NativeRouteManager.ARROW_ROUNDABOUT: {
-                c.drawCircle(cx, cy - r * 0.08f, r * 0.45f, strokePaint);
-                c.drawLine(cx, cy + r * 0.90f, cx, cy + r * 0.38f, strokePaint);
-                c.drawLine(cx + r * 0.34f, cy - r * 0.38f, cx + r * 0.78f, cy - r * 0.82f, strokePaint);
+                c.drawCircle(cx - r * 0.04f, cy - r * 0.04f, r * 0.42f, strokePaint);
+                c.drawLine(cx - r * 0.04f, cy + r * 0.90f, cx - r * 0.04f, cy + r * 0.38f, strokePaint);
+                c.drawLine(cx + r * 0.28f, cy - r * 0.34f, cx + r * 0.62f, cy - r * 0.68f, strokePaint);
+                pathTmp.reset();
+                pathTmp.moveTo(cx + r * 0.90f, cy - r * 0.92f);
+                pathTmp.lineTo(cx + r * 0.30f, cy - r * 0.82f);
+                pathTmp.lineTo(cx + r * 0.78f, cy - r * 0.34f);
+                pathTmp.close();
+                c.drawPath(pathTmp, fillPaint);
                 break;
             }
             case NativeRouteManager.ARROW_ARRIVE: {
-                fillPaint.setShader(null);
-                fillPaint.setColor(0xFFFFFFFF);
                 c.drawCircle(cx, cy - r * 0.25f, r * 0.46f, fillPaint);
                 pathTmp.reset();
                 pathTmp.moveTo(cx - r * 0.38f, cy - r * 0.04f);
@@ -5135,18 +5699,18 @@ public final class LauncherView extends View {
                 pathTmp.lineTo(cx + r * 0.38f, cy - r * 0.04f);
                 pathTmp.close();
                 c.drawPath(pathTmp, fillPaint);
-                fillPaint.setColor(0xFF137333);
+                fillPaint.setColor(0xFF0E4B2E);
                 c.drawCircle(cx, cy - r * 0.25f, r * 0.18f, fillPaint);
                 break;
             }
             default: {
-                // Straight ahead arrow
-                c.drawLine(cx, cy + r * 0.90f, cx, cy - r * 0.85f, strokePaint);
+                c.drawLine(cx, cy + r * 0.90f, cx, cy - r * 0.36f, strokePaint);
                 pathTmp.reset();
-                pathTmp.moveTo(cx - r * 0.56f, cy - r * 0.24f);
-                pathTmp.lineTo(cx, cy - r * 0.85f);
-                pathTmp.lineTo(cx + r * 0.56f, cy - r * 0.24f);
-                c.drawPath(pathTmp, strokePaint);
+                pathTmp.moveTo(cx, cy - r * 0.92f);
+                pathTmp.lineTo(cx - r * 0.46f, cy - r * 0.28f);
+                pathTmp.lineTo(cx + r * 0.46f, cy - r * 0.28f);
+                pathTmp.close();
+                c.drawPath(pathTmp, fillPaint);
                 break;
             }
         }
@@ -5914,7 +6478,7 @@ public final class LauncherView extends View {
         if (strSnap[32] != null && !strSnap[32].isEmpty()) {
             otaSb.append(strSnap[32]);
         } else {
-            otaSb.append("beta gmap 16");
+            otaSb.append("beta gmap 17");
         }
         boolean hasDsp = (iState[65] == 1 && strSnap[35] != null && !strSnap[35].isEmpty());
         float bh = Math.max(26f, cardH * (hasDsp ? 0.096f : 0.105f));

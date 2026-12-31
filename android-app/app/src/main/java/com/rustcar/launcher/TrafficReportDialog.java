@@ -27,11 +27,11 @@ import android.widget.TextView;
 import java.util.List;
 
 /**
- * Kenwood + Pioneer Frosted-Matte Traffic Reporting Cockpit (beta gmap 16).
- * - Matches Driver-OS Home Widgets & Settings Cockpit 1:1 (neutral smoked obsidian glass,
- *   frosted 1px hairline borders, etched dividers, custom automotive vector icons, zero AI slop)
+ * Kenwood + Pioneer Frosted-Matte Traffic Reporting Cockpit (beta gmap 17).
+ * - Matches Driver-OS Home Widgets & Settings Cockpit 1:1 (neutral frosted-matte glass,
+ *   crisp 1px hairline borders, etched dividers, custom automotive vector icons, zero AI slop)
  * - Live Traffic toggle switch + 4-step traffic flow legend bar
- * - 2x3 architectural incident report tiles with bespoke anti-aliased automotive vectors
+ * - 2x4 architectural incident report tiles (8 real Google Maps warning categories)
  * - Nearby active incidents list with live distance + vector Confirm / Clear controls
  */
 public final class TrafficReportDialog {
@@ -45,10 +45,12 @@ public final class TrafficReportDialog {
     private static final String[][] REPORT_CARDS = {
             {"รถติด / ชะลอตัว", "การจราจรหนาแน่น"},
             {"อุบัติเหตุ", "รถชน / กีดขวางเลน"},
-            {"ด่านตรวจ / กล้อง", "จุดตรวจ / ตรวจจับความเร็ว"},
-            {"ก่อสร้าง / ซ่อมทาง", "ปิดเลน / เบี่ยงเส้นทาง"},
+            {"ด่านตรวจ", "จุดตรวจจราจรข้างหน้า"},
+            {"ก่อสร้าง / ซ่อมทาง", "ซ่อมผิวถนน / เบี่ยงทาง"},
             {"รถเสีย / สิ่งกีดขวาง", "รถจอดเสีย / วัตถุบนถนน"},
-            {"น้ำท่วม / ถนนลื่น", "น้ำขัง / ฝนตกหนัก"}
+            {"น้ำท่วม / ถนนลื่น", "น้ำขัง / ฝนตกหนัก"},
+            {"กล้องจับความเร็ว", "จุดตรวจจับความเร็ว"},
+            {"ปิดช่องจราจร", "ปิดเลน / บีบทางเข้า"}
     };
 
     private TrafficReportDialog() {}
@@ -184,18 +186,18 @@ public final class TrafficReportDialog {
         legLp.bottomMargin = Math.round(11f * d);
         root.addView(legendRow, legLp);
 
-        // 3. Scrollable Body: 2x3 Architectural Incident Tiles + Active Reports List
+        // 3. Scrollable Body: 2x4 Architectural Incident Tiles + Active Reports List
         ScrollView scroll = new ScrollView(activity);
         scroll.setVerticalScrollBarEnabled(false);
         LinearLayout body = new LinearLayout(activity);
         body.setOrientation(LinearLayout.VERTICAL);
 
-        int gridGap = Math.round(9f * d);
+        int gridGap = Math.round(8f * d);
         for (int row = 0; row < 2; row++) {
             LinearLayout rLay = new LinearLayout(activity);
             rLay.setOrientation(LinearLayout.HORIZONTAL);
-            for (int col = 0; col < 3; col++) {
-                final int typeIdx = row * 3 + col;
+            for (int col = 0; col < 4; col++) {
+                final int typeIdx = row * 4 + col;
                 LinearLayout card = buildIncidentCard(activity, typeIdx, d);
                 card.setOnClickListener(v -> {
                     if (callback != null) {
@@ -681,6 +683,30 @@ public final class TrafficReportDialog {
                     c.drawLine(cx - r * 0.58f, cy + r * 0.34f, cx + r * 0.58f, cy + r * 0.34f, stroke);
                     stroke.setColor(0xFFEAF2FA);
                     c.drawLine(cx - r * 0.96f, cy + r * 0.80f, cx + r * 0.96f, cy + r * 0.80f, stroke);
+                    break;
+                }
+                case TrafficIncidentManager.TYPE_SPEED_CAMERA: {
+                    // Machined speed camera body + optical radar lens
+                    rf.set(cx - r * 0.86f, cy - r * 0.54f, cx + r * 0.86f, cy + r * 0.62f);
+                    stroke.setColor(0xFFEAF2FA);
+                    c.drawRoundRect(rf, r * 0.22f, r * 0.22f, stroke);
+                    c.drawLine(cx - r * 0.34f, cy - r * 0.84f, cx + r * 0.34f, cy - r * 0.84f, stroke);
+                    stroke.setColor(accentColor);
+                    c.drawCircle(cx, cy + r * 0.04f, r * 0.34f, stroke);
+                    fill.setColor(accentColor);
+                    c.drawCircle(cx, cy + r * 0.04f, r * 0.14f, fill);
+                    break;
+                }
+                case TrafficIncidentManager.TYPE_LANE_CLOSED: {
+                    // Highway dual-lane merge with closed right lane barrier
+                    stroke.setColor(0xFFEAF2FA);
+                    c.drawLine(cx - r * 0.62f, cy - r * 0.90f, cx - r * 0.62f, cy + r * 0.90f, stroke);
+                    c.drawLine(cx + r * 0.62f, cy + r * 0.90f, cx + r * 0.62f, cy + r * 0.15f, stroke);
+                    c.drawLine(cx + r * 0.62f, cy + r * 0.15f, cx + r * 0.06f, cy - r * 0.44f, stroke);
+                    c.drawLine(cx + r * 0.06f, cy - r * 0.44f, cx + r * 0.06f, cy - r * 0.90f, stroke);
+                    stroke.setColor(accentColor);
+                    c.drawLine(cx + r * 0.28f, cy - r * 0.78f, cx + r * 0.88f, cy - r * 0.18f, stroke);
+                    c.drawLine(cx + r * 0.88f, cy - r * 0.78f, cx + r * 0.28f, cy - r * 0.18f, stroke);
                     break;
                 }
                 case TrafficIncidentManager.TYPE_FLOOD: {

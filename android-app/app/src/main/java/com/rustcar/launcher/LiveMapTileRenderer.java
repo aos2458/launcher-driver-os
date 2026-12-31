@@ -43,7 +43,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import javax.net.ssl.SSLException;
 
 /**
- * Built-in Real Google Maps 60 FPS Automotive 3D Engine (beta gmap 16).
+ * Built-in Real Google Maps 60 FPS Automotive 3D Engine (beta gmap 17).
  * - Automotive-Native HiDPI Tile Scale (`300-600px`, matching Android Auto / CarPlay proportions 1:1!)
  * - Always-Crisp Retina `scale=2` (512x512) Google Maps tiles forced to `RGB_565` (512 KB/tile = 2x RAM efficiency!)
  * - Unified High-Capacity `ramCache` (Z11..Z19, up to 112+ Retina tiles -> ZERO LRU thrashing at Z11-Z14!)
@@ -84,7 +84,7 @@ public final class LiveMapTileRenderer {
     private static final long ZOOM_HOLD_MAX_MS = 850L;
     private static final float TILE_FADE_MS = 150f;
     private static final String USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 11; DriveOS beta-gmap-16) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
+            "Mozilla/5.0 (Linux; Android 11; DriveOS beta-gmap-17) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
 
     private static final class TileEntry {
         final Bitmap bmp;
@@ -830,11 +830,25 @@ public final class LiveMapTileRenderer {
     private final Paint routeCasingPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint routeCorePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint routeDonePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint routeArrowCasingPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint routeArrowCorePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint routeArrowHeadPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path clipPath = new Path();
     private final Path chevronPath = new Path();
     private final Path routeAheadPath = new Path();
     private final Path routeDonePath = new Path();
+    private final Path routeTurnArrowPath = new Path();
+    private final Path routeTurnHeadPath = new Path();
     private final Path destPinPath = new Path();
+    private final float[] arrowBackPtsX = new float[14];
+    private final float[] arrowBackPtsY = new float[14];
+    private final float[] arrowFwdPtsX = new float[14];
+    private final float[] arrowFwdPtsY = new float[14];
+    private final float[] signDrawnX = new float[20];
+    private final float[] signDrawnY = new float[20];
+    private final Matrix hitMat3d = new Matrix();
+    private final Camera hitCam3d = new Camera();
+    private final float[] hitPtBuf = new float[2];
     private final Rect tileSrc = new Rect();
     private final RectF tileDst = new RectF();
     private final RectF subDst = new RectF();
@@ -1191,6 +1205,19 @@ public final class LiveMapTileRenderer {
         routeDonePaint.setStrokeCap(Paint.Cap.ROUND);
         routeDonePaint.setStrokeJoin(Paint.Join.ROUND);
         routeDonePaint.setColor(0x70345B84);
+
+        routeArrowCasingPaint.setStyle(Paint.Style.STROKE);
+        routeArrowCasingPaint.setStrokeCap(Paint.Cap.ROUND);
+        routeArrowCasingPaint.setStrokeJoin(Paint.Join.ROUND);
+        routeArrowCasingPaint.setColor(0xDE06234D);
+
+        routeArrowCorePaint.setStyle(Paint.Style.STROKE);
+        routeArrowCorePaint.setStrokeCap(Paint.Cap.ROUND);
+        routeArrowCorePaint.setStrokeJoin(Paint.Join.ROUND);
+        routeArrowCorePaint.setColor(0xFFFFFFFF);
+
+        routeArrowHeadPaint.setStyle(Paint.Style.FILL);
+        routeArrowHeadPaint.setColor(0xFFFFFFFF);
     }
 
     public MapCamera getMiniCamera() {
@@ -1416,7 +1443,7 @@ public final class LiveMapTileRenderer {
             }
         }
         if (activeRoute != null && activeRoute.polyLats != null && activeRoute.polyLats.length >= 2) {
-            drawActiveRoutePolyline(fc, bounds, activeRoute, n, fx, fy, pivotX, pivotY, tilePx);
+            drawActiveRoutePolyline(fc, bounds, activeRoute, n, fx, fy, pivotX, pivotY, tilePx, false);
         }
         fc.restore();
     }
@@ -1806,9 +1833,9 @@ public final class LiveMapTileRenderer {
             fadeDeadlineMs = 0L;
         }
 
-        // 2. Glowing Google-Maps-Style Blue Route Polyline lying naturally on the 3D road plane
+        // 2. Glowing Google-Maps-Style Blue Route Polyline + 3D On-Road White Turn Arrows
         if (activeRoute != null && activeRoute.polyLats != null && activeRoute.polyLats.length >= 2) {
-            drawActiveRoutePolyline(canvas, bounds, activeRoute, n, fx, fy, pivotX, pivotY, tilePx);
+            drawActiveRoutePolyline(canvas, bounds, activeRoute, n, fx, fy, pivotX, pivotY, tilePx, true);
         }
 
         // 3. Live GPS Navigation Puck scaled cleanly by Navigation Arrow Size Setting
@@ -1831,10 +1858,48 @@ public final class LiveMapTileRenderer {
 
         canvas.restore(); // End 3D + Heading-Up world plane transform
 
-        // 4. Upright Screen-Space 3D-Projected Pins: Traffic Incident Badges & Crimson Destination Pin
+        // 4. Upright Screen-Space 3D-Projected Pins: Route Warning Signs, Traffic Incident Badges & Destination Pin
         float minSide = Math.min(bounds.width(), bounds.height());
+        int drawnSignCount = 0;
+        if (activeRoute != null && activeRoute.roadSigns != null && !activeRoute.roadSigns.isEmpty()) {
+            List<NativeRouteManager.RoadSign> rSigns = activeRoute.roadSigns;
+            float signR = Math.max(9.0f * density, Math.min(14.5f * density, minSide * 0.041f));
+            float minGapSq = (signR * 2.55f) * (signR * 2.55f);
+            int splitP = Math.max(0, activeRoute.closestPolyIndex - 1);
+            for (int i = 0; i < rSigns.size() && drawnSignCount < signDrawnX.length; i++) {
+                NativeRouteManager.RoadSign rs = rSigns.get(i);
+                if (rs.polyIndex < splitP) continue;
+                float wx = pivotX + (float) ((lonToNormX(wrapLon(rs.lon)) * n - fx) * tilePx);
+                float wy = pivotY + (float) ((latToNormY(clampLat(rs.lat)) * n - fy) * tilePx);
+                projPtBuf[0] = wx;
+                projPtBuf[1] = wy;
+                if (hasTransform) {
+                    matrix3d.mapPoints(projPtBuf);
+                }
+                float sx = projPtBuf[0];
+                float sy = projPtBuf[1];
+                if (sx < bounds.left - signR * 2f || sx > bounds.right + signR * 2f
+                        || sy < bounds.top - signR * 2f || sy > bounds.bottom + signR * 2f) {
+                    continue;
+                }
+                boolean tooClose = false;
+                for (int k = 0; k < drawnSignCount; k++) {
+                    float ddx = sx - signDrawnX[k];
+                    float ddy = sy - signDrawnY[k];
+                    if (ddx * ddx + ddy * ddy < minGapSq) {
+                        tooClose = true;
+                        break;
+                    }
+                }
+                if (tooClose) continue;
+                signDrawnX[drawnSignCount] = sx;
+                signDrawnY[drawnSignCount] = sy;
+                drawnSignCount++;
+                drawRoadWarningSignPin(canvas, sx, sy, signR, rs.kind, rs.getAccentColor());
+            }
+        }
         if (incidents != null && !incidents.isEmpty()) {
-            float pinR = Math.max(9.5f * density, Math.min(15.5f * density, minSide * 0.044f));
+            float pinR = Math.max(10.0f * density, Math.min(16.0f * density, minSide * 0.046f));
             for (int i = 0; i < incidents.size(); i++) {
                 TrafficIncidentManager.Incident inc = incidents.get(i);
                 float wx = pivotX + (float) ((lonToNormX(wrapLon(inc.lon)) * n - fx) * tilePx);
@@ -2018,7 +2083,8 @@ public final class LiveMapTileRenderer {
             double fy,
             float pivotX,
             float pivotY,
-            float tilePx) {
+            float tilePx,
+            boolean drawTurnArrows) {
         double[] lats = route.polyLats;
         double[] lons = route.polyLons;
         int len = lats.length;
@@ -2066,6 +2132,445 @@ public final class LiveMapTileRenderer {
         c.drawPath(routeAheadPath, routeGlowPaint);
         c.drawPath(routeAheadPath, routeCasingPaint);
         c.drawPath(routeAheadPath, routeCorePaint);
+
+        if (drawTurnArrows && minSide >= 160f * density) {
+            drawRouteDirectionalChevrons(c, bounds, route, n, fx, fy, pivotX, pivotY, tilePx, splitIdx, coreW);
+            drawRouteTurnManeuverArrows(c, bounds, route, n, fx, fy, pivotX, pivotY, tilePx, splitIdx, coreW);
+        }
+    }
+
+    /**
+     * Subtle Google-Maps-style white directional chevrons spaced along the blue ahead route
+     * so travel flow is immediately unmistakable in both Route Preview and 3D Navigation.
+     */
+    private void drawRouteDirectionalChevrons(
+            Canvas c, RectF bounds, NativeRouteManager.ActiveRoute route,
+            int n, double fx, double fy, float pivotX, float pivotY, float tilePx,
+            int splitIdx, float coreW) {
+        double[] lats = route.polyLats;
+        double[] lons = route.polyLons;
+        int len = lats.length;
+        if (len - splitIdx < 2) return;
+
+        float spacing = Math.max(82f * density, coreW * 16.5f);
+        float accum = spacing * 0.52f;
+        float chevArm = Math.max(3.4f * density, coreW * 0.62f);
+        routeArrowCorePaint.setStrokeWidth(Math.max(1.6f * density, coreW * 0.28f));
+        routeArrowCorePaint.setColor(0xD8FFFFFF);
+
+        float margin = Math.max(bounds.width(), bounds.height()) * 0.9f;
+        float prevX = pivotX + (float) ((lonToNormX(wrapLon(lons[splitIdx])) * n - fx) * tilePx);
+        float prevY = pivotY + (float) ((latToNormY(clampLat(lats[splitIdx])) * n - fy) * tilePx);
+        int drawn = 0;
+
+        for (int i = splitIdx + 1; i < len && drawn < 16; i++) {
+            float curX = pivotX + (float) ((lonToNormX(wrapLon(lons[i])) * n - fx) * tilePx);
+            float curY = pivotY + (float) ((latToNormY(clampLat(lats[i])) * n - fy) * tilePx);
+            float dx = curX - prevX;
+            float dy = curY - prevY;
+            float seg = (float) Math.hypot(dx, dy);
+            if (seg < 1f) continue;
+
+            float ux = dx / seg;
+            float uy = dy / seg;
+            float pos = 0f;
+            while (accum + (seg - pos) >= spacing && drawn < 16) {
+                float stepPx = spacing - accum;
+                pos += stepPx;
+                accum = 0f;
+                float cx = prevX + ux * pos;
+                float cy = prevY + uy * pos;
+                if (cx >= bounds.left - margin && cx <= bounds.right + margin
+                        && cy >= bounds.top - margin && cy <= bounds.bottom + margin) {
+                    float nx = -uy;
+                    float ny = ux;
+                    routeTurnHeadPath.reset();
+                    routeTurnHeadPath.moveTo(cx - ux * chevArm * 0.85f + nx * chevArm * 0.82f,
+                            cy - uy * chevArm * 0.85f + ny * chevArm * 0.82f);
+                    routeTurnHeadPath.lineTo(cx + ux * chevArm * 0.45f, cy + uy * chevArm * 0.45f);
+                    routeTurnHeadPath.lineTo(cx - ux * chevArm * 0.85f - nx * chevArm * 0.82f,
+                            cy - uy * chevArm * 0.85f - ny * chevArm * 0.82f);
+                    c.drawPath(routeTurnHeadPath, routeArrowCorePaint);
+                    drawn++;
+                }
+            }
+            accum += (seg - pos);
+            prevX = curX;
+            prevY = curY;
+        }
+        routeArrowCorePaint.setColor(0xFFFFFFFF);
+    }
+
+    /**
+     * Real Google-Maps-Style Crisp White Bent Turn Arrows painted directly on the 3D road plane
+     * at the upcoming intersections (both during Route Preview when setting a route AND active nav!).
+     */
+    private void drawRouteTurnManeuverArrows(
+            Canvas c, RectF bounds, NativeRouteManager.ActiveRoute route,
+            int n, double fx, double fy, float pivotX, float pivotY, float tilePx,
+            int splitIdx, float coreW) {
+        NativeRouteManager.RouteStep[] steps = route.steps;
+        if (steps == null || steps.length < 2) return;
+        double[] lats = route.polyLats;
+        double[] lons = route.polyLons;
+        int len = lats.length;
+        if (len < 3) return;
+
+        float armBackPx = Math.max(16f * density, Math.min(34f * density, coreW * 4.4f));
+        float armFwdPx = Math.max(19f * density, Math.min(40f * density, coreW * 5.1f));
+        float headLen = Math.max(7.5f * density, coreW * 1.45f);
+        float headHalfW = Math.max(5.5f * density, coreW * 1.08f);
+        float margin = Math.max(bounds.width(), bounds.height()) * 0.9f;
+
+        routeArrowCasingPaint.setStrokeWidth(coreW * 1.18f);
+        routeArrowCorePaint.setStrokeWidth(coreW * 0.64f);
+        routeArrowCorePaint.setColor(0xFFFFFFFF);
+
+        int startStep = Math.max(1, route.currentStepIndex);
+        int drawn = 0;
+        for (int s = startStep; s < steps.length && drawn < 4; s++) {
+            NativeRouteManager.RouteStep st = steps[s];
+            if (st == null || st.arrowKind == NativeRouteManager.ARROW_ARRIVE) continue;
+            // Always draw turns, slight turns, U-turns, roundabouts; also draw first step even if straight
+            if (st.arrowKind == NativeRouteManager.ARROW_STRAIGHT && s != startStep) continue;
+            int idx = st.polyIndex;
+            if (idx <= splitIdx || idx >= len - 1) continue;
+
+            float vx = pivotX + (float) ((lonToNormX(wrapLon(lons[idx])) * n - fx) * tilePx);
+            float vy = pivotY + (float) ((latToNormY(clampLat(lats[idx])) * n - fy) * tilePx);
+            if (vx < bounds.left - margin || vx > bounds.right + margin
+                    || vy < bounds.top - margin || vy > bounds.bottom + margin) {
+                continue;
+            }
+
+            // Collect incoming road segment behind turn vertex
+            int bCount = 0;
+            float rem = armBackPx;
+            float lx = vx, ly = vy;
+            for (int k = idx - 1; k >= splitIdx && rem > 0.5f && bCount < arrowBackPtsX.length; k--) {
+                float px = pivotX + (float) ((lonToNormX(wrapLon(lons[k])) * n - fx) * tilePx);
+                float py = pivotY + (float) ((latToNormY(clampLat(lats[k])) * n - fy) * tilePx);
+                float dx = px - lx;
+                float dy = py - ly;
+                float seg = (float) Math.hypot(dx, dy);
+                if (seg < 0.8f) continue;
+                if (seg >= rem) {
+                    float t = rem / seg;
+                    arrowBackPtsX[bCount] = lx + dx * t;
+                    arrowBackPtsY[bCount] = ly + dy * t;
+                    bCount++;
+                    rem = 0f;
+                } else {
+                    arrowBackPtsX[bCount] = px;
+                    arrowBackPtsY[bCount] = py;
+                    bCount++;
+                    rem -= seg;
+                    lx = px;
+                    ly = py;
+                }
+            }
+
+            // Collect outgoing road segment after turn vertex
+            int fCount = 0;
+            rem = armFwdPx;
+            lx = vx;
+            ly = vy;
+            float tipDirX = 0f, tipDirY = -1f;
+            for (int k = idx + 1; k < len && rem > 0.5f && fCount < arrowFwdPtsX.length; k++) {
+                float px = pivotX + (float) ((lonToNormX(wrapLon(lons[k])) * n - fx) * tilePx);
+                float py = pivotY + (float) ((latToNormY(clampLat(lats[k])) * n - fy) * tilePx);
+                float dx = px - lx;
+                float dy = py - ly;
+                float seg = (float) Math.hypot(dx, dy);
+                if (seg < 0.8f) continue;
+                tipDirX = dx / seg;
+                tipDirY = dy / seg;
+                if (seg >= rem) {
+                    float t = rem / seg;
+                    arrowFwdPtsX[fCount] = lx + dx * t;
+                    arrowFwdPtsY[fCount] = ly + dy * t;
+                    fCount++;
+                    rem = 0f;
+                } else {
+                    arrowFwdPtsX[fCount] = px;
+                    arrowFwdPtsY[fCount] = py;
+                    fCount++;
+                    rem -= seg;
+                    lx = px;
+                    ly = py;
+                }
+            }
+            if (bCount == 0 || fCount == 0) continue;
+
+            // Build shaft path from incoming tail -> exact bend -> outgoing neck
+            routeTurnArrowPath.reset();
+            routeTurnArrowPath.moveTo(arrowBackPtsX[bCount - 1], arrowBackPtsY[bCount - 1]);
+            for (int k = bCount - 2; k >= 0; k--) {
+                routeTurnArrowPath.lineTo(arrowBackPtsX[k], arrowBackPtsY[k]);
+            }
+            routeTurnArrowPath.lineTo(vx, vy);
+            for (int k = 0; k < fCount; k++) {
+                routeTurnArrowPath.lineTo(arrowFwdPtsX[k], arrowFwdPtsY[k]);
+            }
+
+            float tipX = arrowFwdPtsX[fCount - 1] + tipDirX * (headLen * 0.42f);
+            float tipY = arrowFwdPtsY[fCount - 1] + tipDirY * (headLen * 0.42f);
+            float baseX = tipX - tipDirX * headLen;
+            float baseY = tipY - tipDirY * headLen;
+            float perpX = -tipDirY;
+            float perpY = tipDirX;
+
+            routeTurnHeadPath.reset();
+            routeTurnHeadPath.moveTo(tipX, tipY);
+            routeTurnHeadPath.lineTo(baseX + perpX * headHalfW, baseY + perpY * headHalfW);
+            routeTurnHeadPath.lineTo(baseX - perpX * headHalfW, baseY - perpY * headHalfW);
+            routeTurnHeadPath.close();
+
+            // Dark navy road-outline casing first, then pure Google-Maps white arrow shaft + arrowhead
+            c.drawPath(routeTurnArrowPath, routeArrowCasingPaint);
+            routeArrowCasingPaint.setStrokeWidth(Math.max(2.0f * density, coreW * 0.42f));
+            c.drawPath(routeTurnHeadPath, routeArrowCasingPaint);
+            routeArrowCasingPaint.setStrokeWidth(coreW * 1.18f);
+
+            c.drawPath(routeTurnArrowPath, routeArrowCorePaint);
+            c.drawPath(routeTurnHeadPath, routeArrowHeadPaint);
+            drawn++;
+        }
+    }
+
+    /**
+     * Hit-tests screen tap (sx, sy) against visible TrafficIncident pins (works in both 2D and 3D tilt!).
+     */
+    public TrafficIncidentManager.Incident findTappedIncident(
+            float tapX, float tapY, RectF bounds, MapCamera camera,
+            List<TrafficIncidentManager.Incident> incidents) {
+        if (bounds == null || camera == null || incidents == null || incidents.isEmpty()) return null;
+        float clampedZ = clampZoom(camera.getZoom());
+        int baseZ = (camera.renderedBaseZ >= 11 && camera.renderedBaseZ <= 19)
+                ? camera.renderedBaseZ
+                : Math.max(11, Math.min(19, (int) Math.floor(clampedZ + 0.001f)));
+        float tilePx = baseTilePx * (float) Math.pow(2.0, clampedZ - baseZ);
+        int n = 1 << baseZ;
+        double fx = lonToNormX(wrapLon(camera.getCenterLon())) * n;
+        double fy = latToNormY(clampLat(camera.getCenterLat())) * n;
+        float pivotX = bounds.centerX();
+        float pivotY = bounds.top + bounds.height() * camera.getAnchorYFrac();
+        float rotDeg = camera.getDisplayBearingDeg();
+        float tiltDeg = camera.getTiltDeg();
+        boolean hasTransform = (tiltDeg > 0.25f) || (Math.abs(rotDeg) > 0.25f);
+        if (hasTransform) {
+            buildViewMatrix(hitMat3d, hitCam3d, bounds, pivotX, pivotY, rotDeg, tiltDeg);
+        }
+
+        float minSide = Math.min(bounds.width(), bounds.height());
+        float pinR = Math.max(10.0f * density, Math.min(16.0f * density, minSide * 0.046f));
+        float hitRadSq = (Math.max(26f * density, pinR * 2.1f)) * (Math.max(26f * density, pinR * 2.1f));
+        TrafficIncidentManager.Incident best = null;
+        float bestD2 = hitRadSq;
+
+        for (int i = 0; i < incidents.size(); i++) {
+            TrafficIncidentManager.Incident inc = incidents.get(i);
+            float wx = pivotX + (float) ((lonToNormX(wrapLon(inc.lon)) * n - fx) * tilePx);
+            float wy = pivotY + (float) ((latToNormY(clampLat(inc.lat)) * n - fy) * tilePx);
+            hitPtBuf[0] = wx;
+            hitPtBuf[1] = wy;
+            if (hasTransform) hitMat3d.mapPoints(hitPtBuf);
+            float cx = hitPtBuf[0];
+            float cy = hitPtBuf[1] - pinR * 1.40f;
+            float ddx = tapX - cx;
+            float ddy = tapY - cy;
+            float d2 = ddx * ddx + ddy * ddy;
+            if (d2 < bestD2) {
+                bestD2 = d2;
+                best = inc;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * Hit-tests screen tap (sx, sy) against visible route RoadSign badges (speed camera, construction, curve, etc.).
+     */
+    public NativeRouteManager.RoadSign findTappedRoadSign(
+            float tapX, float tapY, RectF bounds, MapCamera camera,
+            NativeRouteManager.ActiveRoute route) {
+        if (bounds == null || camera == null || route == null
+                || route.roadSigns == null || route.roadSigns.isEmpty()) return null;
+        float clampedZ = clampZoom(camera.getZoom());
+        int baseZ = (camera.renderedBaseZ >= 11 && camera.renderedBaseZ <= 19)
+                ? camera.renderedBaseZ
+                : Math.max(11, Math.min(19, (int) Math.floor(clampedZ + 0.001f)));
+        float tilePx = baseTilePx * (float) Math.pow(2.0, clampedZ - baseZ);
+        int n = 1 << baseZ;
+        double fx = lonToNormX(wrapLon(camera.getCenterLon())) * n;
+        double fy = latToNormY(clampLat(camera.getCenterLat())) * n;
+        float pivotX = bounds.centerX();
+        float pivotY = bounds.top + bounds.height() * camera.getAnchorYFrac();
+        float rotDeg = camera.getDisplayBearingDeg();
+        float tiltDeg = camera.getTiltDeg();
+        boolean hasTransform = (tiltDeg > 0.25f) || (Math.abs(rotDeg) > 0.25f);
+        if (hasTransform) {
+            buildViewMatrix(hitMat3d, hitCam3d, bounds, pivotX, pivotY, rotDeg, tiltDeg);
+        }
+
+        float minSide = Math.min(bounds.width(), bounds.height());
+        float signR = Math.max(9.0f * density, Math.min(14.5f * density, minSide * 0.041f));
+        float hitRadSq = (Math.max(24f * density, signR * 2.1f)) * (Math.max(24f * density, signR * 2.1f));
+        int splitP = Math.max(0, route.closestPolyIndex - 1);
+        NativeRouteManager.RoadSign best = null;
+        float bestD2 = hitRadSq;
+
+        List<NativeRouteManager.RoadSign> signs = route.roadSigns;
+        for (int i = 0; i < signs.size(); i++) {
+            NativeRouteManager.RoadSign rs = signs.get(i);
+            if (rs.polyIndex < splitP) continue;
+            float wx = pivotX + (float) ((lonToNormX(wrapLon(rs.lon)) * n - fx) * tilePx);
+            float wy = pivotY + (float) ((latToNormY(clampLat(rs.lat)) * n - fy) * tilePx);
+            hitPtBuf[0] = wx;
+            hitPtBuf[1] = wy;
+            if (hasTransform) hitMat3d.mapPoints(hitPtBuf);
+            float cx = hitPtBuf[0];
+            float cy = hitPtBuf[1] - signR * 1.40f;
+            float ddx = tapX - cx;
+            float ddy = tapY - cy;
+            float d2 = ddx * ddx + ddy * ddy;
+            if (d2 < bestD2) {
+                bestD2 = d2;
+                best = rs;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * Authoritative Google-Maps-Style Automotive Highway Warning Sign Pins along routes
+     * (Sharp Curve Left/Right, Speed Camera, Toll Booth, Railway Crossing, Construction, U-Turn, Roundabout).
+     */
+    private void drawRoadWarningSignPin(Canvas c, float x, float y, float pinR, int kind, int accentColor) {
+        c.save();
+        c.translate(x, y);
+
+        fillPaint.setShader(null);
+        fillPaint.setColor(0x4E000000);
+        c.drawOval(-pinR * 0.56f, -pinR * 0.18f, pinR * 0.56f, pinR * 0.18f, fillPaint);
+
+        float headCy = -pinR * 1.42f;
+        float dR = pinR * 1.02f;
+
+        // Precision stem
+        destPinPath.reset();
+        destPinPath.moveTo(0f, 0f);
+        destPinPath.lineTo(-pinR * 0.34f, headCy + dR * 0.68f);
+        destPinPath.lineTo(pinR * 0.34f, headCy + dR * 0.68f);
+        destPinPath.close();
+        fillPaint.setColor(0xF00B111C);
+        c.drawPath(destPinPath, fillPaint);
+
+        boolean diamondSign = (kind == NativeRouteManager.RoadSign.KIND_SHARP_LEFT
+                || kind == NativeRouteManager.RoadSign.KIND_SHARP_RIGHT
+                || kind == NativeRouteManager.RoadSign.KIND_CONSTRUCTION
+                || kind == NativeRouteManager.RoadSign.KIND_RAILWAY
+                || kind == NativeRouteManager.RoadSign.KIND_UTURN
+                || kind == NativeRouteManager.RoadSign.KIND_ROUNDABOUT);
+
+        if (diamondSign) {
+            // Authentic Highway Warning Diamond Sign (frosted charcoal core + warning-amber/red border)
+            destPinPath.reset();
+            destPinPath.moveTo(0f, headCy - dR);
+            destPinPath.lineTo(dR, headCy);
+            destPinPath.lineTo(0f, headCy + dR);
+            destPinPath.lineTo(-dR, headCy);
+            destPinPath.close();
+            fillPaint.setColor(0xF20D1420);
+            c.drawPath(destPinPath, fillPaint);
+            strokePaint.setShader(null);
+            strokePaint.setColor(accentColor);
+            strokePaint.setStrokeWidth(Math.max(1.6f, pinR * 0.14f));
+            strokePaint.setStrokeJoin(Paint.Join.MITER);
+            c.drawPath(destPinPath, strokePaint);
+        } else {
+            float boxH = pinR * 0.92f;
+            float boxRad = pinR * 0.30f;
+            tileDst.set(-boxH, headCy - boxH, boxH, headCy + boxH);
+            fillPaint.setColor(0xF20D1420);
+            c.drawRoundRect(tileDst, boxRad, boxRad, fillPaint);
+            strokePaint.setShader(null);
+            strokePaint.setColor(accentColor);
+            strokePaint.setStrokeWidth(Math.max(1.5f, pinR * 0.13f));
+            c.drawRoundRect(tileDst, boxRad, boxRad, strokePaint);
+        }
+
+        strokePaint.setColor(0xFFF6FAFF);
+        strokePaint.setStrokeWidth(Math.max(1.6f, pinR * 0.135f));
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        strokePaint.setStrokeJoin(Paint.Join.ROUND);
+
+        float gr = pinR * 0.44f;
+        switch (kind) {
+            case NativeRouteManager.RoadSign.KIND_SHARP_LEFT:
+            case NativeRouteManager.RoadSign.KIND_SHARP_RIGHT: {
+                float dir = (kind == NativeRouteManager.RoadSign.KIND_SHARP_RIGHT) ? 1f : -1f;
+                destPinPath.reset();
+                destPinPath.moveTo(-dir * gr * 0.36f, headCy + gr * 0.80f);
+                destPinPath.lineTo(-dir * gr * 0.36f, headCy - gr * 0.10f);
+                destPinPath.lineTo(dir * gr * 0.62f, headCy - gr * 0.56f);
+                c.drawPath(destPinPath, strokePaint);
+                // Crisp tip
+                c.drawLine(dir * gr * 0.62f, headCy - gr * 0.56f, dir * gr * 0.16f, headCy - gr * 0.64f, strokePaint);
+                c.drawLine(dir * gr * 0.62f, headCy - gr * 0.56f, dir * gr * 0.46f, headCy - gr * 0.08f, strokePaint);
+                break;
+            }
+            case NativeRouteManager.RoadSign.KIND_SPEED_CAMERA: {
+                tileDst.set(-gr * 0.82f, headCy - gr * 0.48f, gr * 0.82f, headCy + gr * 0.56f);
+                c.drawRoundRect(tileDst, gr * 0.22f, gr * 0.22f, strokePaint);
+                strokePaint.setColor(accentColor);
+                c.drawCircle(0f, headCy + gr * 0.04f, gr * 0.30f, strokePaint);
+                fillPaint.setColor(accentColor);
+                c.drawCircle(0f, headCy + gr * 0.04f, gr * 0.12f, fillPaint);
+                break;
+            }
+            case NativeRouteManager.RoadSign.KIND_TOLL: {
+                // Machined toll booth + angled gate barrier
+                c.drawLine(-gr * 0.72f, headCy + gr * 0.62f, -gr * 0.72f, headCy - gr * 0.52f, strokePaint);
+                c.drawLine(-gr * 0.72f, headCy - gr * 0.52f, -gr * 0.22f, headCy - gr * 0.52f, strokePaint);
+                c.drawLine(-gr * 0.22f, headCy - gr * 0.52f, -gr * 0.22f, headCy + gr * 0.62f, strokePaint);
+                strokePaint.setColor(accentColor);
+                c.drawLine(-gr * 0.20f, headCy + gr * 0.08f, gr * 0.82f, headCy - gr * 0.42f, strokePaint);
+                break;
+            }
+            case NativeRouteManager.RoadSign.KIND_RAILWAY: {
+                strokePaint.setColor(accentColor);
+                c.drawLine(-gr * 0.62f, headCy - gr * 0.62f, gr * 0.62f, headCy + gr * 0.62f, strokePaint);
+                c.drawLine(gr * 0.62f, headCy - gr * 0.62f, -gr * 0.62f, headCy + gr * 0.62f, strokePaint);
+                break;
+            }
+            case NativeRouteManager.RoadSign.KIND_UTURN: {
+                c.drawLine(gr * 0.38f, headCy + gr * 0.76f, gr * 0.38f, headCy - gr * 0.18f, strokePaint);
+                tileDst.set(-gr * 0.38f, headCy - gr * 0.60f, gr * 0.38f, headCy + gr * 0.16f);
+                c.drawArc(tileDst, 0f, -180f, false, strokePaint);
+                c.drawLine(-gr * 0.38f, headCy - gr * 0.18f, -gr * 0.38f, headCy + gr * 0.54f, strokePaint);
+                break;
+            }
+            case NativeRouteManager.RoadSign.KIND_ROUNDABOUT: {
+                c.drawCircle(0f, headCy, gr * 0.48f, strokePaint);
+                fillPaint.setColor(accentColor);
+                c.drawCircle(0f, headCy, gr * 0.16f, fillPaint);
+                break;
+            }
+            default: {
+                // Construction cone inside diamond
+                destPinPath.reset();
+                destPinPath.moveTo(-gr * 0.22f, headCy - gr * 0.72f);
+                destPinPath.lineTo(gr * 0.22f, headCy - gr * 0.72f);
+                destPinPath.lineTo(gr * 0.66f, headCy + gr * 0.66f);
+                destPinPath.lineTo(-gr * 0.66f, headCy + gr * 0.66f);
+                destPinPath.close();
+                strokePaint.setColor(accentColor);
+                c.drawPath(destPinPath, strokePaint);
+                break;
+            }
+        }
+        c.restore();
     }
 
     private void drawUprightDestinationPin(Canvas c, float x, float y, float pinR) {
@@ -2162,6 +2667,22 @@ public final class LiveMapTileRenderer {
                 destPinPath.close();
                 c.drawPath(destPinPath, strokePaint);
                 c.drawLine(-gr * 0.45f, headCy - gr * 0.05f, gr * 0.45f, headCy - gr * 0.05f, strokePaint);
+                break;
+            }
+            case TrafficIncidentManager.TYPE_SPEED_CAMERA: {
+                tileDst.set(-gr * 0.84f, headCy - gr * 0.48f, gr * 0.84f, headCy + gr * 0.56f);
+                c.drawRoundRect(tileDst, gr * 0.22f, gr * 0.22f, strokePaint);
+                c.drawCircle(0f, headCy + gr * 0.04f, gr * 0.30f, strokePaint);
+                fillPaint.setColor(accentColor);
+                c.drawCircle(0f, headCy + gr * 0.04f, gr * 0.13f, fillPaint);
+                break;
+            }
+            case TrafficIncidentManager.TYPE_LANE_CLOSED: {
+                c.drawLine(-gr * 0.58f, headCy - gr * 0.82f, -gr * 0.58f, headCy + gr * 0.82f, strokePaint);
+                c.drawLine(gr * 0.58f, headCy + gr * 0.82f, gr * 0.58f, headCy + gr * 0.12f, strokePaint);
+                c.drawLine(gr * 0.58f, headCy + gr * 0.12f, gr * 0.06f, headCy - gr * 0.42f, strokePaint);
+                c.drawLine(gr * 0.24f, headCy - gr * 0.78f, gr * 0.84f, headCy - gr * 0.18f, strokePaint);
+                c.drawLine(gr * 0.84f, headCy - gr * 0.78f, gr * 0.24f, headCy - gr * 0.18f, strokePaint);
                 break;
             }
             case TrafficIncidentManager.TYPE_FLOOD: {
