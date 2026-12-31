@@ -22,6 +22,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.webkit.GeolocationPermissions;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -70,8 +71,10 @@ public final class EmbeddedWebMapHost extends FrameLayout {
     private boolean lowMemoryFallback = false;
     private boolean hostResumed = true;
     private boolean pageLoadedOnce = false;
+    private boolean iframeReady = false;
     private boolean pageHasError = false;
     private boolean webViewPaused = true;
+    private int loadGeneration = 0;
 
     private int activeSlot = SLOT_NONE;
     private int loadedSlot = SLOT_NONE;
@@ -143,7 +146,8 @@ public final class EmbeddedWebMapHost extends FrameLayout {
     }
 
     public boolean isShowingLiveWebMap() {
-        return getVisibility() == VISIBLE && webView != null && pageLoadedOnce && !pageHasError && !lowMemoryFallback;
+        return getVisibility() == VISIBLE && webView != null && pageLoadedOnce && iframeReady
+                && !pageHasError && !lowMemoryFallback;
     }
 
     /**
@@ -255,8 +259,8 @@ public final class EmbeddedWebMapHost extends FrameLayout {
                 alp.bottomMargin = pMargin;
                 mapAppBtn.setLayoutParams(alp);
             }
-            if (mapAppBtn.getVisibility() != VISIBLE) {
-                mapAppBtn.setVisibility(VISIBLE);
+            if (mapAppBtn.getVisibility() != (iframeReady ? VISIBLE : GONE)) {
+                mapAppBtn.setVisibility(iframeReady ? VISIBLE : GONE);
             }
             mapAppBtn.setLabel(activeMapLabel);
         } else if (mapAppBtn.getVisibility() != GONE) {
@@ -346,6 +350,7 @@ public final class EmbeddedWebMapHost extends FrameLayout {
             s.setAllowFileAccess(false);
             s.setAllowContentAccess(false);
             s.setMediaPlaybackRequiresUserGesture(true);
+            wv.addJavascriptInterface(new MapFrameJsBridge(), "DriveOsMap");
 
             wv.setOnTouchListener((v, event) -> {
                 lastUserTouchMs = SystemClock.elapsedRealtime();
@@ -389,16 +394,19 @@ public final class EmbeddedWebMapHost extends FrameLayout {
                     super.onPageFinished(view, url);
                     if (view != webView || pageHasError) return;
                     pageLoadedOnce = true;
-                    injectAutomotiveDarkModeCss(view, loadedSlot == SLOT_MINI);
-                    view.animate().alpha(1f).setDuration(180L).start();
-                    if (callback != null) {
-                        callback.onWebMapReadyStateChanged(getVisibility() == VISIBLE);
-                    }
+                    // Wait for MapFrameJsBridge.onIframeReady(gen) after the inner map <iframe> loads
+                    // so the WebView stays transparent (showing dark native tiles) until real map tiles paint!
                 }
 
                 @Override
                 public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                    if (request != null && request.isForMainFrame()) {
+                    if (request == null) return;
+                    Uri u = request.getUrl();
+                    String s = (u != null) ? u.toString().toLowerCase(Locale.US) : "";
+                    if (request.isForMainFrame()
+                            || s.contains("/maps/embed")
+                            || s.contains("output=embed")
+                            || s.contains("embed.waze.com")) {
                         onMainFrameLoadFailed();
                     }
                 }
@@ -406,7 +414,11 @@ public final class EmbeddedWebMapHost extends FrameLayout {
                 @SuppressWarnings("deprecation")
                 @Override
                 public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
-                    onMainFrameLoadFailed();
+                    String s = (failingUrl != null) ? failingUrl.toLowerCase(Locale.US) : "";
+                    if (s.isEmpty() || s.contains("driveos.local") || s.contains("/maps/embed")
+                            || s.contains("output=embed") || s.contains("embed.waze.com")) {
+                        onMainFrameLoadFailed();
+                    }
                 }
             });
 
@@ -424,10 +436,32 @@ public final class EmbeddedWebMapHost extends FrameLayout {
     private void onMainFrameLoadFailed() {
         pageHasError = true;
         pageLoadedOnce = false;
+        iframeReady = false;
         if (webView != null) {
+            webView.animate().cancel();
             webView.setAlpha(0f);
         }
         hideImmediately();
+    }
+
+    public final class MapFrameJsBridge {
+        @JavascriptInterface
+        public void onIframeReady(final int gen) {
+            post(() -> {
+                if (webView == null || pageHasError || gen != loadGeneration) return;
+                pageLoadedOnce = true;
+                iframeReady = true;
+                if (getVisibility() == VISIBLE) {
+                    webView.animate().cancel();
+                    webView.animate().alpha(1f).setDuration(240L).start();
+                    mapAppBtn.setVisibility(activeSlot == SLOT_PAGE3 ? VISIBLE : GONE);
+                    chromeOverlay.invalidate();
+                    if (callback != null) {
+                        callback.onWebMapReadyStateChanged(true);
+                    }
+                }
+            });
+        }
     }
 
     private boolean handleNavigationUri(Uri uri) {
@@ -443,7 +477,8 @@ public final class EmbeddedWebMapHost extends FrameLayout {
         if ("https".equals(scheme) || "http".equals(scheme)) {
             String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.US) : "";
             String path = uri.getPath() != null ? uri.getPath().toLowerCase(Locale.US) : "";
-            // Block Play Store, short-link app redirects, and sign-in/external nags from hijacking Page 3
+            String full = uri.toString().toLowerCase(Locale.US);
+            // Block Play Store, short-link app redirects, and sign-in/external nags from hijacking Page 3 / Mini Map
             if (host.contains("play.google.com")
                     || host.equals("maps.app.goo.gl")
                     || host.equals("goo.gl")
@@ -451,15 +486,19 @@ public final class EmbeddedWebMapHost extends FrameLayout {
                     || host.contains("consent.google.com")) {
                 return true;
             }
-            // Keep navigation strictly inside trusted Google Maps / Waze embed endpoints
-            if (isTrustedMapHost(host)) {
-                if ((host.equals("www.google.com") || host.equals("google.com"))
-                        && path.startsWith("/maps")
-                        && !uri.toString().contains("output=embed")) {
-                    // Block non-embed www.google.com/maps bounce links ("View larger map" / "Directions")
-                    return true;
-                }
+            // Allow ONLY our local wrapper origin + Google Maps iframe embed endpoints + Waze iframe embed
+            if ("driveos.local".equals(host)) {
                 return false;
+            }
+            if (host.equals("embed.waze.com")) {
+                return false;
+            }
+            if (isTrustedMapHost(host)) {
+                if (path.startsWith("/maps/embed") || full.contains("output=embed")) {
+                    return false;
+                }
+                // Block non-embed www.google.com/maps links ("View larger map" / "Directions" / app nags)
+                return true;
             }
             return true;
         }
@@ -494,19 +533,26 @@ public final class EmbeddedWebMapHost extends FrameLayout {
         lastLoadedLon = lon;
         loadedWithRealFix = hasGpsFix;
         lastLoadElapsedMs = now;
+        final int gen = ++loadGeneration;
 
-        String url = buildMapUrl(targetSlot, lat, lon, isWazeNow);
-        if (slotChanged || providerChanged || !pageLoadedOnce) {
-            webView.setAlpha(0f); // Reveal native dark tile map underneath during ~300ms transition (zero white flash)
+        String embedUrl = buildEmbedIframeUrl(targetSlot, lat, lon, isWazeNow);
+        String wrapperHtml = buildIframeWrapperHtml(embedUrl, targetSlot == SLOT_MINI, gen);
+        if (slotChanged || providerChanged || !iframeReady) {
+            iframeReady = false;
+            webView.animate().cancel();
+            webView.setAlpha(0f); // Reveal dark native tile map underneath during iframe load (0 white flash!)
+            if (callback != null) {
+                callback.onWebMapReadyStateChanged(false);
+            }
         }
         try {
-            webView.loadUrl(url);
+            webView.loadDataWithBaseURL("https://driveos.local/", wrapperHtml, "text/html", "UTF-8", null);
         } catch (Throwable ignored) {
             onMainFrameLoadFailed();
         }
     }
 
-    private String buildMapUrl(int slot, double lat, double lon, boolean useWaze) {
+    private String buildEmbedIframeUrl(int slot, double lat, double lon, boolean useWaze) {
         String lang = Locale.getDefault().getLanguage();
         if (lang == null || lang.isEmpty()) lang = "th";
         int zoom = (slot == SLOT_MINI) ? 15 : 16;
@@ -515,37 +561,36 @@ public final class EmbeddedWebMapHost extends FrameLayout {
                     "https://embed.waze.com/iframe?zoom=%d&lat=%.5f&lon=%.5f&pin=1",
                     zoom, lat, lon);
         }
-        // Always use keyless Google Maps output=embed for BOTH Mini Map and Page 3:
-        // - Never fires Android mobile intent:// redirects into the external Google Maps APK
-        // - Never displays "Use the Google Maps app" blocking modal sheets
-        // - Supports full interactive pan, pinch-zoom, zoom +/- controls, and Thai street labels
-        // - ~50% lower RAM footprint on 1GB-2GB Android head units
+        // Keyless Google Maps iframe embed WITHOUT q=:
+        // - Must be hosted inside an <iframe> (Google init_embed.js checks window.parent !== window)
+        // - Omitting q= eliminates the bulky top-left place info card so roads & street names fill 100% of frame
+        // - Zero Android intent:// redirects into the external Google Maps APK
         return String.format(Locale.US,
-                "https://maps.google.com/maps?q=%.5f,%.5f&ll=%.5f,%.5f&z=%d&t=m&hl=%s&output=embed",
-                lat, lon, lat, lon, zoom, lang);
+                "https://maps.google.com/maps?ll=%.5f,%.5f&z=%d&t=m&hl=%s&output=embed",
+                lat, lon, zoom, lang);
     }
 
-    private void injectAutomotiveDarkModeCss(WebView view, boolean isMini) {
-        // Applies clean automotive night-mode palette + hides external-link bounce banners
-        // while keeping Page 3 interactive pan, pinch-zoom, and +/- zoom controls intact!
-        String extraRules = isMini
-                ? ".place-card,.place-card-large,.navigate,.google-maps-link,.gm-style-cc,.gmnoprint{display:none!important;}"
-                : ".place-card,.place-card-large,.navigate,.google-maps-link,.gm-style-cc,"
-                + "[class*='ml-promotion'],[class*='app-promo'],[class*='upsell'],.ml-promotion-banner,.ml-promo-container{display:none!important;}";
-        String css = "html{filter:invert(91%) hue-rotate(180deg) brightness(92%) contrast(95%)!important;"
-                + "background:#0a111b!important;}"
-                + "body{background:#0a111b!important;overscroll-behavior:none!important;}"
-                + extraRules;
-        String js = "(function(){var id='driveos-dark-map';var s=document.getElementById(id);"
-                + "if(!s){s=document.createElement('style');s.id=id;document.head.appendChild(s);}"
-                + "s.textContent=" + quoteJs(css) + ";})();";
-        try {
-            view.evaluateJavascript(js, null);
-        } catch (Throwable ignored) {}
-    }
-
-    private static String quoteJs(String s) {
-        return "'" + s.replace("\\", "\\\\").replace("'", "\\'") + "'";
+    private static String buildIframeWrapperHtml(String iframeUrl, boolean isMini, int gen) {
+        // NOTE: Never apply filter:invert() to html/body (that inverts #0a111b dark bg into bright light-gray!).
+        // Apply automotive night-mode inversion EXCLUSIVELY to the <iframe> element, and use Android 7.1-safe
+        // top/left/width/height CSS (avoiding Chrome 87+ "inset:0").
+        String safeUrl = iframeUrl.replace("&", "&amp;").replace("\"", "&quot;");
+        String extraBottom = isMini ? "height:calc(100% + 26px);" : "height:100%;";
+        return "<!DOCTYPE html><html><head>"
+                + "<meta charset=\"utf-8\">"
+                + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\">"
+                + "<style>"
+                + "html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#0a111b;}"
+                + "iframe{position:fixed;top:0;left:0;width:100%;" + extraBottom + "border:0;display:block;"
+                + "background:#e5e3df;"
+                + "-webkit-filter:invert(92%) hue-rotate(180deg) brightness(93%) contrast(95%);"
+                + "filter:invert(92%) hue-rotate(180deg) brightness(93%) contrast(95%);}"
+                + "</style></head><body>"
+                + "<iframe id=\"m\" src=\"" + safeUrl + "\" allow=\"geolocation\" "
+                + "referrerpolicy=\"no-referrer-when-downgrade\" "
+                + "onload=\"setTimeout(function(){if(window.DriveOsMap&&DriveOsMap.onIframeReady){"
+                + "DriveOsMap.onIframeReady(" + gen + ");}},550);\"></iframe>"
+                + "</body></html>";
     }
 
     private void resumeWebViewIfNeeded() {
@@ -572,10 +617,15 @@ public final class EmbeddedWebMapHost extends FrameLayout {
         WebView wv = webView;
         webView = null;
         pageLoadedOnce = false;
+        iframeReady = false;
         pageHasError = false;
         loadedSlot = SLOT_NONE;
         webViewPaused = true;
+        loadGeneration++;
         if (wv != null) {
+            try {
+                wv.removeJavascriptInterface("DriveOsMap");
+            } catch (Throwable ignored) {}
             try {
                 removeView(wv);
                 wv.stopLoading();
@@ -857,8 +907,9 @@ public final class EmbeddedWebMapHost extends FrameLayout {
             strokeP.setStrokeWidth(sw);
             c.drawRoundRect(box, curCornerRad, curCornerRad, strokeP);
 
-            // In Mode 3 Mini Map, float compact live GPS / ETA pill at bottom-right matching reference image 3
-            if (activeSlot == SLOT_MINI && miniStatusText != null && !miniStatusText.isEmpty()) {
+            // In Mode 3 Mini Map, float compact live GPS / ETA pill at bottom-right ONLY once live WebView is visible
+            // (while WebView is transparent/loading, LauncherView draws the native dark map + matching pills underneath)
+            if (activeSlot == SLOT_MINI && iframeReady && miniStatusText != null && !miniStatusText.isEmpty()) {
                 float bPad = Math.max(8f, w * 0.032f);
                 float pH = Math.max(22f, h * 0.165f);
                 float pBot = h - Math.max(6f, h * 0.042f);
