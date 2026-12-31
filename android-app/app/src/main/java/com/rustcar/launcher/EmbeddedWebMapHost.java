@@ -17,8 +17,10 @@ import android.os.SystemClock;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.webkit.GeolocationPermissions;
@@ -66,7 +68,7 @@ public final class EmbeddedWebMapHost extends FrameLayout {
     private final MapAppPillButton mapAppBtn;
     private final BorderAndBadgeOverlay chromeOverlay;
 
-    private WebView webView;
+    private MapWebView webView;
     private boolean webViewUnavailable = false;
     private boolean lowMemoryFallback = false;
     private boolean hostResumed = true;
@@ -329,7 +331,7 @@ public final class EmbeddedWebMapHost extends FrameLayout {
     private void ensureWebViewCreated() {
         if (webView != null || webViewUnavailable || lowMemoryFallback) return;
         try {
-            WebView wv = new WebView(getContext());
+            MapWebView wv = new MapWebView(getContext());
             wv.setBackgroundColor(0xFF0A111B);
             wv.setOverScrollMode(OVER_SCROLL_NEVER);
             wv.setHorizontalScrollBarEnabled(false);
@@ -351,11 +353,6 @@ public final class EmbeddedWebMapHost extends FrameLayout {
             s.setAllowContentAccess(false);
             s.setMediaPlaybackRequiresUserGesture(true);
             wv.addJavascriptInterface(new MapFrameJsBridge(), "DriveOsMap");
-
-            wv.setOnTouchListener((v, event) -> {
-                lastUserTouchMs = SystemClock.elapsedRealtime();
-                return false;
-            });
 
             wv.setWebChromeClient(new WebChromeClient() {
                 @Override
@@ -604,6 +601,9 @@ public final class EmbeddedWebMapHost extends FrameLayout {
     }
 
     private void pauseWebViewIfNeeded() {
+        if (webView != null) {
+            webView.resetTouchState();
+        }
         if (webView != null && !webViewPaused) {
             try {
                 webView.onPause();
@@ -614,7 +614,7 @@ public final class EmbeddedWebMapHost extends FrameLayout {
     }
 
     private void destroyWebViewInternal(boolean permanent) {
-        WebView wv = webView;
+        MapWebView wv = webView;
         webView = null;
         pageLoadedOnce = false;
         iframeReady = false;
@@ -623,6 +623,7 @@ public final class EmbeddedWebMapHost extends FrameLayout {
         webViewPaused = true;
         loadGeneration++;
         if (wv != null) {
+            wv.resetTouchState();
             try {
                 wv.removeJavascriptInterface("DriveOsMap");
             } catch (Throwable ignored) {}
@@ -674,6 +675,259 @@ public final class EmbeddedWebMapHost extends FrameLayout {
             return ni != null && ni.isConnected();
         } catch (Throwable ignored) {
             return true;
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Automotive Single-Finger Pan WebView (translates 1-finger drag into rigid
+    // parallel 2-pointer pan so Google Maps / Waze embeds pan smoothly with 1 finger
+    // while keeping taps, double-tap zoom, and real 2-finger pinch-zoom 100% native!)
+    // -------------------------------------------------------------------------
+
+    private final class MapWebView extends WebView {
+        private static final int STATE_IDLE = 0;
+        private static final int STATE_PENDING = 1;
+        private static final int STATE_SYNTH_PAN = 2;
+        private static final int STATE_PASSTHROUGH = 3;
+
+        private final float panSlopSq;
+        private final MotionEvent.PointerProperties[] props1 = new MotionEvent.PointerProperties[1];
+        private final MotionEvent.PointerProperties[] props2 = new MotionEvent.PointerProperties[2];
+        private final MotionEvent.PointerCoords[] coords1 = new MotionEvent.PointerCoords[1];
+        private final MotionEvent.PointerCoords[] coords2 = new MotionEvent.PointerCoords[2];
+
+        private int gestureState = STATE_IDLE;
+        private long synthDownTime = 0L;
+        private long lastSynthTime = 0L;
+        private float downX = 0f;
+        private float downY = 0f;
+        private float synthSepX = 0f;
+        private MotionEvent pendingDownEvent = null;
+
+        MapWebView(Context ctx) {
+            super(ctx);
+            float scaledSlop = ViewConfiguration.get(ctx).getScaledTouchSlop();
+            float slop = Math.max(5.5f * density, scaledSlop * 0.65f);
+            this.panSlopSq = slop * slop;
+
+            MotionEvent.PointerProperties p0 = new MotionEvent.PointerProperties();
+            p0.id = 0;
+            p0.toolType = MotionEvent.TOOL_TYPE_FINGER;
+            MotionEvent.PointerProperties p1 = new MotionEvent.PointerProperties();
+            p1.id = 1;
+            p1.toolType = MotionEvent.TOOL_TYPE_FINGER;
+            props1[0] = p0;
+            props2[0] = p0;
+            props2[1] = p1;
+
+            coords1[0] = new MotionEvent.PointerCoords();
+            coords2[0] = new MotionEvent.PointerCoords();
+            coords2[1] = new MotionEvent.PointerCoords();
+        }
+
+        void resetTouchState() {
+            if (pendingDownEvent != null) {
+                pendingDownEvent.recycle();
+                pendingDownEvent = null;
+            }
+            if (gestureState == STATE_SYNTH_PAN) {
+                dispatchSynthCancel(SystemClock.uptimeMillis());
+            }
+            gestureState = STATE_IDLE;
+        }
+
+        @Override
+        @SuppressLint("ClickableViewAccessibility")
+        public boolean onTouchEvent(MotionEvent event) {
+            if (event == null || !iframeReady) return false;
+            lastUserTouchMs = SystemClock.elapsedRealtime();
+
+            final int action = event.getActionMasked();
+            switch (action) {
+                case MotionEvent.ACTION_DOWN: {
+                    if (pendingDownEvent != null) {
+                        pendingDownEvent.recycle();
+                        pendingDownEvent = null;
+                    }
+                    if (getParent() != null) {
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                    }
+                    if (event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) {
+                        gestureState = STATE_PASSTHROUGH;
+                        return super.onTouchEvent(event);
+                    }
+                    gestureState = STATE_PENDING;
+                    synthDownTime = event.getDownTime();
+                    lastSynthTime = synthDownTime;
+                    downX = event.getX();
+                    downY = event.getY();
+                    pendingDownEvent = MotionEvent.obtain(event);
+                    return true;
+                }
+
+                case MotionEvent.ACTION_POINTER_DOWN: {
+                    if (gestureState == STATE_PENDING) {
+                        if (pendingDownEvent != null) {
+                            super.onTouchEvent(pendingDownEvent);
+                            pendingDownEvent.recycle();
+                            pendingDownEvent = null;
+                        }
+                        gestureState = STATE_PASSTHROUGH;
+                        return super.onTouchEvent(event);
+                    }
+                    if (gestureState == STATE_SYNTH_PAN) {
+                        dispatchSynthCancel(event.getEventTime());
+                        gestureState = STATE_IDLE;
+                        return true;
+                    }
+                    return gestureState == STATE_PASSTHROUGH && super.onTouchEvent(event);
+                }
+
+                case MotionEvent.ACTION_MOVE: {
+                    if (gestureState == STATE_PENDING) {
+                        float cx = event.getX();
+                        float cy = event.getY();
+                        float dx = cx - downX;
+                        float dy = cy - downY;
+                        if ((dx * dx + dy * dy) >= panSlopSq) {
+                            if (pendingDownEvent != null) {
+                                pendingDownEvent.recycle();
+                                pendingDownEvent = null;
+                            }
+                            float vw = Math.max(64f, getWidth());
+                            float sep = Math.min(36f * density, Math.max(24f * density, vw * 0.14f));
+                            synthSepX = (downX + sep <= vw - 6f) ? sep : -sep;
+                            gestureState = STATE_SYNTH_PAN;
+
+                            long t0 = synthDownTime;
+                            long t1 = Math.max(t0 + 1L, event.getEventTime() - 1L);
+                            long t2 = Math.max(t1 + 1L, event.getEventTime());
+                            lastSynthTime = t0;
+                            dispatch1(MotionEvent.ACTION_DOWN, t0, downX, downY);
+                            dispatch2(
+                                    MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                                    t1, downX, downY, downX + synthSepX, downY);
+                            dispatch2(MotionEvent.ACTION_MOVE, t2, cx, cy, cx + synthSepX, cy);
+                        }
+                        return true;
+                    }
+                    if (gestureState == STATE_SYNTH_PAN) {
+                        float cx = event.getX();
+                        float cy = event.getY();
+                        long t = Math.max(lastSynthTime + 1L, event.getEventTime());
+                        dispatch2(MotionEvent.ACTION_MOVE, t, cx, cy, cx + synthSepX, cy);
+                        return true;
+                    }
+                    if (gestureState == STATE_PASSTHROUGH) {
+                        return super.onTouchEvent(event);
+                    }
+                    return true;
+                }
+
+                case MotionEvent.ACTION_POINTER_UP: {
+                    if (gestureState == STATE_PASSTHROUGH) {
+                        return super.onTouchEvent(event);
+                    }
+                    return true;
+                }
+
+                case MotionEvent.ACTION_UP: {
+                    if (gestureState == STATE_PENDING) {
+                        if (pendingDownEvent != null) {
+                            super.onTouchEvent(pendingDownEvent);
+                            pendingDownEvent.recycle();
+                            pendingDownEvent = null;
+                        }
+                        gestureState = STATE_IDLE;
+                        return super.onTouchEvent(event);
+                    }
+                    if (gestureState == STATE_SYNTH_PAN) {
+                        float cx = event.getX();
+                        float cy = event.getY();
+                        long tUp1 = Math.max(lastSynthTime + 1L, event.getEventTime());
+                        long tUp0 = tUp1 + 1L;
+                        dispatch2(
+                                MotionEvent.ACTION_POINTER_UP | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                                tUp1, cx, cy, cx + synthSepX, cy);
+                        dispatch1(MotionEvent.ACTION_UP, tUp0, cx, cy);
+                        gestureState = STATE_IDLE;
+                        return true;
+                    }
+                    if (gestureState == STATE_PASSTHROUGH) {
+                        gestureState = STATE_IDLE;
+                        return super.onTouchEvent(event);
+                    }
+                    gestureState = STATE_IDLE;
+                    return true;
+                }
+
+                case MotionEvent.ACTION_CANCEL: {
+                    if (pendingDownEvent != null) {
+                        pendingDownEvent.recycle();
+                        pendingDownEvent = null;
+                    }
+                    if (gestureState == STATE_SYNTH_PAN) {
+                        dispatchSynthCancel(event.getEventTime());
+                        gestureState = STATE_IDLE;
+                        return true;
+                    }
+                    if (gestureState == STATE_PASSTHROUGH) {
+                        gestureState = STATE_IDLE;
+                        return super.onTouchEvent(event);
+                    }
+                    gestureState = STATE_IDLE;
+                    return true;
+                }
+
+                default:
+                    return super.onTouchEvent(event);
+            }
+        }
+
+        private void dispatch1(int action, long eventTime, float x0, float y0) {
+            long t = Math.max(lastSynthTime, eventTime);
+            lastSynthTime = t;
+            coords1[0].clear();
+            coords1[0].x = x0;
+            coords1[0].y = y0;
+            coords1[0].pressure = 1.0f;
+            coords1[0].size = 0.1f;
+            MotionEvent ev = MotionEvent.obtain(
+                    synthDownTime, t, action, 1, props1, coords1,
+                    0, 0, 1.0f, 1.0f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
+            try {
+                super.onTouchEvent(ev);
+            } finally {
+                ev.recycle();
+            }
+        }
+
+        private void dispatch2(int action, long eventTime, float x0, float y0, float x1, float y1) {
+            long t = Math.max(lastSynthTime, eventTime);
+            lastSynthTime = t;
+            coords2[0].clear();
+            coords2[0].x = x0;
+            coords2[0].y = y0;
+            coords2[0].pressure = 1.0f;
+            coords2[0].size = 0.1f;
+            coords2[1].clear();
+            coords2[1].x = x1;
+            coords2[1].y = y1;
+            coords2[1].pressure = 1.0f;
+            coords2[1].size = 0.1f;
+            MotionEvent ev = MotionEvent.obtain(
+                    synthDownTime, t, action, 2, props2, coords2,
+                    0, 0, 1.0f, 1.0f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
+            try {
+                super.onTouchEvent(ev);
+            } finally {
+                ev.recycle();
+            }
+        }
+
+        private void dispatchSynthCancel(long eventTime) {
+            long t = Math.max(lastSynthTime + 1L, eventTime);
+            dispatch2(MotionEvent.ACTION_CANCEL, t, downX, downY, downX + synthSepX, downY);
         }
     }
 
