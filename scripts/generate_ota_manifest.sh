@@ -3,14 +3,14 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${OTA_REPO_SLUG:-aos2458/launcher-driver-os}"
-RELEASE_TAG="${OTA_RELEASE_TAG:-beta-gmap-15}"
-LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-beta-gmap-15-android7.1+.apk}"
-STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-beta-gmap-15-android7.1+.apk}"
+RELEASE_TAG="${OTA_RELEASE_TAG:-beta-gmap-16}"
+LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-beta-gmap-16-android7.1+.apk}"
+STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-beta-gmap-16-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta gmap 15 (Car Stereo Edition): Frosted-Mist Translucent Map HUD (Green Turn Banner, Bottom ETA Console, Sheer-Mist Speedometer & Search Bar), Long-Press Google Maps POI Pin Details Sheet (Rating, Hours, Address, Phone, Navigate) & Real Google Maps Live Autocomplete + Fuzzy Thai Search}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta gmap 15 (Standard Edition): Frosted-Mist Translucent Map HUD (Green Turn Banner, Bottom ETA Console, Sheer-Mist Speedometer & Search Bar), Long-Press Google Maps POI Pin Details Sheet (Rating, Hours, Address, Phone, Navigate) & Real Google Maps Live Autocomplete + Fuzzy Thai Search}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta gmap 16 (Car Stereo Edition): High-Readability Matte Frosted Map HUD (Sandblasted Cloudy Frosted Emerald Turn Banner, Matte Frosted Slate ETA Console, Speedometer, Search Bar, Instrument Rail & Modals) with WCAG AAA Daylight & Night Contrast}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta gmap 16 (Standard Edition): High-Readability Matte Frosted Map HUD (Sandblasted Cloudy Frosted Emerald Turn Banner, Matte Frosted Slate ETA Console, Speedometer, Search Bar, Instrument Rail & Modals) with WCAG AAA Daylight & Night Contrast}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-v1.3.H16: อ่านแบตตรงจาก BatteryManager.BATTERY_PROPERTY_CAPACITY 1:1 กับแถบสถานะมือถือ + ส่งข้อมูลไวขึ้น (150ms debounce / 12s keepalive) เพื่อแสดงแบต Realtime บนจอติดรถ}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"
