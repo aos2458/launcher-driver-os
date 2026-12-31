@@ -1558,8 +1558,8 @@ public final class LiveMapTileRenderer {
                 && puckY >= bounds.top - margin && puckY <= bounds.bottom + margin) {
             float minDim = Math.min(bounds.width(), bounds.height());
             float baseR = Math.max(12f, Math.min(22f, minDim * 0.066f));
-            boolean isMini = minDim < 250f * density;
-            float effScale = isMini
+            boolean isMiniViewport = minDim < 250f * density;
+            float effScale = isMiniViewport
                     ? (1.0f + (arrowSizeScale - 1.0f) * 0.62f)
                     : arrowSizeScale;
             float puckR = Math.max(9f, Math.min(minDim * 0.14f, baseR * effScale));
