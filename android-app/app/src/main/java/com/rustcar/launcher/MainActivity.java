@@ -46,6 +46,7 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
     private RecentAppsOverlay recentAppsOverlay;
     private LiveWallpaperHost liveWallpaperHost;
     private LiveMapTileRenderer liveMapTileRenderer;
+    private ActivityViewMapHost activityViewMapHost;
     private NativeRouteManager nativeRouteManager;
     private android.app.Dialog activeMapSearchDialog;
     private WallpaperProfileManager.Profile wallpaperProfile;
@@ -153,6 +154,51 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         });
         launcherView.setNativeRouteManager(nativeRouteManager, this::openDestinationSearchDialog);
 
+        activityViewMapHost = new ActivityViewMapHost(this, new ActivityViewMapHost.HostCallback() {
+            @Override
+            public void onFullScreenRequested(boolean fromPage3, String mapPackage) {
+                if (activityViewMapHost != null) {
+                    activityViewMapHost.hideImmediately();
+                }
+                launchMapWithSmoothZoom(fromPage3 ? "page3" : "mini", mapPackage, false);
+            }
+
+            @Override
+            public void onSelectMapAppRequested() {
+                if (activityViewMapHost != null) {
+                    activityViewMapHost.hideImmediately();
+                }
+                NativeBridge.nativeOpenMapAppPicker();
+                if (launcherView != null) {
+                    launcherView.syncFromRust();
+                    launcherView.invalidate();
+                }
+            }
+
+            @Override
+            public void onActivityViewStateChanged(boolean activeNow) {
+                if (launcherView != null) {
+                    launcherView.invalidate();
+                }
+            }
+
+            @Override
+            public void onActivityViewFallback(final String reasonMessage) {
+                handler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (launcherView != null) {
+                        launcherView.invalidate();
+                    }
+                    try {
+                        if (reasonMessage != null && !reasonMessage.isEmpty()) {
+                            Toast.makeText(MainActivity.this, reasonMessage, Toast.LENGTH_LONG).show();
+                        }
+                    } catch (Throwable ignored) {}
+                });
+            }
+        });
+        launcherView.setActivityViewMapHost(activityViewMapHost);
+
         recentAppsOverlay = new RecentAppsOverlay(this, systemBridge, new RecentAppsOverlay.HostCallback() {
             @Override
             public void onSwitchToApp(String packageName) {
@@ -200,13 +246,15 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             }
         });
 
-        // Zero-waste layered root (beta 2): LiveWallpaperHost -> LauncherView (60 FPS Native Map) -> RecentAppsOverlay
+        // Zero-waste layered root (beta 3): LiveWallpaperHost -> LauncherView (60 FPS Native Map) -> ActivityViewMapHost (optional) -> RecentAppsOverlay
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         root.addView(liveWallpaperHost, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(launcherView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(activityViewMapHost, new FrameLayout.LayoutParams(
+                0, 0, android.view.Gravity.TOP | android.view.Gravity.START));
         root.addView(recentAppsOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
@@ -271,6 +319,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         if (liveMapTileRenderer != null) {
             liveMapTileRenderer.onHostResume();
         }
+        if (activityViewMapHost != null) {
+            activityViewMapHost.onHostResume();
+        }
         if (systemBridge != null) {
             systemBridge.resume();
             systemBridge.onActivityResumedOta(this);
@@ -307,6 +358,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         if (liveMapTileRenderer != null) {
             liveMapTileRenderer.onHostPause();
         }
+        if (activityViewMapHost != null) {
+            activityViewMapHost.onHostPause();
+        }
         if (systemBridge != null) {
             systemBridge.pause();
         }
@@ -318,6 +372,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         if (liveWallpaperHost != null) {
             liveWallpaperHost.onHostStop();
         }
+        if (activityViewMapHost != null) {
+            activityViewMapHost.onHostStop(wallpaperProfile != null && wallpaperProfile.isLowRam);
+        }
     }
 
     @Override
@@ -327,6 +384,11 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
                 && (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
                 || level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE)) {
             liveWallpaperHost.enterLowMemoryFallback();
+        }
+        if (activityViewMapHost != null
+                && (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+                || level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE)) {
+            activityViewMapHost.onTrimMemoryCritical();
         }
         if (liveMapTileRenderer != null && level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             liveMapTileRenderer.onTrimMemory();
@@ -348,6 +410,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         }
         if (liveMapTileRenderer != null) {
             liveMapTileRenderer.release();
+        }
+        if (activityViewMapHost != null) {
+            activityViewMapHost.onHostDestroy();
         }
         if (nativeRouteManager != null) {
             nativeRouteManager.destroy();
@@ -818,6 +883,15 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
                     launcherView.invalidate();
                 }
                 break;
+            case NativeBridge.ACTION_SET_MAP_ENGINE_MODE:
+                if (activityViewMapHost != null) {
+                    activityViewMapHost.setEngineEnabled("1".equals(arg));
+                }
+                if (launcherView != null) {
+                    launcherView.syncFromRust();
+                    launcherView.invalidate();
+                }
+                break;
             case NativeBridge.ACTION_LAUNCH_VOICE:
                 systemBridge.launchVoice(arg);
                 break;
@@ -1018,6 +1092,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         if (liveWallpaperHost != null) {
             liveWallpaperHost.onDisplayBlackoutChanged(off);
         }
+        if (off && activityViewMapHost != null) {
+            activityViewMapHost.hideImmediately();
+        }
         if (systemBridge != null) {
             systemBridge.onDisplayBlackoutChanged(off);
         }
@@ -1063,11 +1140,22 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
 
     @Override
     public void onPowerStateChanged(boolean powerOn) {
-        if (liveWallpaperHost == null) return;
-        if (powerOn) {
-            liveWallpaperHost.onHostResume();
-        } else {
-            liveWallpaperHost.onHostPause();
+        if (liveWallpaperHost != null) {
+            if (powerOn) {
+                liveWallpaperHost.onHostResume();
+            } else {
+                liveWallpaperHost.onHostPause();
+            }
+        }
+        if (activityViewMapHost != null) {
+            if (powerOn) {
+                activityViewMapHost.onHostResume();
+                if (launcherView != null) {
+                    launcherView.syncActivityViewMap();
+                }
+            } else {
+                activityViewMapHost.onHostPause();
+            }
         }
     }
 

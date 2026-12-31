@@ -138,6 +138,8 @@ pub struct LauncherConfig {
     pub live_wp_res: i32,
     /// Home Page 1 lower-right widget mode: 0 = BT & Call (default), 1 = GPS Speed & Trip, 2 = Mini Live Map.
     pub right_widget_mode: i32,
+    /// Map rendering engine (beta 3): 0 = Native 60 FPS Dark Map (default), 1 = OEM ActivityView Real App (auto-fallback to Native).
+    pub map_engine_mode: i32,
     /// Persisted GPS Trip Odometer distance in meters (resettable to 0.0 from Mode 2 or Page 3).
     pub trip_distance_m: f64,
 }
@@ -189,6 +191,7 @@ impl Default for LauncherConfig {
             live_wp_fps: 0,    // 0 = Auto from RAM profile (30 Low-RAM / 60 Standard), 30, or 60
             live_wp_res: 0,    // 0=Auto, 1=Original, 2=360p, 3=480p, 4=720p, 5=1080p, 6=4K
             right_widget_mode: 0,
+            map_engine_mode: 0,
             trip_distance_m: 0.0,
         }
     }
@@ -286,6 +289,7 @@ impl LauncherConfig {
         out.push_str(&format!("live_wp_fps={}\n", self.live_wp_fps));
         out.push_str(&format!("live_wp_res={}\n", self.live_wp_res.clamp(0, 6)));
         out.push_str(&format!("right_widget_mode={}\n", self.right_widget_mode.clamp(0, 2)));
+        out.push_str(&format!("map_engine_mode={}\n", self.map_engine_mode.clamp(0, 1)));
         out.push_str(&format!("trip_distance_m={:.2}\n", self.trip_distance_m.max(0.0)));
 
         for (i, slot) in self.home_slots.iter().enumerate() {
@@ -434,6 +438,11 @@ impl LauncherConfig {
                 "right_widget_mode" => {
                     if let Ok(n) = v.parse::<i32>() {
                         cfg.right_widget_mode = n.clamp(0, 2);
+                    }
+                }
+                "map_engine_mode" => {
+                    if let Ok(n) = v.parse::<i32>() {
+                        cfg.map_engine_mode = n.clamp(0, 1);
                     }
                 }
                 "trip_distance_m" => {

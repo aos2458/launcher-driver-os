@@ -758,10 +758,11 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetFrameSt
             e.config.live_wp_res.clamp(0, 6),
             // Car Stereo Edition: Background BT Audio Keep-Alive [73]
             if e.config.keep_bt_audio_bg { 1 } else { 0 },
-            // Beta Home Right Widget Mode & Page 3 Embedded Live Map [74..77]
+            // Beta Home Right Widget Mode & Page 3 Hybrid Map [74..78]
             e.config.right_widget_mode.clamp(0, 2),
             if e.nav.active { 1 } else { 0 },
             e.map_zoom_level.clamp(11, 18),
+            e.config.map_engine_mode.clamp(0, 1),
         ];
         (f, i)
     });
@@ -2801,7 +2802,7 @@ mod tests {
         assert!(!engine.config.live_wp_enabled);
         assert_eq!(engine.config.live_wp_source, 1);
         assert_eq!(engine.config.live_wp_res, 0);
-        assert_eq!(engine.ota.current_version, "beta 2");
+        assert_eq!(engine.ota.current_version, "beta 3");
 
         // Low-RAM profile (<= 1200MB) defaults auto FPS to 30
         engine.update_live_wallpaper_hardware(true, "Low-RAM (1.0GB) | Max HW: 1080p".to_string(), false, false);
@@ -3355,5 +3356,52 @@ mod tests {
         let mini_act = engine.pop_action().expect("Expected LAUNCH_MAP_ZOOM for iGO from Mini Map");
         assert_eq!(mini_act.kind, state::action_kind::LAUNCH_MAP_ZOOM);
         assert_eq!(mini_act.arg, "mini|com.nng.igoprimoisr.javaclient");
+    }
+
+    #[test]
+    fn test_beta3_map_engine_toggle_persistence_and_display_layout() {
+        let mut engine = LauncherEngine::new(String::new());
+        engine.resize(1280.0, 720.0, 1.5);
+
+        // Defaults strictly to Native 60 FPS (0) for universal zero-risk compatibility
+        assert_eq!(engine.config.map_engine_mode, 0);
+        assert_eq!(engine.ota.current_version, "beta 3");
+
+        // Display tab (Tab 1) exposes BOTH TOGGLE_MAP_ENGINE (223) and PICK_MAP_APP (203) without overlap
+        engine.open_overlay(state::Overlay::Settings);
+        engine.settings_tab = 1;
+        while engine.pop_action().is_some() {}
+        let (items, _) = engine.compute_settings_layout();
+        let eng_pill = items
+            .iter()
+            .find(|i| i.id == state::settings_id::TOGGLE_MAP_ENGINE)
+            .expect("Expected TOGGLE_MAP_ENGINE in Display Settings Tab 1")
+            .rect;
+        let map_pill = items
+            .iter()
+            .find(|i| i.id == state::settings_id::PICK_MAP_APP)
+            .expect("Expected PICK_MAP_APP in Display Settings Tab 1")
+            .rect;
+        assert!(eng_pill.right() < map_pill.x, "Map engine pill and GPS picker pill must not overlap");
+
+        // Tap toggles 0 -> 1 (ActivityView Beta) & emits SET_MAP_ENGINE_MODE("1")
+        engine.on_touch(0, eng_pill.cx(), eng_pill.cy(), 100);
+        engine.on_touch(2, eng_pill.cx(), eng_pill.cy(), 130);
+        assert_eq!(engine.config.map_engine_mode, 1);
+        let act = engine.pop_action().expect("Expected SET_MAP_ENGINE_MODE action");
+        assert_eq!(act.kind, state::action_kind::SET_MAP_ENGINE_MODE);
+        assert_eq!(act.arg, "1");
+
+        // Config persistence roundtrip
+        let restored = LauncherConfig::deserialize(&engine.config.serialize());
+        assert_eq!(restored.map_engine_mode, 1);
+
+        // Factory Reset restores Native 60 FPS (0)
+        engine.settings_tab = 5;
+        engine.reset_confirm_open = true;
+        let (_, confirm) = engine.reset_dialog_buttons();
+        engine.on_touch(0, confirm.cx(), confirm.cy(), 200);
+        engine.on_touch(2, confirm.cx(), confirm.cy(), 230);
+        assert_eq!(engine.config.map_engine_mode, 0);
     }
 }

@@ -87,6 +87,7 @@ public final class LauncherView extends View {
     private final String[] strSnap = new String[42];
     private boolean liveWallpaperOpaque = false;
     private LiveMapTileRenderer liveMapTileRenderer;
+    private ActivityViewMapHost activityViewMapHost;
     private EmbeddedWebMapHost embeddedWebMapHost;
     private NativeRouteManager nativeRouteManager;
     private Runnable mapSearchTrigger;
@@ -648,6 +649,72 @@ public final class LauncherView extends View {
         }
     }
 
+    public void setActivityViewMapHost(ActivityViewMapHost host) {
+        this.activityViewMapHost = host;
+        syncActivityViewMap();
+    }
+
+    public void syncActivityViewMap() {
+        ActivityViewMapHost host = this.activityViewMapHost;
+        if (host == null) return;
+        int vw = getWidth();
+        int vh = getHeight();
+        if (vw <= 0 || vh <= 0) {
+            host.hideImmediately();
+            return;
+        }
+        boolean allow = (iState[77] == 1)
+                && (iState[32] == 0)
+                && (iState[1] == 0)
+                && !recentAppsOpen
+                && (mapZoomMode == MAP_ZOOM_NONE);
+        if (!allow) {
+            host.hideImmediately();
+            return;
+        }
+
+        float scrollX = fState[0];
+        // Page 1 Mode 3 (Mini Map) — show only when page scroll is settled so SurfaceView never bleeds during swipes
+        if (iState[74] == 2 && Math.abs(scrollX) < 0.03f && rects[466] > 80f && rects[467] > 80f) {
+            float left = rects[464];
+            float top = rects[465];
+            float right = left + rects[466];
+            float bottom = top + rects[467];
+            float rad = rects[91] * 0.038f;
+            float fsW = rects[474];
+            float fsH = rects[475];
+            float fsMR = (rects[464] + rects[466]) - (rects[472] + rects[474]);
+            float fsMT = rects[473] - rects[465];
+            host.syncViewport(
+                    true, false,
+                    left, top, right, bottom, rad,
+                    fsW, fsH, fsMR, fsMT,
+                    strSnap[10], strSnap[11]);
+            return;
+        }
+
+        // Page 3 (Full-Frame Map) — show only when page scroll is settled on Page 3
+        if (Math.abs(scrollX - 2f) < 0.03f && rects[266] > 100f && rects[267] > 100f) {
+            float left = rects[264];
+            float top = rects[265];
+            float right = left + rects[266];
+            float bottom = top + rects[267];
+            float rad = rects[267] * 0.036f;
+            float fsW = rects[482];
+            float fsH = rects[483];
+            float fsMR = (rects[264] + rects[266]) - (rects[480] + rects[482]);
+            float fsMT = rects[481] - rects[265];
+            host.syncViewport(
+                    true, true,
+                    left, top, right, bottom, rad,
+                    fsW, fsH, fsMR, fsMT,
+                    strSnap[10], strSnap[11]);
+            return;
+        }
+
+        host.hideImmediately();
+    }
+
     public void setEmbeddedWebMapHost(EmbeddedWebMapHost host) {
         this.embeddedWebMapHost = host;
         syncEmbeddedWebMap();
@@ -662,6 +729,7 @@ public final class LauncherView extends View {
     }
 
     public void syncEmbeddedWebMap() {
+        syncActivityViewMap();
         EmbeddedWebMapHost host = this.embeddedWebMapHost;
         if (host == null) return;
         int vw = getWidth();
@@ -4979,7 +5047,7 @@ public final class LauncherView extends View {
         if (strSnap[32] != null && !strSnap[32].isEmpty()) {
             otaSb.append(strSnap[32]);
         } else {
-            otaSb.append("beta 2");
+            otaSb.append("beta 3");
         }
         boolean hasDsp = (iState[65] == 1 && strSnap[35] != null && !strSnap[35].isEmpty());
         float bh = Math.max(26f, cardH * (hasDsp ? 0.096f : 0.105f));
@@ -5433,7 +5501,41 @@ public final class LauncherView extends View {
             return;
         }
 
-        // 2. Large Tap-Friendly Gallery Pill on General tab header OR GPS App Pill on Display tab header
+        // 2. Large Tap-Friendly Gallery Pill on General tab header OR Map Engine + GPS App Pills on Display tab header
+        if (id == 223 && activeTab == 1) {
+            boolean avMode = (iState[77] == 1);
+            float pillRad = r.height() * 0.5f;
+            applyUnitShader(avMode ? settingsSwatchSelGrad : settingsResetBtnGrad, r);
+            c.drawRoundRect(r, pillRad, pillRad, fillPaint);
+            fillPaint.setShader(null);
+            strokePaint.setShader(null);
+            strokePaint.setColor(avMode ? 0xE65CE0FF : 0x7A64C8FF);
+            strokePaint.setStrokeWidth(Math.max(1.1f, (avMode ? 1.45f : 1.2f) * sc));
+            c.drawRoundRect(r, pillRad, pillRad, strokePaint);
+
+            float pPad = Math.max(9f, r.height() * 0.34f);
+            float dotR = Math.max(3.2f, r.height() * 0.145f);
+            float dotCx = r.left + pPad + dotR;
+            fillPaint.setColor(avMode ? 0xFF5CF2FF : 0xFF68B6E8);
+            c.drawCircle(dotCx, r.centerY(), dotR, fillPaint);
+
+            final String lbl = avMode ? "Map: ActivityView" : "Map: Native 60fps";
+            float txtLeft = dotCx + dotR + Math.max(6f, r.height() * 0.22f);
+            float txtAvail = Math.max(36f, (r.right - pPad * 0.72f) - txtLeft);
+            float gTxtSz = Math.max(9.8f, Math.min(r.height() * 0.44f, 16.5f * sc));
+            textPaint.setTypeface(tfBold);
+            textPaint.setTextSize(gTxtSz);
+            while (gTxtSz > 9.2f && textPaint.measureText(lbl) > txtAvail) {
+                gTxtSz -= 0.35f;
+                textPaint.setTextSize(gTxtSz);
+            }
+            textPaint.setTextAlign(Paint.Align.LEFT);
+            textPaint.setColor(avMode ? 0xFFFFFFFF : 0xFFEAF4FF);
+            CharSequence ell = TextUtils.ellipsize(lbl, textPaint, txtAvail, TextUtils.TruncateAt.END);
+            canvasDrawCenteredText(c, ell.toString(), txtLeft, r.centerY());
+            textPaint.setTypeface(tfRegular);
+            return;
+        }
         if (id == 203 && activeTab == 1) {
             float pillRad = r.height() * 0.5f;
             applyUnitShader(settingsResetBtnGrad, r);

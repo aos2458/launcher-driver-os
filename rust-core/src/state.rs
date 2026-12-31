@@ -100,6 +100,7 @@ pub mod action_kind {
     pub const LAUNCH_MAP_ZOOM: i32 = 31;
     pub const RESET_TRIP_ODOMETER: i32 = 32;
     pub const MAP_CONTROL: i32 = 33;
+    pub const SET_MAP_ENGINE_MODE: i32 = 34;
 }
 
 pub mod ota_status {
@@ -126,9 +127,9 @@ impl Default for OtaState {
         Self {
             status: ota_status::IDLE,
             progress: 0,
-            current_version: "beta 2".to_string(),
+            current_version: "beta 3".to_string(),
             latest_version: String::new(),
-            message: "Beta 2 · Native 60 FPS Map".to_string(),
+            message: "Beta 3 · Hybrid Map (Native + ActivityView)".to_string(),
         }
     }
 }
@@ -378,6 +379,7 @@ pub mod settings_id {
     pub const RIGHT_WIDGET_BT_CALL: i32 = 220;
     pub const RIGHT_WIDGET_GPS_TRIP: i32 = 221;
     pub const RIGHT_WIDGET_MINI_MAP: i32 = 222;
+    pub const TOGGLE_MAP_ENGINE: i32 = 223;
 
     pub const EDIT_HOME_GRID: i32 = 300;
     pub const EDIT_PAGE3_GRID: i32 = 301;
@@ -527,6 +529,10 @@ impl LauncherEngine {
         engine.push_action(
             action_kind::SET_KEEP_BT_AUDIO_BG,
             if engine.config.keep_bt_audio_bg { "1".to_string() } else { "0".to_string() },
+        );
+        engine.push_action(
+            action_kind::SET_MAP_ENGINE_MODE,
+            engine.config.map_engine_mode.clamp(0, 1).to_string(),
         );
         engine.emit_live_wallpaper_state();
         engine
@@ -1808,14 +1814,23 @@ impl LauncherEngine {
                 });
                 y += gal_h_1 + sec_gap_1;
 
-                // Right-aligned GPS / Navigation App Picker Pill beside "// Home Right Widget" (e.g. Google Maps, iGO, Waze, Sygic...)
+                // Right-aligned Map Engine Toggle ("Native" / "ActivityView") + GPS App Picker Pill beside "// Home Right Widget"
                 let map_pill_gap = (h * 0.008).max(3.0);
                 let map_pill_h = (sec_hdr_rw - map_pill_gap).max(24.0).min(sec_hdr_rw - 2.0);
-                let map_pill_w = (c.w * 0.34).clamp(map_pill_h * 4.2, c.w * 0.44);
+                let pill_h_gap = (c.w * 0.011).max(6.0);
+                let map_pill_w = (c.w * 0.285).clamp(map_pill_h * 3.6, c.w * 0.34);
+                let eng_pill_w = (c.w * 0.285).clamp(map_pill_h * 3.6, c.w * 0.34);
                 let map_pill_y = y + ((sec_hdr_rw - map_pill_h - map_pill_gap * 0.5).max(0.0) * 0.5);
+                let map_pill_x = c.right() - map_pill_w;
+                let eng_pill_x = (map_pill_x - pill_h_gap - eng_pill_w).max(c.x + c.w * 0.32);
+                let actual_eng_w = (map_pill_x - pill_h_gap - eng_pill_x).max(64.0);
+                items.push(SettingsHitItem {
+                    id: settings_id::TOGGLE_MAP_ENGINE,
+                    rect: Rect::new(eng_pill_x, map_pill_y, actual_eng_w, map_pill_h),
+                });
                 items.push(SettingsHitItem {
                     id: settings_id::PICK_MAP_APP,
-                    rect: Rect::new(c.right() - map_pill_w, map_pill_y, map_pill_w, map_pill_h),
+                    rect: Rect::new(map_pill_x, map_pill_y, map_pill_w, map_pill_h),
                 });
                 y += sec_hdr_rw;
 
@@ -2477,6 +2492,19 @@ impl LauncherEngine {
                 self.save_config();
                 self.show_toast("Right Widget: Mini Live Map");
             }
+            settings_id::TOGGLE_MAP_ENGINE => {
+                self.config.map_engine_mode = if self.config.map_engine_mode == 0 { 1 } else { 0 };
+                self.save_config();
+                self.push_action(
+                    action_kind::SET_MAP_ENGINE_MODE,
+                    self.config.map_engine_mode.to_string(),
+                );
+                self.show_toast(if self.config.map_engine_mode == 1 {
+                    "Map Engine: ActivityView (Real App · Auto-Fallback)"
+                } else {
+                    "Map Engine: Native 60 FPS Dark Map"
+                });
+            }
             settings_id::PICK_MAP_APP => {
                 self.open_overlay(Overlay::AppPicker(PickerTarget::MapApp));
             }
@@ -2604,6 +2632,7 @@ impl LauncherEngine {
                 self.config.live_wp_fps = 0;
                 self.config.live_wp_res = 0;
                 self.config.right_widget_mode = 0;
+                self.config.map_engine_mode = 0;
                 self.config.trip_distance_m = 0.0;
                 self.live_wp_trim_fallback = false;
                 self.config.use_24h = true;
@@ -2626,6 +2655,7 @@ impl LauncherEngine {
                 self.emit_apply_eq();
                 self.push_action(action_kind::SET_AUTO_OTA, "1".to_string());
                 self.push_action(action_kind::SET_KEEP_BT_AUDIO_BG, "1".to_string());
+                self.push_action(action_kind::SET_MAP_ENGINE_MODE, "0".to_string());
                 self.push_action(action_kind::RESET_TRIP_ODOMETER, String::new());
                 self.emit_live_wallpaper_state();
                 if self.local_device_telemetry {

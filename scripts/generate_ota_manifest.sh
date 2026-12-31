@@ -3,14 +3,14 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${OTA_REPO_SLUG:-aos2458/launcher-driver-os}"
-RELEASE_TAG="${OTA_RELEASE_TAG:-beta-2}"
-LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-beta2-android7.1+.apk}"
-STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-beta2-android7.1+.apk}"
+RELEASE_TAG="${OTA_RELEASE_TAG:-beta-3}"
+LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-beta3-android7.1+.apk}"
+STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-beta3-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta 2 (Car Stereo Edition): Native 60 FPS Interactive Dark Map (1-finger pan + fling, 2-finger pinch zoom, Heading-Up/North-Up, zero WebView RAM, zero white screen, zero auto-bounce) + universal GPS app switcher (Google Maps, iGO, Waze, Sygic, Longdo, NOSTRA)}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta 2 (Standard Edition): Native 60 FPS Interactive Dark Map (1-finger pan + fling, 2-finger pinch zoom, Heading-Up/North-Up, zero WebView RAM, zero white screen, zero auto-bounce) + universal GPS app switcher (Google Maps, iGO, Waze, Sygic, Longdo, NOSTRA)}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta 3 (Car Stereo Edition): Hybrid Map Engine — Native 60 FPS Dark Map + Built-in Search & OSRM Routing (default) + optional ActivityView Beta real-app embed (Google Maps / iGO / Waze / Sygic inside Mini Map & Page 3 on unlocked OEM Android 9-11 ROMs) with automatic zero-crash fallback}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta 3 (Standard Edition): Hybrid Map Engine — Native 60 FPS Dark Map + Built-in Search & OSRM Routing (default) + optional ActivityView Beta real-app embed with automatic zero-crash fallback}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-v1.3.H16: อ่านแบตตรงจาก BatteryManager.BATTERY_PROPERTY_CAPACITY 1:1 กับแถบสถานะมือถือ + ส่งข้อมูลไวขึ้น (150ms debounce / 12s keepalive) เพื่อแสดงแบต Realtime บนจอติดรถ}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"
