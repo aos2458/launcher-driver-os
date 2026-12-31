@@ -2841,7 +2841,7 @@ mod tests {
         assert!(!engine.config.live_wp_enabled);
         assert_eq!(engine.config.live_wp_source, 1);
         assert_eq!(engine.config.live_wp_res, 0);
-        assert_eq!(engine.ota.current_version, "beta gmap 9");
+        assert_eq!(engine.ota.current_version, "beta gmap 10");
 
         // Low-RAM profile (<= 1200MB) defaults auto FPS to 30
         engine.update_live_wallpaper_hardware(true, "Low-RAM (1.0GB) | Max HW: 1080p".to_string(), false, false);
@@ -3403,7 +3403,7 @@ mod tests {
         engine.resize(1280.0, 720.0, 1.5);
 
         assert_eq!(engine.config.map_engine_mode, 0);
-        assert_eq!(engine.ota.current_version, "beta gmap 9");
+        assert_eq!(engine.ota.current_version, "beta gmap 10");
 
         // Display tab (Tab 1) is clean: NO legacy ActivityView toggle (223) and Map/GPS moved to Tab 3
         engine.open_overlay(state::Overlay::Settings);

@@ -160,6 +160,7 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             }
         });
         launcherView.setTrafficIncidentManager(trafficIncidentManager, this::openTrafficReportDialog);
+        launcherView.setExternalMapLauncher(this::openExternalMapWithActiveRoute);
 
         recentAppsOverlay = new RecentAppsOverlay(this, systemBridge, new RecentAppsOverlay.HostCallback() {
             @Override
@@ -975,7 +976,21 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
                         launcherView.kickAnimation();
                         launcherView.invalidate();
                     }
-                });
+                },
+                this::openExternalMapWithActiveRoute);
+    }
+
+    private void openExternalMapWithActiveRoute() {
+        if (isFinishing() || isDestroyed() || systemBridge == null) return;
+        String mapPkg = (launcherView != null) ? launcherView.getConfiguredMapPackage() : "";
+        final NativeRouteManager.ActiveRoute activeRt = (nativeRouteManager != null)
+                ? nativeRouteManager.getActiveRoute() : null;
+        if (activeRt != null) {
+            systemBridge.launchMapAppWithDestination(
+                    this, mapPkg, null, activeRt.destLat, activeRt.destLon, activeRt.destName);
+        } else {
+            systemBridge.launchMapApp(mapPkg);
+        }
     }
 
     private void dismissMapSearchDialog() {

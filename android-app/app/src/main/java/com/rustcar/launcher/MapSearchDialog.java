@@ -58,6 +58,16 @@ public final class MapSearchDialog {
             final double carLat,
             final double carLon,
             final DestinationSelectedListener listener) {
+        return show(activity, routeManager, carLat, carLon, listener, null);
+    }
+
+    public static Dialog show(
+            final Activity activity,
+            final NativeRouteManager routeManager,
+            final double carLat,
+            final double carLon,
+            final DestinationSelectedListener listener,
+            final Runnable onOpenExternalMap) {
         if (activity == null || activity.isFinishing() || routeManager == null) return null;
 
         final float d = Math.max(1f, activity.getResources().getDisplayMetrics().density);
@@ -75,14 +85,35 @@ public final class MapSearchDialog {
         panelBg.setStroke(Math.max(1, Math.round(1.35f * d)), 0x6252C4FF);
         root.setBackground(panelBg);
 
-        // Signature Driver-OS Header Title ("// ค้นหาปลายทาง")
+        // Signature Driver-OS Header Row ("// ค้นหาปลายทาง" + 1-tap external Google Maps / GPS handoff)
+        LinearLayout hdrRow = new LinearLayout(activity);
+        hdrRow.setOrientation(LinearLayout.HORIZONTAL);
+        hdrRow.setGravity(Gravity.CENTER_VERTICAL);
+        hdrRow.setPadding(Math.round(2f * d), 0, 0, Math.round(9f * d));
+
         TextView hdrTitle = new TextView(activity);
         hdrTitle.setText("// ค้นหาปลายทาง · Google Maps");
         hdrTitle.setTextColor(0xFFF4F9FF);
         hdrTitle.setTypeface(Typeface.create("sans-serif", Typeface.BOLD_ITALIC));
         hdrTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
-        hdrTitle.setPadding(Math.round(2f * d), 0, 0, Math.round(9f * d));
-        root.addView(hdrTitle, new LinearLayout.LayoutParams(
+        hdrTitle.setSingleLine(true);
+        hdrTitle.setEllipsize(TextUtils.TruncateAt.END);
+        hdrRow.addView(hdrTitle, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView extMapBtn = null;
+        if (onOpenExternalMap != null) {
+            extMapBtn = makePillButton(activity, "เปิดแอพ Maps ↗", 0xFF10253E, 0x8852C4FF, d);
+            extMapBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            extMapBtn.setTextColor(0xFF96E3FF);
+            extMapBtn.setPadding(Math.round(12f * d), Math.round(6f * d), Math.round(12f * d), Math.round(6f * d));
+            LinearLayout.LayoutParams empLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            empLp.leftMargin = Math.round(8f * d);
+            hdrRow.addView(extMapBtn, empLp);
+        }
+
+        root.addView(hdrRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // Top Search Bar Row
@@ -216,6 +247,13 @@ public final class MapSearchDialog {
             hideKeyboard(activity, input);
             dlg.dismiss();
         });
+        if (extMapBtn != null && onOpenExternalMap != null) {
+            extMapBtn.setOnClickListener(v -> {
+                hideKeyboard(activity, input);
+                dlg.dismiss();
+                onOpenExternalMap.run();
+            });
+        }
         input.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
                 hideKeyboard(activity, input);

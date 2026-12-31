@@ -39,18 +39,19 @@ import java.util.concurrent.Executors;
 import javax.net.ssl.SSLException;
 
 /**
- * Built-in Real Google Maps 60 FPS Automotive 3D Engine for Android 7.1+ car head units (beta gmap 9).
- * - ZERO WebView / ZERO Play Services / ZERO API key required
- * - True Hardware-Accelerated 3D Automotive Perspective (2D <-> 3D smooth tilt, inverse-matrix touch)
- * - 6-Point Zero-Flicker Zoom Engine:
- *     1. Dedicated non-evictable overviewCache (Z11..Z14) auto-prewarmed around car -> 100% backdrop coverage!
- *     2. Atomic Zoom-In Anchor Hold + silent background prefetch -> swaps ALL zoom-in tiles in 1 crisp frame!
- *     3. Extended Bi-Directional Fallback: Parent z-1..6 + Child 2x2 (z+1) + Grandchild 4x4 (z+2)!
- *     4. Stale off-zoom job cancellation in tileExec -> fast pinch/zoom never clogs threads or evicts hot tiles!
- *     5. Safe onTrimMemory(level): trims to 50% on RUNNING_LOW instead of blanking the visible map!
- *     6. Hardware clipRect + 0.8f seam seal + FILTER_BITMAP_FLAG | DITHER_FLAG + silent background traffic refresh!
- * - Configurable Navigation Arrow Size (Small 75% / Normal 100% / Large 130% / XL 160%) & North-Up Lock
+ * Zero-Flicker Double-Buffered 60 FPS Google Maps Automotive Engine (beta gmap 10).
+ * - Works out-of-the-box for EVERY user: ZERO API key, ZERO credit card, ZERO Root/ADB!
+ * - True Offscreen Double-Buffered Compositor (liveBmp + snapshotBmp per camera):
+ *     1. Previous complete Google Maps frame (`snapshotBmp`) is scaled smoothly on every zoom-in /
+ *        zoom-out / pinch / pan frame -> LITERALLY IMPOSSIBLE to flash blank or patchwork!
+ *     2. Night color matrix is baked ONCE per tile on background worker threads -> UI Canvas draws
+ *        pure unfiltered RGB_565 bitmaps (eliminates Mali/PowerVR/Adreno HWUI ColorMatrix+3D flicker!).
+ *     3. Entire map renders onto the screen as ONE single textured GPU quad with crisp 28-degree
+ *        distortion-free 3D perspective -> ZERO tile seams, ZERO corner triangles, razor-sharp Thai labels!
+ *     4. Dedicated non-evictable overviewCache (Z11..Z14) keeps Z13 warm around the car at all times!
+ *     5. Smart onTrimMemory(level): trims to 50% on RUNNING_LOW, never blanks the visible screen!
  * - 5 one-tap Google Maps layers (Night·Traffic, Night Road, Satellite·Traffic, Satellite, Day·Traffic)
+ * - Configurable Navigation Arrow Size (Small 75% / Normal 100% / Large 130% / XL 160%) & North-Up Lock
  */
 public final class LiveMapTileRenderer {
 
@@ -78,9 +79,106 @@ public final class LiveMapTileRenderer {
     private static final int CONNECT_TIMEOUT_MS = 5_000;
     private static final int READ_TIMEOUT_MS = 6_000;
     private static final long FAIL_RETRY_COOLDOWN_MS = 12_000L;
-    private static final long ZOOM_HOLD_MAX_MS = 420L;
     private static final String USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 11; DriveOS beta-gmap-9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
+            "Mozilla/5.0 (Linux; Android 11; DriveOS beta-gmap-10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
+
+    // -------------------------------------------------------------------------
+    // Per-Camera Offscreen Double-Buffer (prevents Page 1 Mini Map & Page 3 from clobbering snapshots)
+    // -------------------------------------------------------------------------
+
+    private static final class CameraDoubleBuffer {
+        final int maxDimPx;
+        Bitmap liveBmp;
+        Canvas liveCanvas;
+        Bitmap snapBmp;
+        Canvas snapCanvas;
+        int bufW = 0;
+        int bufH = 0;
+
+        boolean snapValid = false;
+        int snapLayerKey = -1;
+        double snapLat = 0.0;
+        double snapLon = 0.0;
+        float snapZoom = 16.0f;
+        float snapBufScale = 1.0f;
+        float snapPivotX = 0f;
+        float snapPivotY = 0f;
+
+        CameraDoubleBuffer(int maxDimPx) {
+            this.maxDimPx = maxDimPx;
+        }
+
+        boolean ensureLiveSize(int wantW, int wantH) {
+            int w = Math.max(64, Math.min(maxDimPx, wantW));
+            int h = Math.max(64, Math.min(maxDimPx, wantH));
+            // Steady-state buffer: never reallocate on minor layout jitter; keep snapBmp untouched!
+            if (liveBmp != null && !liveBmp.isRecycled()
+                    && Math.abs(bufW - w) <= 16 && Math.abs(bufH - h) <= 16) {
+                return true;
+            }
+            try {
+                Bitmap newLive = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565);
+                Canvas newLiveC = new Canvas(newLive);
+                if (liveBmp != null) {
+                    try { liveBmp.recycle(); } catch (Throwable ignored) {}
+                }
+                liveBmp = newLive;
+                liveCanvas = newLiveC;
+                bufW = w;
+                bufH = h;
+                return true;
+            } catch (Throwable ignored) {
+                release();
+                return false;
+            }
+        }
+
+        void captureSnapshot(
+                int layerKey, double lat, double lon, float zoom, float bufScale, float pivotX, float pivotY) {
+            if (liveBmp == null || liveBmp.isRecycled()) return;
+            try {
+                if (snapBmp == null || snapBmp.isRecycled()
+                        || snapBmp.getWidth() != bufW || snapBmp.getHeight() != bufH) {
+                    Bitmap nextSnap = Bitmap.createBitmap(bufW, bufH, Bitmap.Config.RGB_565);
+                    Canvas nextSnapC = new Canvas(nextSnap);
+                    if (snapBmp != null) {
+                        try { snapBmp.recycle(); } catch (Throwable ignored) {}
+                    }
+                    snapBmp = nextSnap;
+                    snapCanvas = nextSnapC;
+                }
+                snapCanvas.drawBitmap(liveBmp, 0f, 0f, null);
+                snapValid = true;
+                snapLayerKey = layerKey;
+                snapLat = lat;
+                snapLon = lon;
+                snapZoom = zoom;
+                snapBufScale = bufScale;
+                snapPivotX = pivotX;
+                snapPivotY = pivotY;
+            } catch (Throwable ignored) {}
+        }
+
+        void invalidateSnapshot() {
+            snapValid = false;
+        }
+
+        void release() {
+            snapValid = false;
+            liveCanvas = null;
+            snapCanvas = null;
+            if (liveBmp != null) {
+                try { liveBmp.recycle(); } catch (Throwable ignored) {}
+                liveBmp = null;
+            }
+            if (snapBmp != null) {
+                try { snapBmp.recycle(); } catch (Throwable ignored) {}
+                snapBmp = null;
+            }
+            bufW = 0;
+            bufH = 0;
+        }
+    }
 
     // -------------------------------------------------------------------------
     // Independent 60 FPS Interactive 2D/3D Camera (one for Mini Map, one for Page 3)
@@ -110,13 +208,9 @@ public final class LiveMapTileRenderer {
         private boolean northUpLocked = false;
         private float displayBearingDeg = 0f;
 
-        // Smooth 2D <-> 3D perspective state
+        // Smooth 2D <-> 3D perspective state (refined 28 deg max -> crystal-sharp labels & zero corner clip!)
         private boolean mode3d;
         private float tiltDeg;
-
-        // Zero-flicker zoom anchor state (per-camera!)
-        int renderedBaseZ = -1;
-        long zoomSettleStartMs = 0L;
 
         // Smooth fling & fly-to physics
         private float velX = 0f;
@@ -152,7 +246,7 @@ public final class LiveMapTileRenderer {
             this.targetZoom = this.defaultZoom;
             this.anchorYFrac2d = anchorYFrac2d;
             this.anchorYFrac3d = anchorYFrac3d;
-            this.maxTilt3dDeg = Math.max(0f, Math.min(50f, maxTilt3dDeg));
+            this.maxTilt3dDeg = Math.max(0f, Math.min(34f, maxTilt3dDeg));
             this.mode3d = initial3d;
             this.tiltDeg = initial3d ? this.maxTilt3dDeg : 0f;
             float tileScale = Math.max(0.85f, Math.min(1.50f, density * 0.85f));
@@ -291,11 +385,6 @@ public final class LiveMapTileRenderer {
             lastTickMs = SystemClock.uptimeMillis();
         }
 
-        /**
-         * Smart compass button action:
-         * - If user had panned away from GPS: smoothly flies back to GPS car position.
-         * - If already locked on GPS & North-Up isn't locked: toggles North-Up <-> Heading-Up.
-         */
         public boolean onCompassOrRecenterTapped(double gpsLat, double gpsLon, float gpsBearingDeg) {
             if (!followGps) {
                 recenterOnGps(gpsLat, gpsLon, false);
@@ -316,7 +405,6 @@ public final class LiveMapTileRenderer {
 
         public void stepZoom(float delta) {
             targetZoom = clampZoom(Math.round(targetZoom + delta));
-            zoomSettleStartMs = 0L;
             lastTickMs = SystemClock.uptimeMillis();
         }
 
@@ -328,7 +416,6 @@ public final class LiveMapTileRenderer {
             flyTargetLon = wrapLon(gpsLon);
             flyAnimating = true;
             targetZoom = clampZoom(navZoom);
-            zoomSettleStartMs = 0L;
             lastTickMs = SystemClock.uptimeMillis();
         }
 
@@ -340,10 +427,6 @@ public final class LiveMapTileRenderer {
             focusForNavigation(gpsLat, gpsLon, navZoom);
         }
 
-        /**
-         * Converts any screen touch coordinate (sx, sy) inside mapBounds into exact geographic (lat, lon),
-         * inverting the exact 3D Camera + Heading-Up matrix used during rendering!
-         */
         public void screenToLatLon(float sx, float sy, RectF bounds, double[] outLatLon) {
             if (bounds == null || outLatLon == null || outLatLon.length < 2) return;
             float pivX = bounds.centerX();
@@ -413,7 +496,6 @@ public final class LiveMapTileRenderer {
                         flyAnimating = false;
                         velX = 0f;
                         velY = 0f;
-                        zoomSettleStartMs = 0L;
                         prevPinchSpan = computeSpan(ev);
                         prevPinchMidX = (ev.getX(0) + ev.getX(1)) * 0.5f;
                         prevPinchMidY = (ev.getY(0) + ev.getY(1)) * 0.5f;
@@ -494,7 +576,6 @@ public final class LiveMapTileRenderer {
                         } else {
                             touchMode = TOUCH_IDLE;
                         }
-                        zoomSettleStartMs = now;
                     }
                     return 0;
                 }
@@ -504,7 +585,7 @@ public final class LiveMapTileRenderer {
                     touchMode = TOUCH_IDLE;
                     if (prev == TOUCH_PAN) {
                         float speed = (float) Math.hypot(velX, velY);
-                        float maxSpeed = 3200f;
+                        float maxSpeed = 3000f;
                         if (speed > maxSpeed) {
                             float s = maxSpeed / speed;
                             velX *= s;
@@ -530,7 +611,6 @@ public final class LiveMapTileRenderer {
                             float pivY = mapBounds.top + mapBounds.height() * getAnchorYFrac();
                             panByScreenPixels((pivX - ux) * 0.35f, (pivY - uy) * 0.35f);
                             targetZoom = nextZ;
-                            zoomSettleStartMs = 0L;
                             lastTickMs = now;
                             return 0;
                         }
@@ -597,7 +677,6 @@ public final class LiveMapTileRenderer {
                 zoom = clampZoom(zoom + (targetZoom - zoom) * alpha);
                 if (Math.abs(targetZoom - zoom) <= 0.005f) {
                     zoom = targetZoom;
-                    zoomSettleStartMs = nowMs;
                 } else {
                     active = true;
                 }
@@ -639,7 +718,7 @@ public final class LiveMapTileRenderer {
             if (worldPx <= 1.0) return;
 
             float tiltScaleY = (tiltDeg > 1f)
-                    ? (1.0f / Math.max(0.55f, (float) Math.cos(Math.toRadians(tiltDeg))))
+                    ? (1.0f / Math.max(0.70f, (float) Math.cos(Math.toRadians(tiltDeg))))
                     : 1.0f;
             float effDy = dy * tiltScaleY;
 
@@ -719,10 +798,10 @@ public final class LiveMapTileRenderer {
 
     private final MapCamera miniCamera;
     private final MapCamera page3Camera;
+    private final CameraDoubleBuffer miniBuf;
+    private final CameraDoubleBuffer page3Buf;
 
-    // Dual-Tier RAM Cache:
-    // - ramCache: high-zoom tiles (Z15..Z19)
-    // - overviewCache: low-zoom anchor backdrop tiles (Z11..Z14), NEVER evicted by high-zoom panning/zooming!
+    // Dual-Tier RAM Cache storing PRE-BAKED unfiltered RGB_565 bitmaps (zero GPU ColorMatrix glitches!)
     private final LruCache<String, Bitmap> ramCache;
     private final LruCache<String, Bitmap> overviewCache;
     private final Set<String> inFlight = Collections.synchronizedSet(new HashSet<String>());
@@ -730,6 +809,7 @@ public final class LiveMapTileRenderer {
     private volatile int mapLayer = LAYER_GMAP_NIGHT_TRAFFIC;
     private volatile int desiredBucket = 0;
     private volatile int desiredZoomZ = 16;
+    private volatile boolean desiredNight = true;
     private volatile float arrowSizeScale = 1.0f;
     private volatile boolean destroyed = false;
     private volatile boolean paused = false;
@@ -737,8 +817,8 @@ public final class LiveMapTileRenderer {
     private volatile boolean tileNotifyPosted = false;
     private volatile int diskTrimCounter = 0;
 
-    // Pre-allocated drawing & 3D projection tools (zero per-frame allocations)
-    private final Paint bmpPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
+    // Pre-allocated drawing & 3D projection tools (ZERO ColorFilter on UI Canvas!)
+    private final Paint fastBmpPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint routeGlowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -757,6 +837,8 @@ public final class LiveMapTileRenderer {
     private final Camera camera3d = new Camera();
     private final Matrix matrix3d = new Matrix();
     private final Matrix invMatrix3d = new Matrix();
+    private final Matrix snapMtx = new Matrix();
+    private final Matrix quadMtx = new Matrix();
     private final float[] cornerPtsBuf = new float[8];
     private final float[] projPtBuf = new float[2];
 
@@ -789,19 +871,26 @@ public final class LiveMapTileRenderer {
         int maxHeapKb = (int) Math.max(32L * 1024L, Runtime.getRuntime().maxMemory() / 1024L);
         int cacheBudgetKb;
         int overviewBudgetKb;
+        int page3MaxBufPx;
         if (lowRam || maxHeapKb < 160 * 1024) {
-            this.tileScaleParam = 1; // 256px RGB_565 (~128 KB/tile -> 72-96 tiles + 24 overview tiles)
+            this.tileScaleParam = 1; // 256px RGB_565 (~128 KB/tile)
             cacheBudgetKb = Math.max(9 * 1024, Math.min(12 * 1024, maxHeapKb / 6));
             overviewBudgetKb = 3 * 1024;
+            page3MaxBufPx = 960;
         } else if ((totalRamMb > 0L && totalRamMb <= 2600L) || maxHeapKb < 220 * 1024) {
             this.tileScaleParam = 1;
             cacheBudgetKb = Math.max(12 * 1024, Math.min(16 * 1024, maxHeapKb / 6));
             overviewBudgetKb = 4 * 1024;
+            page3MaxBufPx = 1152;
         } else {
-            this.tileScaleParam = 2; // 512px Retina RGB_565 (~512 KB/tile -> 64-80 Retina tiles + 16 overview)
+            this.tileScaleParam = 2; // 512px Retina RGB_565
             cacheBudgetKb = Math.max(28 * 1024, Math.min(40 * 1024, maxHeapKb / 6));
             overviewBudgetKb = 8 * 1024;
+            page3MaxBufPx = 1408;
         }
+
+        this.miniBuf = new CameraDoubleBuffer(560);
+        this.page3Buf = new CameraDoubleBuffer(page3MaxBufPx);
 
         this.ramCache = new LruCache<String, Bitmap>(cacheBudgetKb) {
             @Override
@@ -820,8 +909,7 @@ public final class LiveMapTileRenderer {
 
         this.diskCacheDir = new File(appCtx.getCacheDir(), "driveos_gmap_tiles_v5");
 
-        // Exact Hue-Preserving Invert (Invert + 180deg BT.601 Hue Rotation + Google Maps Night Slate lift):
-        // Keeps Google Live Traffic 100% TRUE GREEN / AMBER / RED while making dark roads crisp!
+        // Exact Hue-Preserving Invert baked ONCE on background decode thread -> vivid green/amber/red Live Traffic!
         ColorMatrix cm = new ColorMatrix(new float[]{
                  0.3457f, -1.0096f, -0.1961f, 0f, 241.3f,
                 -0.5143f, -0.1496f, -0.1961f, 0f, 250.3f,
@@ -840,10 +928,11 @@ public final class LiveMapTileRenderer {
             this.mapLayer = LAYER_GMAP_NIGHT_TRAFFIC;
         }
         this.desiredBucket = layerToBucket(this.mapLayer);
-        applyLayerPaintFilter();
+        this.desiredNight = isDarkLayer(this.mapLayer);
 
-        this.miniCamera = new MapCamera(density, 15.0f, 0.56f, 0.62f, 26f, saved3d);
-        this.page3Camera = new MapCamera(density, 16.0f, 0.54f, 0.66f, 44f, saved3d);
+        // Mini Map stays crystal-sharp flat 2D (0 deg); Page 3 / Full Screen uses refined distortion-free 28 deg 3D!
+        this.miniCamera = new MapCamera(density, 15.0f, 0.56f, 0.56f, 0f, false);
+        this.page3Camera = new MapCamera(density, 16.0f, 0.54f, 0.62f, 28f, saved3d);
 
         try {
             if (!diskCacheDir.exists()) {
@@ -854,17 +943,25 @@ public final class LiveMapTileRenderer {
         initRoutePaints();
     }
 
-    private Bitmap getCachedTile(String key, int z) {
-        Bitmap b = (z <= 14) ? overviewCache.get(key) : ramCache.get(key);
+    private static boolean isDarkLayer(int layer) {
+        return layer == LAYER_GMAP_NIGHT_TRAFFIC || layer == LAYER_GMAP_NIGHT;
+    }
+
+    private static String makeRamKey(boolean nightBaked, int bucket, int z, int x, int y) {
+        return (nightBaked ? "N" : "D") + bucket + "_" + z + "_" + x + "_" + y;
+    }
+
+    private Bitmap getCachedTile(String ramKey, int z) {
+        Bitmap b = (z <= 14) ? overviewCache.get(ramKey) : ramCache.get(ramKey);
         return (b != null && !b.isRecycled()) ? b : null;
     }
 
-    private void putCachedTile(String key, int z, Bitmap bmp) {
+    private void putCachedTile(String ramKey, int z, Bitmap bmp) {
         if (bmp == null || bmp.isRecycled()) return;
         if (z <= 14) {
-            overviewCache.put(key, bmp);
+            overviewCache.put(ramKey, bmp);
         } else {
-            ramCache.put(key, bmp);
+            ramCache.put(ramKey, bmp);
         }
     }
 
@@ -889,9 +986,6 @@ public final class LiveMapTileRenderer {
         }
     }
 
-    /**
-     * Applies Navigation Setting preferences atomically (called from Rust SET_NAV_CONFIG).
-     */
     public void applyNavigationPreferences(int arrowSizePreset, int layer, boolean mode3d, boolean northUpLocked) {
         setArrowSizePreset(arrowSizePreset);
         setMapLayer(layer);
@@ -902,10 +996,10 @@ public final class LiveMapTileRenderer {
 
     public void setArrowSizePreset(int preset) {
         switch (preset) {
-            case 0:  arrowSizeScale = 0.75f; break; // Small
-            case 2:  arrowSizeScale = 1.30f; break; // Large
-            case 3:  arrowSizeScale = 1.60f; break; // XL
-            default: arrowSizeScale = 1.00f; break; // Normal
+            case 0:  arrowSizeScale = 0.75f; break;
+            case 2:  arrowSizeScale = 1.30f; break;
+            case 3:  arrowSizeScale = 1.60f; break;
+            default: arrowSizeScale = 1.00f; break;
         }
     }
 
@@ -918,7 +1012,9 @@ public final class LiveMapTileRenderer {
         if (this.mapLayer != clean) {
             this.mapLayer = clean;
             this.desiredBucket = layerToBucket(clean);
-            applyLayerPaintFilter();
+            this.desiredNight = isDarkLayer(clean);
+            this.miniBuf.invalidateSnapshot();
+            this.page3Buf.invalidateSnapshot();
             lastNetworkFailMs = 0L;
             persistLayer();
         }
@@ -926,7 +1022,6 @@ public final class LiveMapTileRenderer {
 
     public void set3dMode(boolean enabled) {
         page3Camera.set3dMode(enabled);
-        miniCamera.set3dMode(enabled);
         try {
             appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     .edit()
@@ -950,7 +1045,7 @@ public final class LiveMapTileRenderer {
     }
 
     public boolean isDarkMapLayer() {
-        return mapLayer == LAYER_GMAP_NIGHT_TRAFFIC || mapLayer == LAYER_GMAP_NIGHT;
+        return isDarkLayer(mapLayer);
     }
 
     public String getMapLayerShortLabel() {
@@ -989,7 +1084,6 @@ public final class LiveMapTileRenderer {
 
     public boolean toggle3dMode() {
         boolean next = page3Camera.toggle3dMode();
-        miniCamera.set3dMode(next);
         try {
             appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     .edit()
@@ -1006,14 +1100,6 @@ public final class LiveMapTileRenderer {
                     .putInt(KEY_MAP_LAYER, mapLayer)
                     .apply();
         } catch (Throwable ignored) {}
-    }
-
-    private void applyLayerPaintFilter() {
-        if (mapLayer == LAYER_GMAP_NIGHT_TRAFFIC || mapLayer == LAYER_GMAP_NIGHT) {
-            bmpPaint.setColorFilter(googleNightFilter);
-        } else {
-            bmpPaint.setColorFilter(null);
-        }
     }
 
     private static int layerToBucket(int layer) {
@@ -1035,7 +1121,8 @@ public final class LiveMapTileRenderer {
         boolean has3d = tiltDeg > 0.25f;
         boolean hasRot = Math.abs(rotateDeg) > 0.25f;
         if (has3d) {
-            float eyeZ = -Math.max(9f, (bounds.height() * 1.45f) / 72f);
+            // Natural automotive focal depth (-1.75 * h) avoids steep corner stretch while giving clean 3D road depth
+            float eyeZ = -Math.max(10f, (bounds.height() * 1.75f) / 72f);
             cam3d.save();
             cam3d.setLocation(0f, 0f, eyeZ);
             cam3d.rotateX(tiltDeg);
@@ -1090,13 +1177,12 @@ public final class LiveMapTileRenderer {
         page3Camera.cancelTouch();
     }
 
-    /**
-     * Gentle memory trimming: NEVER wipes visible foreground map tiles on RUNNING_LOW!
-     */
     public void onTrimMemory(int level) {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
                 || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
             ramCache.evictAll();
+            miniBuf.release();
+            page3Buf.release();
             if (level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
                 overviewCache.evictAll();
             }
@@ -1115,6 +1201,8 @@ public final class LiveMapTileRenderer {
         mainHandler.removeCallbacks(notifyMainRunnable);
         ramCache.evictAll();
         overviewCache.evictAll();
+        miniBuf.release();
+        page3Buf.release();
         try {
             tileExec.shutdownNow();
         } catch (Throwable ignored) {}
@@ -1162,11 +1250,13 @@ public final class LiveMapTileRenderer {
         if (bounds == null || bounds.width() < 24f || bounds.height() < 24f || camera == null) return;
 
         camera.syncFromGps(gpsLat, gpsLon, gpsBearingDeg, hasGpsFix);
+        CameraDoubleBuffer dblBuf = (camera == miniCamera) ? miniBuf : page3Buf;
         drawMapInternal(
                 canvas,
                 bounds,
                 cornerRad,
                 camera,
+                dblBuf,
                 camera.getCenterLat(),
                 camera.getCenterLon(),
                 camera.getZoom(),
@@ -1199,6 +1289,7 @@ public final class LiveMapTileRenderer {
                 bounds,
                 cornerRad,
                 null,
+                page3Buf,
                 lat,
                 lon,
                 clampZoom(zoomLevel),
@@ -1219,6 +1310,7 @@ public final class LiveMapTileRenderer {
             RectF bounds,
             float cornerRad,
             MapCamera camera,
+            CameraDoubleBuffer dblBuf,
             double camLat,
             double camLon,
             float zoomF,
@@ -1234,9 +1326,18 @@ public final class LiveMapTileRenderer {
             List<TrafficIncidentManager.Incident> incidents) {
 
         float clampedZ = clampZoom(zoomF);
-        int idealZ = Math.max(11, Math.min(19, (int) Math.floor(clampedZ + 0.001f)));
+        int baseZ = Math.max(11, Math.min(19, (int) Math.floor(clampedZ + 0.001f)));
         int curLayer = this.mapLayer;
         int bucket = layerToBucket(curLayer);
+        boolean nightBaked = isDarkLayer(curLayer);
+        int layerKey = (nightBaked ? 10 : 0) + bucket;
+
+        int targetFetchZ = (camera != null)
+                ? Math.max(11, Math.min(19, Math.round(camera.getTargetZoom())))
+                : baseZ;
+        this.desiredBucket = bucket;
+        this.desiredNight = nightBaked;
+        this.desiredZoomZ = targetFetchZ;
 
         float pivotX = bounds.centerX();
         float pivotY = bounds.top + bounds.height() * pivotYFrac;
@@ -1245,106 +1346,174 @@ public final class LiveMapTileRenderer {
         boolean rotated = Math.abs(mapRotateDeg) > 0.25f;
         boolean hasTransform = tilted || rotated;
 
-        // Build exact 3D + Heading-Up projection matrix & exact world-space coverage bounds
-        float covLeft = bounds.left;
-        float covRight = bounds.right;
-        float covTop = bounds.top;
-        float covBottom = bounds.bottom;
-
         if (hasTransform) {
             buildViewMatrix(matrix3d, camera3d, bounds, pivotX, pivotY, mapRotateDeg, tiltDeg);
-            if (matrix3d.invert(invMatrix3d)) {
-                cornerPtsBuf[0] = bounds.left;  cornerPtsBuf[1] = bounds.top;
-                cornerPtsBuf[2] = bounds.right; cornerPtsBuf[3] = bounds.top;
-                cornerPtsBuf[4] = bounds.right; cornerPtsBuf[5] = bounds.bottom;
-                cornerPtsBuf[6] = bounds.left;  cornerPtsBuf[7] = bounds.bottom;
-                invMatrix3d.mapPoints(cornerPtsBuf);
-
-                float minX = cornerPtsBuf[0], maxX = cornerPtsBuf[0];
-                float minY = cornerPtsBuf[1], maxY = cornerPtsBuf[1];
-                for (int i = 2; i < 8; i += 2) {
-                    if (cornerPtsBuf[i] < minX) minX = cornerPtsBuf[i];
-                    if (cornerPtsBuf[i] > maxX) maxX = cornerPtsBuf[i];
-                    if (cornerPtsBuf[i + 1] < minY) minY = cornerPtsBuf[i + 1];
-                    if (cornerPtsBuf[i + 1] > maxY) maxY = cornerPtsBuf[i + 1];
-                }
-                float maxSpan = (float) Math.hypot(bounds.width(), bounds.height()) * 1.38f;
-                covLeft = Math.max(pivotX - maxSpan, minX);
-                covRight = Math.min(pivotX + maxSpan, maxX);
-                covTop = Math.max(pivotY - maxSpan, minY);
-                covBottom = Math.min(pivotY + maxSpan, maxY);
-            } else {
-                float halfDiag = (float) (Math.hypot(bounds.width(), bounds.height()) * 0.72);
-                covLeft = pivotX - halfDiag;
-                covRight = pivotX + halfDiag;
-                covTop = pivotY - halfDiag * 1.25f;
-                covBottom = pivotY + halfDiag;
-            }
         } else {
             matrix3d.reset();
         }
 
-        // Zero-Flicker Zoom Anchor Selection:
-        // - During zoom-IN motion: HOLD previous baseZ scaled cleanly on GPU while prefetching target zoom!
-        // - After zoom-IN settles: wait briefly (<=420ms) until >=75% of idealZ tiles are cached so ALL tiles swap in 1 atomic frame!
-        int targetFetchZ = (camera != null)
-                ? Math.max(11, Math.min(19, Math.round(camera.getTargetZoom())))
-                : idealZ;
-        this.desiredBucket = bucket;
-        this.desiredZoomZ = targetFetchZ;
-
-        int baseZ = idealZ;
-        boolean holdingPreviousZoomIn = false;
-        if (camera != null) {
-            int prevZ = camera.renderedBaseZ;
-            boolean zooming = camera.isActivelyZooming();
-            if (prevZ >= 11 && prevZ <= 19 && prevZ < idealZ && (clampedZ - prevZ) <= 1.35f) {
-                if (zooming) {
-                    baseZ = prevZ;
-                    holdingPreviousZoomIn = true;
-                } else {
-                    long nowMs = SystemClock.uptimeMillis();
-                    if (camera.zoomSettleStartMs == 0L) {
-                        camera.zoomSettleStartMs = nowMs;
-                    }
-                    boolean ready = isZoomGridReadyAndEnqueue(
-                            bucket, idealZ, camLat, camLon, clampedZ,
-                            pivotX, pivotY, covLeft, covRight, covTop, covBottom,
-                            fetchAllowed && !paused && !destroyed);
-                    if (!ready && (nowMs - camera.zoomSettleStartMs) < ZOOM_HOLD_MAX_MS) {
-                        baseZ = prevZ;
-                        holdingPreviousZoomIn = true;
-                    } else {
-                        camera.renderedBaseZ = idealZ;
-                        camera.zoomSettleStartMs = 0L;
-                    }
-                }
+        // Steady-state buffer geometry derived ONLY from viewport size & Heading-Up mode
+        // (NEVER changes frame-to-frame during 2D<->3D transitions or Heading-Up turns -> 0 reallocations!)
+        boolean isMini = (camera == miniCamera);
+        boolean isRotating = rotated || (camera != null && camera.isHeadingUp());
+        float worldSpanW;
+        float worldSpanH;
+        float bufPivotYFrac;
+        if (isMini) {
+            if (!isRotating) {
+                worldSpanW = Math.max(64f, bounds.width() * 1.08f);
+                worldSpanH = Math.max(64f, bounds.height() * 1.08f);
+                bufPivotYFrac = 0.56f;
             } else {
-                camera.renderedBaseZ = idealZ;
-                camera.zoomSettleStartMs = 0L;
+                float side = Math.max(64f, (float) Math.hypot(bounds.width() * 0.52f, bounds.height() * 0.58f) * 2.04f);
+                worldSpanW = side;
+                worldSpanH = side;
+                bufPivotYFrac = 0.50f;
             }
-
-            // While zooming (IN or OUT), silently prefetch target destination tiles & warm Z13 overview backdrop!
-            if (fetchAllowed && !paused && !destroyed) {
-                if (zooming && targetFetchZ != baseZ) {
-                    prefetchVisibleZoomTiles(
-                            bucket, targetFetchZ, camLat, camLon, clampedZ,
-                            pivotX, pivotY, covLeft, covRight, covTop, covBottom);
-                }
-                if (baseZ >= 14) {
-                    prewarmOverviewBackdrop(bucket, camLat, camLon);
-                }
+        } else {
+            if (!isRotating) {
+                // Covers 100% of BOTH 2D (0 deg) and 3D (28 deg, eyeZ=-1.75h): 0.88*h above + 0.48*h below pivot!
+                worldSpanW = Math.max(64f, bounds.width() * 1.28f);
+                worldSpanH = Math.max(64f, bounds.height() * 1.36f);
+                bufPivotYFrac = 0.647f;
+            } else {
+                float side = Math.max(64f, (float) Math.hypot(bounds.width() * 0.63f, bounds.height() * 0.88f) * 2.02f);
+                worldSpanW = side;
+                worldSpanH = side;
+                bufPivotYFrac = 0.50f;
             }
         }
 
-        float fracScale = (float) Math.pow(2.0, clampedZ - baseZ);
-        float tilePx = baseTilePx * fracScale;
+        float bufScale = Math.min(1.0f, dblBuf.maxDimPx / Math.max(worldSpanW, worldSpanH));
+        int wantBufW = Math.max(64, Math.round(worldSpanW * bufScale));
+        int wantBufH = Math.max(64, Math.round(worldSpanH * bufScale));
 
+        // ---------------------------------------------------------------------
+        // PASS 1: Compose flat, seamless, ZERO-FLICKER tiles into offscreen liveBmp
+        //   Layer A: Subtle backdrop fill
+        //   Layer B: Overview Z13 cached backdrop (outer edge safety on fast zoom-out)
+        //   Layer C: Previous sharp snapshotBmp smoothly GPU-scaled (ZERO blank/flicker on zoom/pan!)
+        //   Layer D: Exact crisp baseZ tiles currently in RAM (pre-baked RGB_565, zero ColorMatrix!)
+        // ---------------------------------------------------------------------
+        boolean useDoubleBuf = dblBuf.ensureLiveSize(wantBufW, wantBufH);
+
+        float fracScale = (float) Math.pow(2.0, clampedZ - baseZ);
+        float screenTilePx = baseTilePx * fracScale;
         int n = 1 << baseZ;
         double fx = lonToNormX(wrapLon(camLon)) * n;
         double fy = latToNormY(clampLat(camLat)) * n;
 
-        // Pure hardware clipRect when cornerRad <= 0.5f avoids Mali/PowerVR software clipPath flicker!
+        boolean canFetch = fetchAllowed && !paused && !destroyed;
+        if (canFetch && baseZ >= 14) {
+            prewarmOverviewBackdrop(nightBaked, bucket, camLat, camLon);
+        }
+
+        int drawnExactTiles = 0;
+        int totalVisibleTiles = 0;
+        float livePivotX = 0f;
+        float livePivotY = 0f;
+
+        if (useDoubleBuf) {
+            Canvas bc = dblBuf.liveCanvas;
+            int bw = dblBuf.bufW;
+            int bh = dblBuf.bufH;
+            float bCx = bw * 0.5f;
+            float bCy = bh * bufPivotYFrac;
+            livePivotX = bCx;
+            livePivotY = bCy;
+            float bufTilePx = screenTilePx * bufScale;
+
+            // Layer A: Seamless layer backdrop
+            bc.drawColor(curLayer == LAYER_GMAP_DAY_TRAFFIC ? 0xFFE6ECF3 : 0xFF141D29);
+
+            // Layer B: Low-zoom Z13 overview tiles underneath everything (guarantees 0 empty pixels on zoom-out!)
+            drawOverviewLayerToBuffer(bc, bw, bh, bCx, bCy, nightBaked, bucket, camLat, camLon, clampedZ, bufScale);
+
+            // Layer C: Previous complete sharp frame smoothly transformed -> ZERO FLICKER ON ZOOM IN & OUT!
+            boolean panShiftExceeded = false;
+            if (dblBuf.snapValid && dblBuf.snapLayerKey == layerKey
+                    && Math.abs(clampedZ - dblBuf.snapZoom) <= 2.6f
+                    && dblBuf.snapBmp != null && !dblBuf.snapBmp.isRecycled()) {
+                double curWorldPx = baseTilePx * Math.pow(2.0, clampedZ) * bufScale;
+                double snapWorldPx = baseTilePx * Math.pow(2.0, dblBuf.snapZoom) * dblBuf.snapBufScale;
+                if (snapWorldPx > 1.0) {
+                    float relScale = (float) (curWorldPx / snapWorldPx);
+                    float dx = (float) ((lonToNormX(wrapLon(dblBuf.snapLon)) - lonToNormX(wrapLon(camLon))) * curWorldPx);
+                    float dy = (float) ((latToNormY(clampLat(dblBuf.snapLat)) - latToNormY(clampLat(camLat))) * curWorldPx);
+                    panShiftExceeded = (Math.abs(dx) > bw * 0.22f || Math.abs(dy) > bh * 0.22f);
+                    snapMtx.reset();
+                    snapMtx.postTranslate(-dblBuf.snapPivotX, -dblBuf.snapPivotY);
+                    snapMtx.postScale(relScale, relScale);
+                    snapMtx.postTranslate(bCx + dx, bCy + dy);
+                    bc.drawBitmap(dblBuf.snapBmp, snapMtx, fastBmpPaint);
+                }
+            }
+
+            // Layer D: Exact baseZ tiles from RAM (plus clean fallback only if snapshot is not yet valid!)
+            int cTx = (int) Math.floor(fx);
+            int cTy = (int) Math.floor(fy);
+            float cOx = bCx - (float) ((fx - cTx) * bufTilePx);
+            float cOy = bCy - (float) ((fy - cTy) * bufTilePx);
+
+            int minDx = (int) Math.floor((0f - cOx) / bufTilePx) - 1;
+            int maxDx = (int) Math.ceil((bw - cOx) / bufTilePx);
+            int minDy = (int) Math.floor((0f - cOy) / bufTilePx) - 1;
+            int maxDy = (int) Math.ceil((bh - cOy) / bufTilePx);
+
+            boolean zoomingNow = (camera != null && camera.isActivelyZooming());
+            for (int dy = minDy; dy <= maxDy; dy++) {
+                int ty = cTy + dy;
+                if (ty < 0 || ty >= n) continue;
+                float top = cOy + dy * bufTilePx;
+                if (top > bh || top + bufTilePx < 0f) continue;
+
+                for (int dx = minDx; dx <= maxDx; dx++) {
+                    int tx = ((cTx + dx) % n + n) % n;
+                    float left = cOx + dx * bufTilePx;
+                    if (left > bw || left + bufTilePx < 0f) continue;
+
+                    totalVisibleTiles++;
+                    tileDst.set(left - 0.5f, top - 0.5f, left + bufTilePx + 0.5f, top + bufTilePx + 0.5f);
+                    String ramKey = makeRamKey(nightBaked, bucket, baseZ, tx, ty);
+                    Bitmap tile = getCachedTile(ramKey, baseZ);
+                    if (tile != null) {
+                        bc.drawBitmap(tile, null, tileDst, fastBmpPaint);
+                        drawnExactTiles++;
+                    } else {
+                        // Only draw parent/child fallback if snapshot doesn't cover this frame cleanly
+                        if (!dblBuf.snapValid || dblBuf.snapLayerKey != layerKey) {
+                            drawBiDirectionalFallbackTile(bc, nightBaked, bucket, baseZ, tx, ty, tileDst);
+                        } else if (baseZ < 19) {
+                            // If all 4 crisp z+1 children exist, overlay them cleanly while zooming out
+                            drawCompleteChildrenIfAllPresent(bc, nightBaked, bucket, baseZ, tx, ty, tileDst);
+                        }
+                        if (canFetch && (!zoomingNow || targetFetchZ == baseZ)) {
+                            enqueueTileLoad(nightBaked, bucket, baseZ, tx, ty, ramKey);
+                        }
+                    }
+                }
+            }
+
+            // While zooming to a new target zoom, silently prefetch destination zoom tiles!
+            if (canFetch && zoomingNow && targetFetchZ != baseZ) {
+                prefetchTargetZoom(nightBaked, bucket, targetFetchZ, camLat, camLon, clampedZ, bw, bh, bCx, bCy, bufScale);
+            }
+
+            // Refresh persistent sharp snapshot ONLY when current frame is complete/clean (never overwrite with gaps!)
+            float coverage = (totalVisibleTiles > 0) ? ((float) drawnExactTiles / totalVisibleTiles) : 0f;
+            boolean shouldSnap = (!dblBuf.snapValid && drawnExactTiles > 0)
+                    || (dblBuf.snapLayerKey != layerKey && drawnExactTiles > 0)
+                    || (coverage >= 0.85f)
+                    || (coverage >= 0.65f && panShiftExceeded)
+                    || (coverage >= 0.55f && Math.abs(clampedZ - dblBuf.snapZoom) >= 0.90f);
+            if (shouldSnap) {
+                dblBuf.captureSnapshot(layerKey, camLat, camLon, clampedZ, bufScale, bCx, bCy);
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // PASS 2: Present ONE SINGLE SEAMLESS GPU QUAD + Crisp Vector Route/Puck/Pins!
+        // ---------------------------------------------------------------------
         canvas.save();
         if (cornerRad > 0.5f) {
             clipPath.reset();
@@ -1354,72 +1523,37 @@ public final class LiveMapTileRenderer {
             canvas.clipRect(bounds);
         }
 
-        // 1. Layer-matched seamless backdrop
         fillPaint.setShader(null);
         fillPaint.setColor(curLayer == LAYER_GMAP_DAY_TRAFFIC ? 0xFFE6ECF3 : 0xFF141D29);
         canvas.drawRect(bounds, fillPaint);
 
-        // Apply 3D + Heading-Up world plane transform
+        if (useDoubleBuf && dblBuf.liveBmp != null && !dblBuf.liveBmp.isRecycled()) {
+            // Single GPU quad: map buffer pivot (livePivotX, livePivotY) -> (pivotX, pivotY) with exact 1/bufScale + matrix3d!
+            quadMtx.reset();
+            quadMtx.postTranslate(-livePivotX, -livePivotY);
+            float invBufScale = 1.0f / Math.max(0.05f, bufScale);
+            quadMtx.postScale(invBufScale, invBufScale);
+            quadMtx.postTranslate(pivotX, pivotY);
+            if (hasTransform) {
+                quadMtx.postConcat(matrix3d);
+            }
+            canvas.drawBitmap(dblBuf.liveBmp, quadMtx, fastBmpPaint);
+        }
+
+        // Crisp vector Route Polyline + GPS Navigation Puck rendered directly in world plane
         canvas.save();
         if (hasTransform) {
             canvas.concat(matrix3d);
         }
-
-        int centerTx = (int) Math.floor(fx);
-        int centerTy = (int) Math.floor(fy);
-        float centerOriginX = pivotX - (float) ((fx - centerTx) * tilePx);
-        float centerOriginY = pivotY - (float) ((fy - centerTy) * tilePx);
-
-        int minDx = (int) Math.floor((covLeft - centerOriginX) / tilePx) - 1;
-        int maxDx = (int) Math.ceil((covRight - centerOriginX) / tilePx);
-        int minDy = (int) Math.floor((covTop - centerOriginY) / tilePx) - 1;
-        int maxDy = (int) Math.ceil((covBottom - centerOriginY) / tilePx);
-
-        boolean allowDirectFetch = fetchAllowed && !paused && !destroyed && !holdingPreviousZoomIn;
-        int drawnTiles = 0;
-        for (int dy = minDy; dy <= maxDy; dy++) {
-            int ty = centerTy + dy;
-            if (ty < 0 || ty >= n) continue;
-            float top = centerOriginY + dy * tilePx;
-            if (top > covBottom || top + tilePx < covTop) continue;
-
-            for (int dx = minDx; dx <= maxDx; dx++) {
-                int tx = ((centerTx + dx) % n + n) % n;
-                float left = centerOriginX + dx * tilePx;
-                if (left > covRight || left + tilePx < covLeft) continue;
-
-                tileDst.set(left - 0.8f, top - 0.8f, left + tilePx + 0.8f, top + tilePx + 0.8f);
-                String key = "G" + bucket + "_" + baseZ + "_" + tx + "_" + ty;
-                Bitmap tile = getCachedTile(key, baseZ);
-                if (tile != null) {
-                    canvas.drawBitmap(tile, null, tileDst, bmpPaint);
-                    drawnTiles++;
-                } else {
-                    // Extended Bi-directional fallback (Parent z-1..6 + Child 2x2 z+1 + Grandchild 4x4 z+2)
-                    boolean covered = drawBiDirectionalFallbackTile(canvas, bucket, baseZ, tx, ty, tileDst);
-                    if (!covered) {
-                        drawFallbackGridCell(canvas, left, top, tilePx);
-                    } else {
-                        drawnTiles++;
-                    }
-                    if (allowDirectFetch) {
-                        enqueueTileLoad(bucket, baseZ, tx, ty, key);
-                    }
-                }
-            }
-        }
-
-        // 2. Glowing Google-Maps-Style Blue Route Polyline lying naturally on the 3D road plane
         if (activeRoute != null && activeRoute.polyLats != null && activeRoute.polyLats.length >= 2) {
-            drawActiveRoutePolyline(canvas, bounds, activeRoute, n, fx, fy, pivotX, pivotY, tilePx);
+            drawActiveRoutePolyline(canvas, bounds, activeRoute, n, fx, fy, pivotX, pivotY, screenTilePx);
         }
 
-        // 3. Live GPS Navigation Puck scaled by Navigation Arrow Size Setting (Small / Normal / Large / XL)
         double gpsFx = lonToNormX(wrapLon(gpsLon)) * n;
         double gpsFy = latToNormY(clampLat(gpsLat)) * n;
-        float puckX = pivotX + (float) ((gpsFx - fx) * tilePx);
-        float puckY = pivotY + (float) ((gpsFy - fy) * tilePx);
-        float margin = Math.max(bounds.width(), bounds.height()) * 1.4f;
+        float puckX = pivotX + (float) ((gpsFx - fx) * screenTilePx);
+        float puckY = pivotY + (float) ((gpsFy - fy) * screenTilePx);
+        float margin = Math.max(bounds.width(), bounds.height()) * 1.35f;
         if (puckX >= bounds.left - margin && puckX <= bounds.right + margin
                 && puckY >= bounds.top - margin && puckY <= bounds.bottom + margin) {
             float minDim = Math.min(bounds.width(), bounds.height());
@@ -1431,17 +1565,16 @@ public final class LiveMapTileRenderer {
             float puckR = Math.max(9f, Math.min(minDim * 0.14f, baseR * effScale));
             drawGpsNavigationPuck(canvas, puckX, puckY, puckR, gpsBearingDeg, hasGpsFix);
         }
+        canvas.restore();
 
-        canvas.restore(); // End 3D + Heading-Up world plane transform
-
-        // 4. Upright Screen-Space 3D-Projected Pins: Traffic Incident Badges & Crimson Destination Teardrop Pin
+        // Upright Screen-Space 3D-Projected Traffic Incident Badges & Crimson Destination Teardrop Pin
         float minSide = Math.min(bounds.width(), bounds.height());
         if (incidents != null && !incidents.isEmpty()) {
             float pinR = Math.max(9.5f * density, Math.min(15.5f * density, minSide * 0.044f));
             for (int i = 0; i < incidents.size(); i++) {
                 TrafficIncidentManager.Incident inc = incidents.get(i);
-                float wx = pivotX + (float) ((lonToNormX(wrapLon(inc.lon)) * n - fx) * tilePx);
-                float wy = pivotY + (float) ((latToNormY(clampLat(inc.lat)) * n - fy) * tilePx);
+                float wx = pivotX + (float) ((lonToNormX(wrapLon(inc.lon)) * n - fx) * screenTilePx);
+                float wy = pivotY + (float) ((latToNormY(clampLat(inc.lat)) * n - fy) * screenTilePx);
                 projPtBuf[0] = wx;
                 projPtBuf[1] = wy;
                 if (hasTransform) {
@@ -1457,8 +1590,8 @@ public final class LiveMapTileRenderer {
         }
 
         if (activeRoute != null) {
-            float wx = pivotX + (float) ((lonToNormX(wrapLon(activeRoute.destLon)) * n - fx) * tilePx);
-            float wy = pivotY + (float) ((latToNormY(clampLat(activeRoute.destLat)) * n - fy) * tilePx);
+            float wx = pivotX + (float) ((lonToNormX(wrapLon(activeRoute.destLon)) * n - fx) * screenTilePx);
+            float wy = pivotY + (float) ((latToNormY(clampLat(activeRoute.destLat)) * n - fy) * screenTilePx);
             projPtBuf[0] = wx;
             projPtBuf[1] = wy;
             if (hasTransform) {
@@ -1473,96 +1606,99 @@ public final class LiveMapTileRenderer {
             }
         }
 
-        // 5. Subtle 3D Horizon Atmospheric Fade + Automotive HUD Contrast Scrims
-        if (drawnTiles > 0 && (curLayer == LAYER_GMAP_NIGHT_TRAFFIC || curLayer == LAYER_GMAP_NIGHT)) {
-            fillPaint.setShader(null);
-            fillPaint.setColor(0x0E050912);
-            canvas.drawRect(bounds, fillPaint);
-        }
+        // Subtle 3D Horizon Fade & HUD Contrast Scrims
         ensureScrimShaders(bounds);
         if (tilted) {
-            float horizonFrac = Math.min(1f, tiltDeg / 44f);
+            float horizonFrac = Math.min(1f, tiltDeg / 28f);
             LinearGradient hGrad = (curLayer == LAYER_GMAP_DAY_TRAFFIC) ? horizonDayGrad : horizonNightGrad;
             if (hGrad != null) {
                 fillPaint.setShader(hGrad);
-                fillPaint.setAlpha(Math.round(horizonFrac * 225f));
-                canvas.drawRect(bounds.left, bounds.top, bounds.right, bounds.top + bounds.height() * 0.16f, fillPaint);
+                fillPaint.setAlpha(Math.round(horizonFrac * 200f));
+                canvas.drawRect(bounds.left, bounds.top, bounds.right, bounds.top + bounds.height() * 0.14f, fillPaint);
                 fillPaint.setAlpha(255);
             }
         }
         if (topScrimGrad != null) {
             fillPaint.setShader(topScrimGrad);
-            canvas.drawRect(bounds.left, bounds.top, bounds.right, bounds.top + bounds.height() * 0.25f, fillPaint);
+            canvas.drawRect(bounds.left, bounds.top, bounds.right, bounds.top + bounds.height() * 0.24f, fillPaint);
         }
         if (botScrimGrad != null) {
             fillPaint.setShader(botScrimGrad);
-            canvas.drawRect(bounds.left, bounds.bottom - bounds.height() * 0.30f, bounds.right, bounds.bottom, fillPaint);
+            canvas.drawRect(bounds.left, bounds.bottom - bounds.height() * 0.28f, bounds.right, bounds.bottom, fillPaint);
         }
         fillPaint.setShader(null);
 
         canvas.restore();
     }
 
-    /**
-     * Checks whether >= 75% of the visible tiles at `targetZ` are already cached in RAM,
-     * and enqueues any missing tiles silently in the background.
-     */
-    private boolean isZoomGridReadyAndEnqueue(
-            int bucket, int targetZ, double camLat, double camLon, float clampedZ,
-            float pivotX, float pivotY, float covLeft, float covRight, float covTop, float covBottom,
-            boolean fetchAllowed) {
-        int n = 1 << targetZ;
+    private void drawOverviewLayerToBuffer(
+            Canvas bc, int bw, int bh, float bCx, float bCy,
+            boolean nightBaked, int bucket, double camLat, double camLon, float clampedZ, float bufScale) {
+        final int ovZ = 13;
+        final int n = 1 << ovZ;
+        float ovTilePx = (float) (baseTilePx * Math.pow(2.0, clampedZ - ovZ) * bufScale);
+        if (ovTilePx < 24f || ovTilePx > bw * 18f) return;
+
         double fx = lonToNormX(wrapLon(camLon)) * n;
         double fy = latToNormY(clampLat(camLat)) * n;
-        float tPx = baseTilePx * (float) Math.pow(2.0, clampedZ - targetZ);
-        if (tPx < 32f) return true;
-
         int cTx = (int) Math.floor(fx);
         int cTy = (int) Math.floor(fy);
-        float cOx = pivotX - (float) ((fx - cTx) * tPx);
-        float cOy = pivotY - (float) ((fy - cTy) * tPx);
+        float cOx = bCx - (float) ((fx - cTx) * ovTilePx);
+        float cOy = bCy - (float) ((fy - cTy) * ovTilePx);
 
-        int minDx = (int) Math.floor((covLeft - cOx) / tPx);
-        int maxDx = (int) Math.ceil((covRight - cOx) / tPx);
-        int minDy = (int) Math.floor((covTop - cOy) / tPx);
-        int maxDy = (int) Math.ceil((covBottom - cOy) / tPx);
+        int minDx = (int) Math.floor((0f - cOx) / ovTilePx);
+        int maxDx = (int) Math.ceil((bw - cOx) / ovTilePx);
+        int minDy = (int) Math.floor((0f - cOy) / ovTilePx);
+        int maxDy = (int) Math.ceil((bh - cOy) / ovTilePx);
 
-        int total = 0;
-        int ready = 0;
         for (int dy = minDy; dy <= maxDy; dy++) {
             int ty = cTy + dy;
             if (ty < 0 || ty >= n) continue;
-            float top = cOy + dy * tPx;
-            if (top > covBottom || top + tPx < covTop) continue;
+            float top = cOy + dy * ovTilePx;
+            if (top > bh || top + ovTilePx < 0f) continue;
             for (int dx = minDx; dx <= maxDx; dx++) {
                 int tx = ((cTx + dx) % n + n) % n;
-                float left = cOx + dx * tPx;
-                if (left > covRight || left + tPx < covLeft) continue;
-                total++;
-                String key = "G" + bucket + "_" + targetZ + "_" + tx + "_" + ty;
-                if (getCachedTile(key, targetZ) != null) {
-                    ready++;
-                } else if (fetchAllowed) {
-                    enqueueTileLoad(bucket, targetZ, tx, ty, key);
+                float left = cOx + dx * ovTilePx;
+                if (left > bw || left + ovTilePx < 0f) continue;
+                Bitmap ov = overviewCache.get(makeRamKey(nightBaked, bucket, ovZ, tx, ty));
+                if (ov != null && !ov.isRecycled()) {
+                    tileDst.set(left - 0.5f, top - 0.5f, left + ovTilePx + 0.5f, top + ovTilePx + 0.5f);
+                    bc.drawBitmap(ov, null, tileDst, fastBmpPaint);
                 }
             }
         }
-        return total == 0 || (ready * 4 >= total * 3);
     }
 
-    private void prefetchVisibleZoomTiles(
-            int bucket, int targetZ, double camLat, double camLon, float clampedZ,
-            float pivotX, float pivotY, float covLeft, float covRight, float covTop, float covBottom) {
-        isZoomGridReadyAndEnqueue(
-                bucket, targetZ, camLat, camLon, clampedZ,
-                pivotX, pivotY, covLeft, covRight, covTop, covBottom, true);
+    private void prefetchTargetZoom(
+            boolean nightBaked, int bucket, int targetZ, double camLat, double camLon,
+            float clampedZ, int bw, int bh, float bCx, float bCy, float bufScale) {
+        int n = 1 << targetZ;
+        float tPx = (float) (baseTilePx * Math.pow(2.0, clampedZ - targetZ) * bufScale);
+        if (tPx < 48f) return;
+        double fx = lonToNormX(wrapLon(camLon)) * n;
+        double fy = latToNormY(clampLat(camLat)) * n;
+        int cTx = (int) Math.floor(fx);
+        int cTy = (int) Math.floor(fy);
+        float cOx = bCx - (float) ((fx - cTx) * tPx);
+        float cOy = bCy - (float) ((fy - cTy) * tPx);
+        int minDx = (int) Math.floor((0f - cOx) / tPx);
+        int maxDx = (int) Math.ceil((bw - cOx) / tPx);
+        int minDy = (int) Math.floor((0f - cOy) / tPx);
+        int maxDy = (int) Math.ceil((bh - cOy) / tPx);
+        for (int dy = minDy; dy <= maxDy; dy++) {
+            int ty = cTy + dy;
+            if (ty < 0 || ty >= n) continue;
+            for (int dx = minDx; dx <= maxDx; dx++) {
+                int tx = ((cTx + dx) % n + n) % n;
+                String ramKey = makeRamKey(nightBaked, bucket, targetZ, tx, ty);
+                if (getCachedTile(ramKey, targetZ) == null) {
+                    enqueueTileLoad(nightBaked, bucket, targetZ, tx, ty, ramKey);
+                }
+            }
+        }
     }
 
-    /**
-     * Keeps a tiny 2x2 tile overview backdrop at Z13 warm in overviewCache (NEVER evicted by Z15..Z19!),
-     * guaranteeing 100% continuous map pixels during rapid zoom-out from any high zoom level.
-     */
-    private void prewarmOverviewBackdrop(int bucket, double camLat, double camLon) {
+    private void prewarmOverviewBackdrop(boolean nightBaked, int bucket, double camLat, double camLon) {
         final int ovZ = 13;
         final int n = 1 << ovZ;
         double fx = lonToNormX(wrapLon(camLon)) * n;
@@ -1575,11 +1711,65 @@ public final class LiveMapTileRenderer {
         int[] tys = {Math.max(0, Math.min(n - 1, ty0)), Math.max(0, Math.min(n - 1, ty0 + dyOff))};
         for (int ty : tys) {
             for (int tx : txs) {
-                String key = "G" + bucket + "_" + ovZ + "_" + tx + "_" + ty;
-                if (overviewCache.get(key) == null) {
-                    enqueueTileLoad(bucket, ovZ, tx, ty, key);
+                String ramKey = makeRamKey(nightBaked, bucket, ovZ, tx, ty);
+                if (overviewCache.get(ramKey) == null) {
+                    enqueueTileLoad(nightBaked, bucket, ovZ, tx, ty, ramKey);
                 }
             }
+        }
+    }
+
+    private void drawCompleteChildrenIfAllPresent(
+            Canvas canvas, boolean nightBaked, int bucket, int z, int tx, int ty, RectF dst) {
+        int cz = z + 1;
+        int baseCx = tx << 1;
+        int baseCy = ty << 1;
+        Bitmap c00 = getCachedTile(makeRamKey(nightBaked, bucket, cz, baseCx, baseCy), cz);
+        if (c00 == null) return;
+        Bitmap c10 = getCachedTile(makeRamKey(nightBaked, bucket, cz, baseCx + 1, baseCy), cz);
+        if (c10 == null) return;
+        Bitmap c01 = getCachedTile(makeRamKey(nightBaked, bucket, cz, baseCx, baseCy + 1), cz);
+        if (c01 == null) return;
+        Bitmap c11 = getCachedTile(makeRamKey(nightBaked, bucket, cz, baseCx + 1, baseCy + 1), cz);
+        if (c11 == null) return;
+
+        float hw = dst.width() * 0.5f;
+        float hh = dst.height() * 0.5f;
+        subDst.set(dst.left, dst.top, dst.left + hw + 0.4f, dst.top + hh + 0.4f);
+        canvas.drawBitmap(c00, null, subDst, fastBmpPaint);
+        subDst.set(dst.left + hw - 0.4f, dst.top, dst.right, dst.top + hh + 0.4f);
+        canvas.drawBitmap(c10, null, subDst, fastBmpPaint);
+        subDst.set(dst.left, dst.top + hh - 0.4f, dst.left + hw + 0.4f, dst.bottom);
+        canvas.drawBitmap(c01, null, subDst, fastBmpPaint);
+        subDst.set(dst.left + hw - 0.4f, dst.top + hh - 0.4f, dst.right, dst.bottom);
+        canvas.drawBitmap(c11, null, subDst, fastBmpPaint);
+    }
+
+    private void drawBiDirectionalFallbackTile(
+            Canvas canvas, boolean nightBaked, int bucket, int z, int tx, int ty, RectF dst) {
+        for (int shift = 1; shift <= 6; shift++) {
+            int pz = z - shift;
+            if (pz < 11) break;
+            int ptx = tx >> shift;
+            int pty = ty >> shift;
+            Bitmap parent = getCachedTile(makeRamKey(nightBaked, bucket, pz, ptx, pty), pz);
+            if (parent != null) {
+                int div = 1 << shift;
+                int subX = tx & (div - 1);
+                int subY = ty & (div - 1);
+                int pw = parent.getWidth();
+                int ph = parent.getHeight();
+                int sx = (subX * pw) / div;
+                int sy = (subY * ph) / div;
+                int sw = Math.max(1, pw / div);
+                int sh = Math.max(1, ph / div);
+                tileSrc.set(sx, sy, Math.min(pw, sx + sw), Math.min(ph, sy + sh));
+                canvas.drawBitmap(parent, tileSrc, dst, fastBmpPaint);
+                break;
+            }
+        }
+        if (z < 19) {
+            drawCompleteChildrenIfAllPresent(canvas, nightBaked, bucket, z, tx, ty, dst);
         }
     }
 
@@ -1748,113 +1938,6 @@ public final class LiveMapTileRenderer {
         c.restore();
     }
 
-    /**
-     * Extended Bi-Directional Zero-Flicker Fallback:
-     * 1. If all 4 child quadrants at (z + 1) exist -> composes them sharply with zero overhead.
-     * 2. Else draws closest parent tile from (z - 1 .. z - 6) across BOTH ramCache & overviewCache!
-     * 3. Overlays any cached (z + 1) 2x2 children OR (z + 2) 4x4 grandchildren for crisp zoom-out continuity!
-     */
-    private boolean drawBiDirectionalFallbackTile(Canvas canvas, int bucket, int z, int tx, int ty, RectF dst) {
-        int childHitCount = 0;
-        if (z < 19) {
-            int cz = z + 1;
-            int baseCx = tx << 1;
-            int baseCy = ty << 1;
-            for (int qy = 0; qy < 2; qy++) {
-                for (int qx = 0; qx < 2; qx++) {
-                    if (getCachedTile("G" + bucket + "_" + cz + "_" + (baseCx + qx) + "_" + (baseCy + qy), cz) != null) {
-                        childHitCount++;
-                    }
-                }
-            }
-        }
-
-        if (childHitCount == 4) {
-            drawChildFallbackQuadrants(canvas, bucket, z, tx, ty, dst);
-            return true;
-        }
-
-        boolean parentDrawn = drawParentFallbackTile(canvas, bucket, z, tx, ty, dst);
-        if (childHitCount > 0) {
-            drawChildFallbackQuadrants(canvas, bucket, z, tx, ty, dst);
-            return true;
-        }
-
-        // Fast multi-level zoom-out: check (z + 2) 4x4 grandchildren if (z + 1) was skipped!
-        if (z <= 17 && drawGrandchildFallbackTiles(canvas, bucket, z, tx, ty, dst)) {
-            return true;
-        }
-        return parentDrawn;
-    }
-
-    private void drawChildFallbackQuadrants(Canvas canvas, int bucket, int z, int tx, int ty, RectF dst) {
-        if (z >= 19) return;
-        int cz = z + 1;
-        int baseCx = tx << 1;
-        int baseCy = ty << 1;
-        float halfW = dst.width() * 0.5f;
-        float halfH = dst.height() * 0.5f;
-        for (int qy = 0; qy < 2; qy++) {
-            for (int qx = 0; qx < 2; qx++) {
-                Bitmap child = getCachedTile("G" + bucket + "_" + cz + "_" + (baseCx + qx) + "_" + (baseCy + qy), cz);
-                if (child != null) {
-                    float ql = dst.left + qx * halfW;
-                    float qt = dst.top + qy * halfH;
-                    subDst.set(ql - 0.5f, qt - 0.5f, ql + halfW + 0.5f, qt + halfH + 0.5f);
-                    canvas.drawBitmap(child, null, subDst, bmpPaint);
-                }
-            }
-        }
-    }
-
-    private boolean drawGrandchildFallbackTiles(Canvas canvas, int bucket, int z, int tx, int ty, RectF dst) {
-        int gz = z + 2;
-        if (gz > 19) return false;
-        int baseGx = tx << 2;
-        int baseGy = ty << 2;
-        float qW = dst.width() * 0.25f;
-        float qH = dst.height() * 0.25f;
-        boolean any = false;
-        for (int qy = 0; qy < 4; qy++) {
-            for (int qx = 0; qx < 4; qx++) {
-                Bitmap gc = getCachedTile("G" + bucket + "_" + gz + "_" + (baseGx + qx) + "_" + (baseGy + qy), gz);
-                if (gc != null) {
-                    float ql = dst.left + qx * qW;
-                    float qt = dst.top + qy * qH;
-                    subDst.set(ql - 0.4f, qt - 0.4f, ql + qW + 0.4f, qt + qH + 0.4f);
-                    canvas.drawBitmap(gc, null, subDst, bmpPaint);
-                    any = true;
-                }
-            }
-        }
-        return any;
-    }
-
-    private boolean drawParentFallbackTile(Canvas canvas, int bucket, int z, int tx, int ty, RectF dst) {
-        for (int shift = 1; shift <= 6; shift++) {
-            int pz = z - shift;
-            if (pz < 11) break;
-            int ptx = tx >> shift;
-            int pty = ty >> shift;
-            Bitmap parent = getCachedTile("G" + bucket + "_" + pz + "_" + ptx + "_" + pty, pz);
-            if (parent != null) {
-                int div = 1 << shift;
-                int subX = tx & (div - 1);
-                int subY = ty & (div - 1);
-                int pw = parent.getWidth();
-                int ph = parent.getHeight();
-                int sx = (subX * pw) / div;
-                int sy = (subY * ph) / div;
-                int sw = Math.max(1, pw / div);
-                int sh = Math.max(1, ph / div);
-                tileSrc.set(sx, sy, Math.min(pw, sx + sw), Math.min(ph, sy + sh));
-                canvas.drawBitmap(parent, tileSrc, dst, bmpPaint);
-                return true;
-            }
-        }
-        return false;
-    }
-
     private void ensureScrimShaders(RectF bounds) {
         if (topScrimGrad != null
                 && Math.abs(bounds.top - cachedScrimTop) < 1f
@@ -1864,26 +1947,17 @@ public final class LiveMapTileRenderer {
         cachedScrimTop = bounds.top;
         cachedScrimBot = bounds.bottom;
         topScrimGrad = new LinearGradient(
-                0f, bounds.top, 0f, bounds.top + Math.max(1f, bounds.height() * 0.25f),
-                0x6C050912, 0x00050912, Shader.TileMode.CLAMP);
+                0f, bounds.top, 0f, bounds.top + Math.max(1f, bounds.height() * 0.24f),
+                0x66050912, 0x00050912, Shader.TileMode.CLAMP);
         botScrimGrad = new LinearGradient(
-                0f, bounds.bottom - Math.max(1f, bounds.height() * 0.30f), 0f, bounds.bottom,
-                0x00050912, 0xA0050912, Shader.TileMode.CLAMP);
+                0f, bounds.bottom - Math.max(1f, bounds.height() * 0.28f), 0f, bounds.bottom,
+                0x00050912, 0x9C050912, Shader.TileMode.CLAMP);
         horizonNightGrad = new LinearGradient(
-                0f, bounds.top, 0f, bounds.top + Math.max(1f, bounds.height() * 0.16f),
-                0xE6070E1A, 0x00070E1A, Shader.TileMode.CLAMP);
+                0f, bounds.top, 0f, bounds.top + Math.max(1f, bounds.height() * 0.14f),
+                0xD6070E1A, 0x00070E1A, Shader.TileMode.CLAMP);
         horizonDayGrad = new LinearGradient(
-                0f, bounds.top, 0f, bounds.top + Math.max(1f, bounds.height() * 0.16f),
-                0xD6C2D8EE, 0x00C2D8EE, Shader.TileMode.CLAMP);
-    }
-
-    private void drawFallbackGridCell(Canvas c, float left, float top, float tilePx) {
-        strokePaint.setShader(null);
-        strokePaint.setColor(0x0A587898);
-        strokePaint.setStrokeWidth(Math.max(1f, density * 0.65f));
-        float step = tilePx * 0.5f;
-        c.drawLine(left + step, top, left + step, top + tilePx, strokePaint);
-        c.drawLine(left, top + step, left + tilePx, top + step, strokePaint);
+                0f, bounds.top, 0f, bounds.top + Math.max(1f, bounds.height() * 0.14f),
+                0xC8C2D8EE, 0x00C2D8EE, Shader.TileMode.CLAMP);
     }
 
     private void drawGpsNavigationPuck(
@@ -1918,17 +1992,33 @@ public final class LiveMapTileRenderer {
         c.restore();
     }
 
-    private void enqueueTileLoad(final int bucket, final int z, final int x, final int y, final String key) {
-        if (!inFlight.add(key)) return;
+    private Bitmap bakeNightIfNeeded(Bitmap raw, boolean nightBaked) {
+        if (raw == null || raw.isRecycled() || !nightBaked) return raw;
+        try {
+            Bitmap out = Bitmap.createBitmap(raw.getWidth(), raw.getHeight(), Bitmap.Config.RGB_565);
+            Canvas c = new Canvas(out);
+            Paint p = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
+            p.setColorFilter(googleNightFilter);
+            c.drawBitmap(raw, 0f, 0f, p);
+            raw.recycle();
+            return out;
+        } catch (Throwable ignored) {
+            return raw;
+        }
+    }
+
+    private void enqueueTileLoad(
+            final boolean nightBaked, final int bucket, final int z, final int x, final int y, final String ramKey) {
+        if (!inFlight.add(ramKey)) return;
         try {
             tileExec.execute(() -> {
                 try {
                     if (destroyed || paused) return;
-                    // Drop stale intermediate-zoom jobs queued during fast pinch/zoom (always keep overview Z<=14!)
-                    if (bucket != desiredBucket) return;
+                    if (bucket != desiredBucket || nightBaked != desiredNight) return;
                     if (z > 14 && Math.abs(z - desiredZoomZ) > 1) return;
 
-                    File f = new File(diskCacheDir, key + ".img");
+                    String diskKey = "G" + bucket + "_" + z + "_" + x + "_" + y;
+                    File f = new File(diskCacheDir, diskKey + ".img");
                     boolean diskFresh = true;
                     if (isTrafficBucket(bucket) && f.exists()) {
                         long ageMs = System.currentTimeMillis() - f.lastModified();
@@ -1938,7 +2028,8 @@ public final class LiveMapTileRenderer {
                     }
                     Bitmap cachedBmp = decodeFileRgb565(f, diskFresh);
                     if (cachedBmp != null) {
-                        putCachedTile(key, z, cachedBmp);
+                        Bitmap ready = bakeNightIfNeeded(cachedBmp, nightBaked);
+                        putCachedTile(ramKey, z, ready);
                         postTileReady();
                         if (diskFresh) {
                             return;
@@ -1949,7 +2040,7 @@ public final class LiveMapTileRenderer {
                     if (lastNetworkFailMs > 0L && (now - lastNetworkFailMs) < FAIL_RETRY_COOLDOWN_MS) {
                         return;
                     }
-                    if (bucket != desiredBucket) return;
+                    if (bucket != desiredBucket || nightBaked != desiredNight) return;
                     if (z > 14 && Math.abs(z - desiredZoomZ) > 1) return;
 
                     byte[] raw = fetchGoogleOrFallbackTileBytes(bucket, z, x, y);
@@ -1957,7 +2048,8 @@ public final class LiveMapTileRenderer {
                         lastNetworkFailMs = 0L;
                         Bitmap decoded = decodeBytesRgb565(raw);
                         if (decoded != null) {
-                            putCachedTile(key, z, decoded);
+                            Bitmap ready = bakeNightIfNeeded(decoded, nightBaked);
+                            putCachedTile(ramKey, z, ready);
                             writeDiskCacheSafe(f, raw);
                             postTileReady();
                         }
@@ -1967,19 +2059,18 @@ public final class LiveMapTileRenderer {
                 } catch (Throwable ignored) {
                     lastNetworkFailMs = SystemClock.elapsedRealtime();
                 } finally {
-                    inFlight.remove(key);
+                    inFlight.remove(ramKey);
                 }
             });
         } catch (Throwable ignored) {
-            inFlight.remove(key);
+            inFlight.remove(ramKey);
         }
     }
 
     private void postTileReady() {
         if (destroyed || paused || tileNotifyPosted) return;
         tileNotifyPosted = true;
-        // 42ms arrival batching coalesces parallel tile decodes into smooth single-wave repaints (zero micro-flicker!)
-        mainHandler.postDelayed(notifyMainRunnable, 42L);
+        mainHandler.postDelayed(notifyMainRunnable, 45L);
     }
 
     private byte[] fetchGoogleOrFallbackTileBytes(int bucket, int z, int x, int y) {

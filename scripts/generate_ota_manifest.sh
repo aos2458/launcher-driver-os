@@ -3,14 +3,14 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${OTA_REPO_SLUG:-aos2458/launcher-driver-os}"
-RELEASE_TAG="${OTA_RELEASE_TAG:-beta-gmap-9}"
-LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-beta-gmap-9-android7.1+.apk}"
-STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-beta-gmap-9-android7.1+.apk}"
+RELEASE_TAG="${OTA_RELEASE_TAG:-beta-gmap-10}"
+LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-beta-gmap-10-android7.1+.apk}"
+STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-beta-gmap-10-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta gmap 9 (Car Stereo Edition): Dedicated Navigation Setting tab consolidating all Map/GPS controls + Navigation Arrow Size (Small/Normal/Large/XL with live preview) + full Google Maps Route Options (Avoid Tolls/Highways/Ferries, km/Miles, 3-mode Voice Guidance, Auto-Reroute, 3D View, Keep North-Up, Speedometer, Live Traffic, Hazard Alerts) + 6-point Zero-Flicker Zoom-In/Zoom-Out Engine}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta gmap 9 (Standard Edition): Dedicated Navigation Setting tab consolidating all Map/GPS controls + Navigation Arrow Size (Small/Normal/Large/XL with live preview) + full Google Maps Route Options (Avoid Tolls/Highways/Ferries, km/Miles, 3-mode Voice Guidance, Auto-Reroute, 3D View, Keep North-Up, Speedometer, Live Traffic, Hazard Alerts) + 6-point Zero-Flicker Zoom-In/Zoom-Out Engine}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta gmap 10 (Car Stereo Edition): Double-Buffered Single-Quad Zero-Flicker Google Maps Engine (pre-baked RGB_565 Night tiles on worker threads, refined 28 deg distortion-free 3D, zero blank frames on zoom/pan) + 1-Tap Seamless Real Google Maps/GPS App Handoff + Left-Edge Page 3 Swipe + Full Navigation Setting}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta gmap 10 (Standard Edition): Double-Buffered Single-Quad Zero-Flicker Google Maps Engine (pre-baked RGB_565 Night tiles on worker threads, refined 28 deg distortion-free 3D, zero blank frames on zoom/pan) + 1-Tap Seamless Real Google Maps/GPS App Handoff + Left-Edge Page 3 Swipe + Full Navigation Setting}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-v1.3.H16: อ่านแบตตรงจาก BatteryManager.BATTERY_PROPERTY_CAPACITY 1:1 กับแถบสถานะมือถือ + ส่งข้อมูลไวขึ้น (150ms debounce / 12s keepalive) เพื่อแสดงแบต Realtime บนจอติดรถ}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"
