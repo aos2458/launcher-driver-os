@@ -2212,21 +2212,27 @@ mod tests {
         engine.pager.scroll_x = 2.0;
         while engine.pop_action().is_some() {}
 
-        // 1. Page 3 no longer exposes Change Map App (map_pick_btn zeroed, Launch Map spans full right column)
+        // 1. Page 3 no longer exposes Change Map App or Open in Maps (replaced by Full Built-in Google Maps + Full screen Zoom)
         assert_eq!(engine.layout.map_pick_btn.w, 0.0);
         assert_eq!(engine.layout.map_pick_btn.h, 0.0);
         let btn = engine.layout.map_launch_btn;
         assert!(btn.w > engine.layout.map_hero_card.w * 0.40);
         assert!(btn.right() <= engine.layout.map_hero_card.right());
 
-        // Tapping right half of Launch Map emits LAUNCH_MAP (not MapApp picker)
+        // Tapping old Open-in-Maps bottom region no longer launches external app (100% built-in map canvas)
         let tap_x = btn.x + btn.w * 0.80;
         let tap_y = btn.cy();
         engine.on_touch(0, tap_x, tap_y, 100);
         engine.on_touch(2, tap_x, tap_y, 140);
         assert_eq!(engine.overlay, state::Overlay::None);
-        let act = engine.pop_action().expect("Expected LAUNCH_MAP action");
-        assert_eq!(act.kind, state::action_kind::LAUNCH_MAP);
+        assert!(engine.pop_action().is_none(), "Old Open-in-Maps region must not fire LAUNCH_MAP on Page 3");
+
+        // Tapping Page 3 Full screen triggers smooth Zoom-In full-screen built-in Google Maps
+        let fs = engine.layout.page3_map_fullscreen_btn;
+        engine.on_touch(0, fs.cx(), fs.cy(), 150);
+        engine.on_touch(2, fs.cx(), fs.cy(), 180);
+        let act = engine.pop_action().expect("Expected LAUNCH_MAP_ZOOM action from Full screen");
+        assert_eq!(act.kind, state::action_kind::LAUNCH_MAP_ZOOM);
 
         // 2. Inside Settings overlay, tapping PICK_MAP_APP opens AppPicker(MapApp)
         engine.open_overlay(state::Overlay::Settings);
@@ -2802,7 +2808,7 @@ mod tests {
         assert!(!engine.config.live_wp_enabled);
         assert_eq!(engine.config.live_wp_source, 1);
         assert_eq!(engine.config.live_wp_res, 0);
-        assert_eq!(engine.ota.current_version, "beta gmap 6");
+        assert_eq!(engine.ota.current_version, "beta gmap 7");
 
         // Low-RAM profile (<= 1200MB) defaults auto FPS to 30
         engine.update_live_wallpaper_hardware(true, "Low-RAM (1.0GB) | Max HW: 1080p".to_string(), false, false);
@@ -3364,7 +3370,7 @@ mod tests {
         engine.resize(1280.0, 720.0, 1.5);
 
         assert_eq!(engine.config.map_engine_mode, 0);
-        assert_eq!(engine.ota.current_version, "beta gmap 6");
+        assert_eq!(engine.ota.current_version, "beta gmap 7");
 
         // Display tab (Tab 1) is clean: NO legacy ActivityView toggle (223), wide GPS Auto-Link picker (203)
         engine.open_overlay(state::Overlay::Settings);

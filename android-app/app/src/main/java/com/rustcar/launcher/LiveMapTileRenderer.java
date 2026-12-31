@@ -73,7 +73,7 @@ public final class LiveMapTileRenderer {
     private static final int READ_TIMEOUT_MS = 6_000;
     private static final long FAIL_RETRY_COOLDOWN_MS = 12_000L;
     private static final String USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 11; DriveOS beta-gmap-6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
+            "Mozilla/5.0 (Linux; Android 11; DriveOS beta-gmap-7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
 
     // -------------------------------------------------------------------------
     // Independent 60 FPS Interactive Camera (one for Mini Map, one for Page 3)
@@ -253,6 +253,12 @@ public final class LiveMapTileRenderer {
             flyAnimating = true;
             targetZoom = clampZoom(navZoom);
             lastTickMs = SystemClock.uptimeMillis();
+        }
+
+        public void startActiveNavigation(double gpsLat, double gpsLon, float bearingDeg, float navZoom) {
+            headingUp = true;
+            displayBearingDeg = normalizeDeg(bearingDeg);
+            focusForNavigation(gpsLat, gpsLon, navZoom);
         }
 
         /**

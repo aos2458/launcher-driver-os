@@ -3,14 +3,14 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${OTA_REPO_SLUG:-aos2458/launcher-driver-os}"
-RELEASE_TAG="${OTA_RELEASE_TAG:-beta-gmap-6}"
-LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-beta-gmap-6-android7.1+.apk}"
-STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-beta-gmap-6-android7.1+.apk}"
+RELEASE_TAG="${OTA_RELEASE_TAG:-beta-gmap-7}"
+LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-beta-gmap-7-android7.1+.apk}"
+STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-beta-gmap-7-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta gmap 6 (Car Stereo Edition): Clean Built-in Google Maps 60 FPS (+ Live Traffic & Satellite/Night/Day Layers) + Universal Auto-Link GPS deep-link handoff (Google Maps, Waze, Sygic, HERE, OsmAnd, iGO, Longdo, NOSTRA) + ActivityView/Freeform clutter removed}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta gmap 6 (Standard Edition): Clean Built-in Google Maps 60 FPS (+ Live Traffic & Satellite/Night/Day Layers) + Universal Auto-Link GPS deep-link handoff (Google Maps, Waze, Sygic, HERE, OsmAnd, iGO, Longdo, NOSTRA) + ActivityView/Freeform clutter removed}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta gmap 7 (Car Stereo Edition): Full Built-in Google Maps Navigation UI on Page 3 & Edge-to-Edge Full Screen (smooth 60 FPS Zoom-In / Zoom-Out back to Page 3, Route Preview -> Start Navigation, Thai TTS Turn-by-Turn Voice Guidance with music ducking, Speedometer circle, 4 Google Maps layers, Maps picker & Open-in-Maps removed)}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta gmap 7 (Standard Edition): Full Built-in Google Maps Navigation UI on Page 3 & Edge-to-Edge Full Screen (smooth 60 FPS Zoom-In / Zoom-Out back to Page 3, Route Preview -> Start Navigation, Thai TTS Turn-by-Turn Voice Guidance with music ducking, Speedometer circle, 4 Google Maps layers, Maps picker & Open-in-Maps removed)}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-v1.3.H16: อ่านแบตตรงจาก BatteryManager.BATTERY_PROPERTY_CAPACITY 1:1 กับแถบสถานะมือถือ + ส่งข้อมูลไวขึ้น (150ms debounce / 12s keepalive) เพื่อแสดงแบต Realtime บนจอติดรถ}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"

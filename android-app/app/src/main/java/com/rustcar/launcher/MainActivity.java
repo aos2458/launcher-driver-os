@@ -242,12 +242,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         }
         if (launcherView != null) {
             launcherView.setRecentAppsOpen(false);
-        }
-        // If user pressed hardware Home from a Fullscreen Map opened on Page 3, clear Page 3 zoom-out
-        // (while keeping Mode 3 Mini Map zoom-out intact on Page 1!)
-        if (pendingMapZoomReturnPage != 0) {
-            pendingMapZoomReturnRect = null;
-            pendingMapZoomReturnPage = -1;
+            if (launcherView.isBuiltInFullScreenMapActive()) {
+                launcherView.cancelMapZoomAnimation();
+            }
         }
         // Pressing hardware Home button or waking from ACC returns smoothly to Page 1!
         NativeBridge.nativeOnHomePressed();
@@ -280,19 +277,6 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         if (launcherView != null) {
             launcherView.drainRustActions();
             launcherView.syncFromRust();
-            if (pendingMapZoomReturnRect != null) {
-                android.graphics.RectF retRect = pendingMapZoomReturnRect;
-                int retPage = pendingMapZoomReturnPage;
-                pendingMapZoomReturnRect = null;
-                pendingMapZoomReturnPage = -1;
-                if (launcherView.getCurrentPage() == retPage) {
-                    launcherView.startMapZoomOut(retRect);
-                } else {
-                    launcherView.cancelMapZoomAnimation();
-                }
-            } else {
-                launcherView.cancelMapZoomAnimation();
-            }
             launcherView.invalidate();
         }
     }
@@ -376,6 +360,11 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
     public void onBackPressed() {
         if (recentAppsOverlay != null && recentAppsOverlay.isOpen()) {
             recentAppsOverlay.hide(true);
+            return;
+        }
+        // If Built-in Full-Screen Google Maps is open, smoothly Zoom-Out right back to Page 3 (or Mini Map)!
+        if (launcherView != null && launcherView.isBuiltInFullScreenMapActive()) {
+            launcherView.exitBuiltInFullScreenMap();
             return;
         }
         // Handled by Rust: closes overlays / edit mode / returns to Page 1
@@ -801,9 +790,12 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
                     srcTag = mapPkg.substring(0, sep);
                     mapPkg = mapPkg.substring(sep + 1);
                 }
-                boolean navMode = "page3_nav".equals(srcTag);
-                if (navMode) srcTag = "page3";
-                launchMapWithSmoothZoom(srcTag, mapPkg, navMode);
+                if (launcherView != null) {
+                    boolean fromPage3 = !"mini".equals(srcTag);
+                    launcherView.enterBuiltInFullScreenMap(fromPage3);
+                } else {
+                    systemBridge.launchMapApp(mapPkg);
+                }
                 break;
             }
             case NativeBridge.ACTION_RESET_TRIP_ODOMETER:

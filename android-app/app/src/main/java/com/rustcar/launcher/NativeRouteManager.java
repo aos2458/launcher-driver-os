@@ -106,6 +106,7 @@ public final class NativeRouteManager {
         public final double totalDurationSec;
 
         // Live driving progress fields (updated smoothly on GPS fixes)
+        public volatile boolean navigatingStarted = false;
         public volatile int closestPolyIndex = 0;
         public volatile int currentStepIndex = 0;
         public volatile double remainingMeters;
@@ -174,20 +175,27 @@ public final class NativeRouteManager {
             return formatDistanceTh(nextTurnMeters);
         }
 
-        public String getCompactEtaSummary() {
-            if (arrived) return "ถึงปลายทางแล้ว";
+        public String getEtaDurationLabel() {
+            if (arrived) return "ถึงแล้ว";
             int mins = Math.max(1, (int) Math.round(remainingSec / 60.0));
-            String durTxt;
             if (mins >= 60) {
                 int hrs = mins / 60;
                 int remM = mins % 60;
-                durTxt = remM > 0 ? (hrs + " ชม. " + remM + " นาที") : (hrs + " ชม.");
-            } else {
-                durTxt = mins + " นาที";
+                return remM > 0 ? (hrs + " ชม. " + remM + " นาที") : (hrs + " ชม.");
             }
+            return mins + " นาที";
+        }
+
+        public String getEtaDistanceAndClockLabel() {
+            if (arrived) return destName;
             long arriveEpoch = System.currentTimeMillis() + Math.round(remainingSec * 1000.0);
             String etaClock = new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(arriveEpoch));
-            return durTxt + " · " + formatDistanceTh(remainingMeters) + " · " + etaClock;
+            return formatDistanceTh(remainingMeters) + " · " + etaClock + " น.";
+        }
+
+        public String getCompactEtaSummary() {
+            if (arrived) return "ถึงปลายทางแล้ว";
+            return getEtaDurationLabel() + " · " + getEtaDistanceAndClockLabel();
         }
 
         public String getMiniEtaSummary() {
@@ -206,10 +214,11 @@ public final class NativeRouteManager {
     private static final long REROUTE_COOLDOWN_MS = 14_000L;
     private static final double OFF_ROUTE_THRESHOLD_M = 85.0;
     private static final String USER_AGENT =
-            "DriveOS-Launcher/beta-gmap-6 (Android Automotive; https://github.com/aos2458/launcher-driver-os)";
+            "DriveOS-Launcher/beta-gmap-7 (Android Automotive; https://github.com/aos2458/launcher-driver-os)";
 
     private final Context appCtx;
     private final RouteListener listener;
+    private final NavVoiceGuide voiceGuide;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService netExec = Executors.newFixedThreadPool(2);
     private final float[] distTmp = new float[1];
@@ -225,6 +234,26 @@ public final class NativeRouteManager {
     public NativeRouteManager(Context context, RouteListener listener) {
         this.appCtx = context.getApplicationContext();
         this.listener = listener;
+        this.voiceGuide = new NavVoiceGuide(this.appCtx);
+    }
+
+    public boolean isVoiceMuted() {
+        return voiceGuide.isMuted();
+    }
+
+    public boolean toggleVoiceMute() {
+        boolean muted = voiceGuide.toggleMute();
+        notifyListener();
+        return muted;
+    }
+
+    public boolean startActiveNavigation() {
+        ActiveRoute r = activeRoute;
+        if (r == null) return false;
+        r.navigatingStarted = true;
+        voiceGuide.announceNavigationStart(r.destName, r.getDisplayInstruction());
+        notifyListener();
+        return true;
     }
 
     public ActiveRoute getActiveRoute() {
@@ -245,12 +274,15 @@ public final class NativeRouteManager {
         routingInProgress = false;
         routingStatusLabel = "";
         offRouteSinceMs = 0L;
+        voiceGuide.stopSpeaking();
+        voiceGuide.resetRouteTracking();
         notifyListener();
     }
 
     public void destroy() {
         destroyed = true;
         routeRequestGen++;
+        voiceGuide.destroy();
         try {
             netExec.shutdownNow();
         } catch (Throwable ignored) {}
@@ -442,10 +474,16 @@ public final class NativeRouteManager {
             }
 
             if (destroyed || gen != routeRequestGen) return;
+            if (isReroute) {
+                built.navigatingStarted = true;
+            }
             activeRoute = built;
             routingInProgress = false;
             routingStatusLabel = "";
             offRouteSinceMs = 0L;
+            if (!isReroute) {
+                voiceGuide.resetRouteTracking();
+            }
             notifyListener();
         });
         return gen;
@@ -467,6 +505,9 @@ public final class NativeRouteManager {
                 r.remainingMeters = 0.0;
                 r.remainingSec = 0.0;
                 r.nextTurnMeters = 0.0;
+                if (r.navigatingStarted) {
+                    voiceGuide.onLiveProgress(r.currentStepIndex, 0.0, "", true);
+                }
                 notifyListener();
                 return true;
             }
@@ -518,6 +559,9 @@ public final class NativeRouteManager {
             RouteStep activeStep = r.steps[cur];
             Location.distanceBetween(carLat, carLon, activeStep.lat, activeStep.lon, distTmp);
             r.nextTurnMeters = Math.max(0.0, distTmp[0]);
+            if (r.navigatingStarted) {
+                voiceGuide.onLiveProgress(cur, r.nextTurnMeters, activeStep.instruction, false);
+            }
         }
 
         // 4. Smart Auto-Reroute if car deviates > 85m off-route for >= 4 seconds
@@ -530,6 +574,9 @@ public final class NativeRouteManager {
                     && (now - lastRerouteMs) >= REROUTE_COOLDOWN_MS) {
                 lastRerouteMs = now;
                 offRouteSinceMs = 0L;
+                if (r.navigatingStarted) {
+                    voiceGuide.announceRerouting();
+                }
                 requestOsrmRoute(carLat, carLon, r.destLat, r.destLon, r.destName, true);
             }
         } else {

@@ -126,9 +126,9 @@ impl Default for OtaState {
         Self {
             status: ota_status::IDLE,
             progress: 0,
-            current_version: "beta gmap 6".to_string(),
+            current_version: "beta gmap 7".to_string(),
             latest_version: String::new(),
-            message: "Beta GMap 6 · Google Maps 60 FPS + Auto-Link GPS".to_string(),
+            message: "Beta GMap 7 · Full Built-in Google Maps Navigation + Zoom".to_string(),
         }
     }
 }
@@ -1457,27 +1457,6 @@ impl LauncherEngine {
         if self.layout.page3_map_zoom_out_btn.contains(x, y) {
             self.map_zoom_level = (self.map_zoom_level - 1).clamp(11, 18);
             self.push_action(action_kind::MAP_CONTROL, format!("zoom|{}", self.map_zoom_level));
-            return;
-        }
-        if self.layout.page3_nav_btn.contains(x, y) {
-            self.push_action(
-                action_kind::LAUNCH_MAP_ZOOM,
-                format!("page3_nav|{}", self.config.map_package),
-            );
-            return;
-        }
-        if self.layout.page3_loc_btn.contains(x, y) {
-            self.map_zoom_level = 16;
-            self.push_action(action_kind::MAP_CONTROL, "recenter".to_string());
-            self.show_toast("Centered on current location");
-            return;
-        }
-        if self.layout.page3_trip_reset_btn.contains(x, y) {
-            self.reset_trip_odometer();
-            return;
-        }
-        if self.layout.map_launch_btn.contains(x, y) {
-            self.push_action(action_kind::LAUNCH_MAP, self.config.map_package.clone());
             return;
         }
     }
