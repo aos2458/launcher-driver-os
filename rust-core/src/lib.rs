@@ -758,7 +758,7 @@ pub unsafe extern "C" fn Java_com_rustcar_launcher_NativeBridge_nativeGetFrameSt
             e.config.live_wp_res.clamp(0, 6),
             // Car Stereo Edition: Background BT Audio Keep-Alive [73]
             if e.config.keep_bt_audio_bg { 1 } else { 0 },
-            // Beta Home Right Widget Mode & Page 3 Zero-Root Hybrid Map [74..78]
+            // Beta Home Right Widget Mode & Page 3 Hybrid Map [74..78]
             e.config.right_widget_mode.clamp(0, 2),
             if e.nav.active { 1 } else { 0 },
             e.map_zoom_level.clamp(11, 18),
@@ -3359,7 +3359,7 @@ mod tests {
     }
 
     #[test]
-    fn test_beta3_map_engine_toggle_persistence_and_display_layout() {
+    fn test_beta4_builtin_activityview_3mode_cycle_persistence_and_layout() {
         let mut engine = LauncherEngine::new(String::new());
         engine.resize(1280.0, 720.0, 1.5);
 
@@ -3384,32 +3384,30 @@ mod tests {
             .rect;
         assert!(eng_pill.right() < map_pill.x, "Map engine pill and GPS picker pill must not overlap");
 
-        // Tap 1: 0 -> 1 (ActivityView OEM)
+        // Tap 1: 0 -> 1 (Built-in DriveOS ActivityView) & emits SET_MAP_ENGINE_MODE("1")
         engine.on_touch(0, eng_pill.cx(), eng_pill.cy(), 100);
         engine.on_touch(2, eng_pill.cx(), eng_pill.cy(), 130);
         assert_eq!(engine.config.map_engine_mode, 1);
-        let act1 = engine.pop_action().expect("Expected SET_MAP_ENGINE_MODE(1) action");
+        let act1 = engine.pop_action().expect("Expected SET_MAP_ENGINE_MODE=1 action");
         assert_eq!(act1.kind, state::action_kind::SET_MAP_ENGINE_MODE);
         assert_eq!(act1.arg, "1");
+        assert_eq!(LauncherConfig::deserialize(&engine.config.serialize()).map_engine_mode, 1);
 
-        // Tap 2: 1 -> 2 (No-Root Freeform Window)
+        // Tap 2: 1 -> 2 (Freeform Window Box) & emits SET_MAP_ENGINE_MODE("2")
         engine.on_touch(0, eng_pill.cx(), eng_pill.cy(), 160);
         engine.on_touch(2, eng_pill.cx(), eng_pill.cy(), 190);
         assert_eq!(engine.config.map_engine_mode, 2);
-        let act2 = engine.pop_action().expect("Expected SET_MAP_ENGINE_MODE(2) action");
+        let act2 = engine.pop_action().expect("Expected SET_MAP_ENGINE_MODE=2 action");
         assert_eq!(act2.kind, state::action_kind::SET_MAP_ENGINE_MODE);
         assert_eq!(act2.arg, "2");
+        assert_eq!(LauncherConfig::deserialize(&engine.config.serialize()).map_engine_mode, 2);
 
-        // Config persistence roundtrip for Freeform mode (2)
-        let restored = LauncherConfig::deserialize(&engine.config.serialize());
-        assert_eq!(restored.map_engine_mode, 2);
-
-        // Tap 3: 2 -> 0 (wraps cleanly back to Native 60 FPS)
+        // Tap 3: 2 -> 0 (Native 60 FPS)
         engine.on_touch(0, eng_pill.cx(), eng_pill.cy(), 220);
         engine.on_touch(2, eng_pill.cx(), eng_pill.cy(), 250);
         assert_eq!(engine.config.map_engine_mode, 0);
 
-        // Set back to 2 then verify Factory Reset restores Native 60 FPS (0)
+        // Set back to 2, then verify Factory Reset restores Native 60 FPS (0)
         engine.config.map_engine_mode = 2;
         engine.settings_tab = 5;
         engine.reset_confirm_open = true;

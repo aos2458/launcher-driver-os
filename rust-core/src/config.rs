@@ -138,7 +138,9 @@ pub struct LauncherConfig {
     pub live_wp_res: i32,
     /// Home Page 1 lower-right widget mode: 0 = BT & Call (default), 1 = GPS Speed & Trip, 2 = Mini Live Map.
     pub right_widget_mode: i32,
-    /// Map rendering engine (beta 4, Zero-Root): 0 = Native 60 FPS Dark Map (default), 1 = OEM ActivityView (Android 9-11), 2 = Freeform Window In-Frame (Android 10-15).
+    /// Map rendering engine (beta 4): 0 = Native 60 FPS Dark Map (default),
+    /// 1 = Built-in DriveOS ActivityView (OEM AV -> Custom VirtualDisplay Direct/Root -> Auto-Fallback),
+    /// 2 = Freeform Window Box (zero-root Android 10+ setLaunchBounds).
     pub map_engine_mode: i32,
     /// Persisted GPS Trip Odometer distance in meters (resettable to 0.0 from Mode 2 or Page 3).
     pub trip_distance_m: f64,

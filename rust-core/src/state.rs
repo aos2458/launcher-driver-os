@@ -129,7 +129,7 @@ impl Default for OtaState {
             progress: 0,
             current_version: "beta 4".to_string(),
             latest_version: String::new(),
-            message: "Beta 4 · Zero-Root Hybrid Map (Native + ActivityView + Freeform)".to_string(),
+            message: "Beta 4 · Built-in DriveOS ActivityView".to_string(),
         }
     }
 }
@@ -2493,15 +2493,15 @@ impl LauncherEngine {
                 self.show_toast("Right Widget: Mini Live Map");
             }
             settings_id::TOGGLE_MAP_ENGINE => {
-                self.config.map_engine_mode = (self.config.map_engine_mode.clamp(0, 2) + 1) % 3;
+                self.config.map_engine_mode = (self.config.map_engine_mode + 1) % 3;
                 self.save_config();
                 self.push_action(
                     action_kind::SET_MAP_ENGINE_MODE,
                     self.config.map_engine_mode.to_string(),
                 );
                 self.show_toast(match self.config.map_engine_mode {
-                    1 => "Map Engine: ActivityView (OEM Android 9-11 · Auto-Fallback)",
-                    2 => "Map Engine: Freeform Window (No-Root Android 10+ · In Frame)",
+                    1 => "Map Engine: Built-in DriveOS ActivityView (OEM / Custom VD / Root)",
+                    2 => "Map Engine: Freeform Window Box (Zero-Root Android 10+)",
                     _ => "Map Engine: Native 60 FPS Dark Map",
                 });
             }

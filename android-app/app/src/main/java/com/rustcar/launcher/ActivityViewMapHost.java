@@ -1,11 +1,6 @@
 package com.rustcar.launcher;
 
-import android.content.ComponentName;
 import android.content.Context;
-import android.content.Intent;
-import android.content.pm.LauncherActivityInfo;
-import android.content.pm.LauncherApps;
-import android.content.pm.PackageManager;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Outline;
@@ -13,44 +8,24 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
-import android.hardware.display.VirtualDisplay;
-import android.os.Build;
-import android.os.Handler;
-import android.os.Looper;
-import android.os.Process;
 import android.text.TextPaint;
 import android.text.TextUtils;
-import android.util.AttributeSet;
 import android.view.Gravity;
 import android.view.MotionEvent;
-import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.widget.FrameLayout;
 
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Field;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
-import java.util.List;
-
 /**
- * Pure Java 8 Reflection Host for AOSP `android.app.ActivityView` (beta 3 — Experimental).
+ * Viewport & Overlay Host for DriveOS's Built-in Custom ActivityView (`DriveOSActivityView`, beta 4).
  *
- * Allows Android 9-11 car head units whose OEM ROM unlocked `ActivityView` (e.g. FYT UIS7862,
- * Topway TS10/TS18, Jancar RK3326, XYAuto, or rooted/priv-app head units) to embed the REAL
- * Google Maps, iGO, Waze, Sygic, or other GPS APK directly inside Mini Map (Page 1 Mode 3)
- * and Page 3 (3/3)!
- *
- * Zero-crash & Auto-Fallback Guarantees:
- * - On Android < 9, Android 12+ AOSP (where ActivityView was removed), or locked ROMs that
- *   throw SecurityException / fail VirtualDisplay init: releases cleanly and notifies the host
- *   with an exact human-readable reason while seamlessly revealing DriveOS's Native 60 FPS Map!
- * - Strictly hides when overlays, Recent Apps, Screen Blackout, or page swipes are active so
- *   the internal SurfaceView never bleeds above Settings / App Drawer.
- * - Calls `ActivityView.onLocationChanged()` whenever bounds move so touches align 1:1.
- * - Floating Pioneer glass "[ ] Full screen" + bottom-left "[GPS App v]" pills stay crisp on top.
+ * Positions `DriveOSActivityView` cleanly inside Mini Map (Page 1 Mode 3) or Page 3 (3/3),
+ * strictly hides during page swipes / overlays / zoom / screen blackout so the internal SurfaceView
+ * never bleeds above Settings or App Drawer, and renders crisp Pioneer glass floating pills on top:
+ *  - Top-right "[ ] Full screen"
+ *  - Top-left subtle backend badge ("AV · OEM" / "AV · Direct" / "AV · Root")
+ *  - Bottom-left GPS App Switcher on Page 3 ("[📍 Google Maps v]" / "[📍 iGO v]")
  */
 public final class ActivityViewMapHost extends FrameLayout {
 
@@ -65,34 +40,19 @@ public final class ActivityViewMapHost extends FrameLayout {
     private static final int SLOT_MINI = 1;
     private static final int SLOT_PAGE3 = 2;
 
-    private static final long READY_POLL_INTERVAL_MS = 120L;
-    private static final int READY_POLL_MAX_TRIES = 22; // ~2.6s timeout -> clean auto-fallback
-
     private final HostCallback callback;
     private final float density;
-    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final FullScreenPillButton fullScreenBtn;
     private final MapAppPillButton mapAppBtn;
+    private final BackendBadgeView backendBadgeView;
     private final BorderOverlay borderOverlay;
 
+    private DriveOSActivityView driveOsAv;
     private boolean engineEnabled = false;
     private boolean hostResumed = true;
     private boolean lowMemoryDisabled = false;
     private boolean failedInSession = false;
     private String lastFailureReason = "";
-
-    private ViewGroup activityView;
-    private Method mStartActivityIntent;
-    private Method mGetVirtualDisplayId;
-    private Method mOnLocationChanged;
-    private Method mRelease;
-    private Field fVirtualDisplay;
-    private Field fTaskEmbedder;
-
-    private boolean virtualDisplayReady = false;
-    private boolean activityLaunched = false;
-    private String launchedPackage = "";
-    private int readyPollCount = 0;
 
     private int activeSlot = SLOT_NONE;
     private String activeMapPkg = "";
@@ -104,28 +64,6 @@ public final class ActivityViewMapHost extends FrameLayout {
     private int fsBtnH = 0;
     private int fsBtnMarginR = 0;
     private int fsBtnMarginT = 0;
-
-    private final Runnable readyPollRunnable = new Runnable() {
-        @Override
-        public void run() {
-            if (!engineEnabled || !hostResumed || activityView == null || getVisibility() != VISIBLE) {
-                return;
-            }
-            int dispId = queryVirtualDisplayId();
-            if (dispId > 0) {
-                virtualDisplayReady = true;
-                notifyLocationChangedSafe();
-                launchTargetMapIntoActivityViewIfNeeded();
-                return;
-            }
-            readyPollCount++;
-            if (readyPollCount >= READY_POLL_MAX_TRIES) {
-                triggerFallback("ROM ไม่เปิดสิทธิ์ ActivityView — กลับใช้ Native 60 FPS (ลองเปลี่ยนเป็น Map: Freeform แบบไม่ Root ได้)");
-                return;
-            }
-            mainHandler.postDelayed(this, READY_POLL_INTERVAL_MS);
-        }
-    };
 
     public ActivityViewMapHost(Context context, HostCallback callback) {
         super(context);
@@ -149,6 +87,12 @@ public final class ActivityViewMapHost extends FrameLayout {
         borderOverlay = new BorderOverlay(context);
         addView(borderOverlay, new LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        backendBadgeView = new BackendBadgeView(context);
+        backendBadgeView.setVisibility(GONE);
+        addView(backendBadgeView, new LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.START));
 
         fullScreenBtn = new FullScreenPillButton(context);
         fullScreenBtn.setOnClickListener(v -> {
@@ -174,8 +118,8 @@ public final class ActivityViewMapHost extends FrameLayout {
 
     public boolean isShowingEmbeddedApp() {
         return engineEnabled && !failedInSession && !lowMemoryDisabled
-                && getVisibility() == VISIBLE && activityView != null
-                && virtualDisplayReady && activityLaunched;
+                && getVisibility() == VISIBLE && driveOsAv != null
+                && driveOsAv.isShowingEmbeddedApp();
     }
 
     public String getLastFailureReason() {
@@ -186,17 +130,14 @@ public final class ActivityViewMapHost extends FrameLayout {
         if (this.engineEnabled == enabled) return;
         this.engineEnabled = enabled;
         if (enabled) {
-            // Re-arm probe cleanly whenever user explicitly toggles ActivityView ON
+            // Re-arm cleanly whenever user explicitly enables Built-in ActivityView
             failedInSession = false;
             lowMemoryDisabled = false;
             lastFailureReason = "";
-            String probeErr = probeActivityViewClass();
-            if (probeErr != null) {
-                triggerFallback(probeErr);
-            }
+            DriveOSActivityView.resetRootProbeCache();
         } else {
             hideImmediately();
-            releaseActivityViewInternal();
+            releaseDriveOsAvInternal();
         }
     }
 
@@ -272,6 +213,13 @@ public final class ActivityViewMapHost extends FrameLayout {
             lp.rightMargin = fmr;
             lp.topMargin = fmt;
             fullScreenBtn.setLayoutParams(lp);
+
+            FrameLayout.LayoutParams blp = (FrameLayout.LayoutParams) backendBadgeView.getLayoutParams();
+            blp.width = Math.max(Math.round(68f * density), Math.round(fh * 2.5f));
+            blp.height = Math.max(Math.round(22f * density), Math.round(fh * 0.72f));
+            blp.leftMargin = fmr;
+            blp.topMargin = fmt + Math.max(0, (fh - blp.height) / 2);
+            backendBadgeView.setLayoutParams(blp);
         }
 
         if (isPage3) {
@@ -295,30 +243,32 @@ public final class ActivityViewMapHost extends FrameLayout {
             mapAppBtn.setVisibility(GONE);
         }
 
-        if (!ensureActivityViewCreated()) {
+        ensureDriveOsAvCreated();
+        if (driveOsAv == null || failedInSession) {
             return;
         }
 
         if (getVisibility() != VISIBLE) {
             setVisibility(VISIBLE);
-            readyPollCount = 0;
-            mainHandler.removeCallbacks(readyPollRunnable);
-            mainHandler.postDelayed(readyPollRunnable, 90L);
+            driveOsAv.onHostVisible();
         }
+        driveOsAv.setTargetApp(activeMapPkg, activeMapLabel);
 
         if (sizeChanged || posChanged) {
-            post(this::notifyLocationChangedSafe);
-        }
-
-        if (virtualDisplayReady) {
-            launchTargetMapIntoActivityViewIfNeeded();
+            post(() -> {
+                if (driveOsAv != null) {
+                    driveOsAv.onLocationChangedSafe();
+                }
+            });
         }
         borderOverlay.invalidate();
     }
 
     public void hideImmediately() {
         activeSlot = SLOT_NONE;
-        mainHandler.removeCallbacks(readyPollRunnable);
+        if (driveOsAv != null) {
+            driveOsAv.onHostHidden();
+        }
         if (getVisibility() != GONE) {
             setVisibility(GONE);
             if (callback != null) {
@@ -340,287 +290,130 @@ public final class ActivityViewMapHost extends FrameLayout {
         hostResumed = false;
         hideImmediately();
         if (isLowRamDevice) {
-            releaseActivityViewInternal();
+            releaseDriveOsAvInternal();
         }
     }
 
     public void onTrimMemoryCritical() {
         lowMemoryDisabled = true;
         hideImmediately();
-        releaseActivityViewInternal();
+        releaseDriveOsAvInternal();
     }
 
     public void onHostDestroy() {
         hostResumed = false;
         hideImmediately();
-        releaseActivityViewInternal();
+        releaseDriveOsAvInternal();
     }
 
-    // -------------------------------------------------------------------------
-    // AOSP `android.app.ActivityView` Reflection Engine
-    // -------------------------------------------------------------------------
+    private void ensureDriveOsAvCreated() {
+        if (driveOsAv != null || failedInSession || lowMemoryDisabled) return;
 
-    public static String probeActivityViewClass() {
-        if (Build.VERSION.SDK_INT < 28) {
-            return "ActivityView ต้องใช้ Android 9+ (เครื่องนี้ Android " + Build.VERSION.RELEASE
-                    + ") — ใช้แผนที่ Native 60 FPS";
-        }
-        try {
-            Class<?> avClass = Class.forName("android.app.ActivityView");
-            avClass.getMethod("startActivity", Intent.class);
-            return null;
-        } catch (ClassNotFoundException e) {
-            return "Android " + Build.VERSION.RELEASE
-                    + " ไม่มี ActivityView — กลับใช้ Native 60 FPS (ลองเปลี่ยนเป็น Map: Freeform แบบไม่ Root ได้)";
-        } catch (Throwable t) {
-            return "ROM ล็อกสิทธิ์ ActivityView (" + t.getClass().getSimpleName()
-                    + ") — กลับใช้ Native 60 FPS (ลอง Map: Freeform ได้)";
-        }
-    }
-
-    private boolean ensureActivityViewCreated() {
-        if (activityView != null) return true;
-        if (failedInSession || lowMemoryDisabled) return false;
-
-        try {
-            Class<?> avClass = Class.forName("android.app.ActivityView");
-            Object instance = instantiateActivityView(avClass, getContext());
-            if (!(instance instanceof ViewGroup)) {
-                triggerFallback("ActivityView ไม่ใช่ ViewGroup — ใช้แผนที่ Native 60 FPS");
-                return false;
-            }
-            ViewGroup av = (ViewGroup) instance;
-            mStartActivityIntent = avClass.getMethod("startActivity", Intent.class);
-            mGetVirtualDisplayId = findOptionalMethod(avClass, "getVirtualDisplayId");
-            mOnLocationChanged = findOptionalMethod(avClass, "onLocationChanged");
-            mRelease = findOptionalMethod(avClass, "release");
-            fVirtualDisplay = findOptionalField(avClass, "mVirtualDisplay");
-            fTaskEmbedder = findOptionalField(avClass, "mTaskEmbedder");
-
-            // Keep internal SurfaceView behind our floating glass pills
-            configureInternalSurfaceView(av);
-
-            activityView = av;
-            virtualDisplayReady = false;
-            activityLaunched = false;
-            launchedPackage = "";
-
-            // Insert at index 0 cleanly BEHIND borderOverlay, fullScreenBtn, and mapAppBtn!
-            addView(av, 0, new LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            return true;
-        } catch (Throwable t) {
-            Throwable root = unwrapInvocation(t);
-            triggerFallback("ROM บล็อก ActivityView (" + root.getClass().getSimpleName()
-                    + ") — กลับใช้แผนที่ Native 60 FPS");
-            return false;
-        }
-    }
-
-    private static Object instantiateActivityView(Class<?> avClass, Context ctx) throws Exception {
-        // 1. Standard OEM skin constructor across Android 9-11 (defaults singleTaskInstance=false)
-        try {
-            Constructor<?> c1 = avClass.getConstructor(Context.class);
-            return c1.newInstance(ctx);
-        } catch (NoSuchMethodException ignored) {}
-
-        // 2. Android 9-11: ActivityView(Context, AttributeSet, int)
-        try {
-            Constructor<?> c3 = avClass.getConstructor(Context.class, AttributeSet.class, int.class);
-            return c3.newInstance(ctx, null, 0);
-        } catch (NoSuchMethodException ignored) {}
-
-        // 3. Android 10-11: ActivityView(Context, AttributeSet, int, boolean singleTaskInstance)
-        Constructor<?> c4 = avClass.getConstructor(Context.class, AttributeSet.class, int.class, boolean.class);
-        return c4.newInstance(ctx, null, 0, false);
-    }
-
-    private static void configureInternalSurfaceView(ViewGroup av) {
-        try {
-            for (int i = 0; i < av.getChildCount(); i++) {
-                View ch = av.getChildAt(i);
-                if (ch instanceof SurfaceView) {
-                    SurfaceView sv = (SurfaceView) ch;
-                    sv.setZOrderOnTop(false);
-                    sv.setZOrderMediaOverlay(false);
+        DriveOSActivityView av = new DriveOSActivityView(getContext(), new DriveOSActivityView.StateCallback() {
+            @Override
+            public void onReady(DriveOSActivityView view, int displayId, int backend, String backendBadge) {
+                if (view != driveOsAv) return;
+                if (backendBadge != null && !backendBadge.isEmpty()) {
+                    backendBadgeView.setLabel(backendBadge);
+                    backendBadgeView.setVisibility(VISIBLE);
                 }
             }
-        } catch (Throwable ignored) {}
-    }
 
-    private int queryVirtualDisplayId() {
-        if (activityView == null) return -1;
-        // 1. Android 10-11 direct getter
-        if (mGetVirtualDisplayId != null) {
-            try {
-                Object res = mGetVirtualDisplayId.invoke(activityView);
-                if (res instanceof Integer) {
-                    return (Integer) res;
+            @Override
+            public void onActivityLaunched(
+                    DriveOSActivityView view, String packageName, int backend, String backendBadge) {
+                if (view != driveOsAv) return;
+                if (backendBadge != null && !backendBadge.isEmpty()) {
+                    backendBadgeView.setLabel(backendBadge);
+                    backendBadgeView.setVisibility(VISIBLE);
                 }
-            } catch (Throwable ignored) {}
-        }
-        // 2. Android 9 mVirtualDisplay field fallback
-        if (fVirtualDisplay != null) {
-            try {
-                Object vd = fVirtualDisplay.get(activityView);
-                if (vd instanceof VirtualDisplay && ((VirtualDisplay) vd).getDisplay() != null) {
-                    return ((VirtualDisplay) vd).getDisplay().getDisplayId();
-                }
-            } catch (Throwable ignored) {}
-        }
-        // 3. Android 11 mTaskEmbedder fallback
-        if (fTaskEmbedder != null) {
-            try {
-                Object te = fTaskEmbedder.get(activityView);
-                if (te != null) {
-                    Method getId = findOptionalMethod(te.getClass(), "getId");
-                    if (getId != null) {
-                        Object res = getId.invoke(te);
-                        if (res instanceof Integer) return (Integer) res;
-                    }
-                }
-            } catch (Throwable ignored) {}
-        }
-        return -1;
-    }
-
-    private void notifyLocationChangedSafe() {
-        if (activityView == null || mOnLocationChanged == null || getVisibility() != VISIBLE) return;
-        try {
-            mOnLocationChanged.invoke(activityView);
-        } catch (Throwable ignored) {}
-    }
-
-    private void launchTargetMapIntoActivityViewIfNeeded() {
-        if (activityView == null || mStartActivityIntent == null || !virtualDisplayReady || failedInSession) {
-            return;
-        }
-        String pkg = resolveTargetMapPackage();
-        if (pkg.isEmpty()) {
-            return;
-        }
-        if (activityLaunched && pkg.equals(launchedPackage)) {
-            return;
-        }
-        Intent launch = buildEmbeddedLaunchIntent(pkg);
-        if (launch == null) {
-            return;
-        }
-        try {
-            mStartActivityIntent.invoke(activityView, launch);
-            activityLaunched = true;
-            launchedPackage = pkg;
-            notifyLocationChangedSafe();
-            if (callback != null) {
-                callback.onActivityViewStateChanged(true);
-            }
-        } catch (Throwable t) {
-            Throwable root = unwrapInvocation(t);
-            triggerFallback("ROM ไม่อนุญาตฝัง " + activeMapLabel + " (" + root.getClass().getSimpleName()
-                    + ") — กลับใช้แผนที่ Native 60 FPS");
-        }
-    }
-
-    private String resolveTargetMapPackage() {
-        if (activeMapPkg != null && !activeMapPkg.isEmpty()) {
-            return activeMapPkg;
-        }
-        // Default to Google Maps if installed
-        try {
-            getContext().getPackageManager().getPackageInfo("com.google.android.apps.maps", 0);
-            return "com.google.android.apps.maps";
-        } catch (Throwable ignored) {}
-        return "";
-    }
-
-    private Intent buildEmbeddedLaunchIntent(String pkg) {
-        PackageManager pm = getContext().getPackageManager();
-        Intent i = null;
-        try {
-            i = pm.getLaunchIntentForPackage(pkg);
-            if (i == null) {
-                i = pm.getLeanbackLaunchIntentForPackage(pkg);
-            }
-            if (i == null) {
-                LauncherApps la = (LauncherApps) getContext().getSystemService(Context.LAUNCHER_APPS_SERVICE);
-                if (la != null) {
-                    List<LauncherActivityInfo> list = la.getActivityList(pkg, Process.myUserHandle());
-                    if (list != null && !list.isEmpty()) {
-                        ComponentName cn = list.get(0).getComponentName();
-                        i = new Intent(Intent.ACTION_MAIN);
-                        i.addCategory(Intent.CATEGORY_LAUNCHER);
-                        i.setComponent(cn);
-                    }
+                if (callback != null) {
+                    callback.onActivityViewStateChanged(true);
                 }
             }
-        } catch (Throwable ignored) {}
-        if (i != null) {
-            // ActivityView requires NEW_TASK | MULTIPLE_TASK (or singleTaskInstance handles reuse cleanly)
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
-        }
-        return i;
+
+            @Override
+            public void onFailed(DriveOSActivityView view, String reasonMessage) {
+                if (view != driveOsAv) return;
+                failedInSession = true;
+                lastFailureReason = (reasonMessage != null) ? reasonMessage : "Built-in ActivityView unavailable";
+                backendBadgeView.setVisibility(GONE);
+                hideImmediately();
+                releaseDriveOsAvInternal();
+                if (callback != null) {
+                    callback.onActivityViewFallback(lastFailureReason);
+                }
+            }
+        });
+
+        driveOsAv = av;
+        // Insert at index 0 cleanly BEHIND borderOverlay, backendBadgeView, fullScreenBtn, and mapAppBtn
+        addView(av, 0, new LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        av.initializeEngine();
     }
 
-    private void triggerFallback(String reason) {
-        failedInSession = true;
-        lastFailureReason = (reason != null) ? reason : "ActivityView unavailable";
-        hideImmediately();
-        releaseActivityViewInternal();
-        if (callback != null) {
-            callback.onActivityViewFallback(lastFailureReason);
-        }
-    }
-
-    private void releaseActivityViewInternal() {
-        mainHandler.removeCallbacks(readyPollRunnable);
-        ViewGroup av = activityView;
-        activityView = null;
-        virtualDisplayReady = false;
-        activityLaunched = false;
-        launchedPackage = "";
+    private void releaseDriveOsAvInternal() {
+        backendBadgeView.setVisibility(GONE);
+        DriveOSActivityView av = driveOsAv;
+        driveOsAv = null;
         if (av != null) {
-            try {
-                if (mRelease != null) {
-                    mRelease.invoke(av);
-                }
-            } catch (Throwable ignored) {}
-            try {
-                removeView(av);
-            } catch (Throwable ignored) {}
+            try { av.release(); } catch (Throwable ignored) {}
+            try { removeView(av); } catch (Throwable ignored) {}
         }
     }
 
-    private static Method findOptionalMethod(Class<?> cls, String name) {
-        try {
-            Method m = cls.getMethod(name);
-            m.setAccessible(true);
-            return m;
-        } catch (Throwable ignored) {
-            try {
-                Method m = cls.getDeclaredMethod(name);
-                m.setAccessible(true);
-                return m;
-            } catch (Throwable ignored2) {
-                return null;
+    // -------------------------------------------------------------------------
+    // Floating Top-Left Subtle Backend Indicator ("AV · OEM" / "AV · Direct" / "AV · Root")
+    // -------------------------------------------------------------------------
+
+    private final class BackendBadgeView extends View {
+        private final Paint fillP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint strokeP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final TextPaint txtP = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint.FontMetrics fm = new Paint.FontMetrics();
+        private final RectF box = new RectF();
+        private String label = "AV · OEM";
+
+        BackendBadgeView(Context ctx) {
+            super(ctx);
+            setClickable(false);
+            setFocusable(false);
+            strokeP.setStyle(Paint.Style.STROKE);
+            txtP.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+            txtP.setTextAlign(Paint.Align.CENTER);
+        }
+
+        void setLabel(String next) {
+            String clean = (next != null) ? next.trim() : "";
+            if (!clean.equals(label)) {
+                label = clean;
+                invalidate();
             }
         }
-    }
 
-    private static Field findOptionalField(Class<?> cls, String name) {
-        try {
-            Field f = cls.getDeclaredField(name);
-            f.setAccessible(true);
-            return f;
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
+        @Override
+        protected void onDraw(Canvas c) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 4 || h <= 4 || label.isEmpty()) return;
+            float pad = Math.max(1f, 1f * density);
+            box.set(pad, pad, w - pad, h - pad);
+            float rad = box.height() * 0.5f;
 
-    private static Throwable unwrapInvocation(Throwable t) {
-        if (t instanceof InvocationTargetException && ((InvocationTargetException) t).getTargetException() != null) {
-            return ((InvocationTargetException) t).getTargetException();
+            fillP.setColor(0xC80B192B);
+            c.drawRoundRect(box, rad, rad, fillP);
+            strokeP.setColor(0x904EE2FF);
+            strokeP.setStrokeWidth(Math.max(1f, 1.1f * density));
+            c.drawRoundRect(box, rad, rad, strokeP);
+
+            float fSz = Math.max(8.5f, Math.min(box.height() * 0.46f, 12.5f * density));
+            txtP.setTextSize(fSz);
+            txtP.setColor(0xFFB8F0FF);
+            txtP.getFontMetrics(fm);
+            float baseY = box.centerY() - (fm.ascent + fm.descent) * 0.5f;
+            c.drawText(label, box.centerX(), baseY, txtP);
         }
-        return t;
     }
 
     // -------------------------------------------------------------------------

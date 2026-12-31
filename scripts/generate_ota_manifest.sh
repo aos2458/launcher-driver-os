@@ -9,8 +9,8 @@ STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-beta4-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta 4 (Car Stereo Edition): Zero-Root 3-Engine Hybrid Map — Native 60 FPS Dark Map + OSRM Routing (default), OEM ActivityView (Android 9-11), and Built-in Non-Root Freeform Window (Android 10-15 In Frame with exact bounds + Full screen reset)}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta 4 (Standard Edition): Zero-Root 3-Engine Hybrid Map — Native 60 FPS Dark Map + OSRM Routing (default), OEM ActivityView, and Built-in Non-Root Freeform Window (Android 10-15 In Frame with exact bounds + Full screen reset)}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta 4 (Car Stereo Edition): Built-in Custom DriveOSActivityView (3-tier cascade: OEM ActivityView -> Custom VirtualDisplay Direct -> Custom VirtualDisplay Root Bridge) + Freeform Window Box mode + Native 60 FPS Interactive Dark Map & OSRM Routing auto-fallback}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta 4 (Standard Edition): Built-in Custom DriveOSActivityView (3-tier cascade: OEM ActivityView -> Custom VirtualDisplay Direct -> Custom VirtualDisplay Root Bridge) + Freeform Window Box mode + Native 60 FPS Interactive Dark Map & OSRM Routing auto-fallback}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-v1.3.H16: อ่านแบตตรงจาก BatteryManager.BATTERY_PROPERTY_CAPACITY 1:1 กับแถบสถานะมือถือ + ส่งข้อมูลไวขึ้น (150ms debounce / 12s keepalive) เพื่อแสดงแบต Realtime บนจอติดรถ}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"
