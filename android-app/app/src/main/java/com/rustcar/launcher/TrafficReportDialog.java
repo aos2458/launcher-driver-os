@@ -27,7 +27,7 @@ import android.widget.TextView;
 import java.util.List;
 
 /**
- * Kenwood + Pioneer Matte Frosted Traffic Reporting Cockpit (beta gmap 16).
+ * Kenwood + Pioneer Frosted-Matte Traffic Reporting Cockpit (beta gmap 16).
  * - Matches Driver-OS Home Widgets & Settings Cockpit 1:1 (neutral smoked obsidian glass,
  *   frosted 1px hairline borders, etched dividers, custom automotive vector icons, zero AI slop)
  * - Live Traffic toggle switch + 4-step traffic flow legend bar
@@ -451,9 +451,9 @@ public final class TrafficReportDialog {
     private static GradientDrawable makeShellPanelBg(float d) {
         GradientDrawable bg = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xF01C2532, 0xF5141C27, 0xF90E141D});
+                new int[]{0xEA0D121B, 0xF2070A10, 0xF605070C});
         bg.setCornerRadius(16f * d);
-        bg.setStroke(Math.max(1, Math.round(1.2f * d)), 0x58FFFFFF);
+        bg.setStroke(Math.max(1, Math.round(1.2f * d)), 0x3EFFFFFF);
         return bg;
     }
 

@@ -9,8 +9,8 @@ STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-beta-gmap-16-android7.1+.
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta gmap 16 (Car Stereo Edition): High-Readability Matte Frosted Map HUD (Sandblasted Cloudy Frosted Emerald Turn Banner, Matte Frosted Slate ETA Console, Speedometer, Search Bar, Instrument Rail & Modals) with WCAG AAA Daylight & Night Contrast}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta gmap 16 (Standard Edition): High-Readability Matte Frosted Map HUD (Sandblasted Cloudy Frosted Emerald Turn Banner, Matte Frosted Slate ETA Console, Speedometer, Search Bar, Instrument Rail & Modals) with WCAG AAA Daylight & Night Contrast}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta gmap 16 (Car Stereo Edition): True 2-Pass Frosted-Matte Backdrop Blur on Map HUD, Fix Shader Alpha-Bleed Bug (applyUnitShader) for Effortless Driving Legibility Over Satellite & Daylight Maps, Recessed ETA Bar Controls & Real Google Maps POI Details / Search}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta gmap 16 (Standard Edition): True 2-Pass Frosted-Matte Backdrop Blur on Map HUD, Fix Shader Alpha-Bleed Bug (applyUnitShader) for Effortless Driving Legibility Over Satellite & Daylight Maps, Recessed ETA Bar Controls & Real Google Maps POI Details / Search}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-v1.3.H16: อ่านแบตตรงจาก BatteryManager.BATTERY_PROPERTY_CAPACITY 1:1 กับแถบสถานะมือถือ + ส่งข้อมูลไวขึ้น (150ms debounce / 12s keepalive) เพื่อแสดงแบต Realtime บนจอติดรถ}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"

@@ -24,7 +24,7 @@ import android.widget.TextView;
 import java.util.Locale;
 
 /**
- * Kenwood + Pioneer Matte Frosted Google Maps Place Details Sheet (beta gmap 16).
+ * Kenwood + Pioneer Frosted-Matte Google Maps Place Details Sheet (beta gmap 16).
  * - Triggered when long-pressing any Google Maps POI pin or location on the map.
  * - Immediately shows coordinates & loading status, then populates real Google Maps
  *   place name, category, star rating, review count, live open/closed hours, full Thai address,
@@ -74,9 +74,9 @@ public final class PlaceDetailsDialog {
         root.setPadding(padX, padY, padX, padY);
         GradientDrawable panelBg = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xF01C2532, 0xF5141C27, 0xF90E141D});
+                new int[]{0xDE131B26, 0xE80A0F18, 0xEE060910});
         panelBg.setCornerRadius(16f * d);
-        panelBg.setStroke(Math.max(1, Math.round(1.2f * d)), 0x58FFFFFF);
+        panelBg.setStroke(Math.max(1, Math.round(1.2f * d)), 0x48FFFFFF);
         root.setBackground(panelBg);
 
         // 1. Header Row: Driver-OS "//" Emblem + Place Name & Category + Close Tile

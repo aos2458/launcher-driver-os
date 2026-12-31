@@ -3,7 +3,6 @@ package com.rustcar.launcher;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.BitmapShader;
 import android.graphics.BlurMaskFilter;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -300,9 +299,9 @@ public final class LauncherView extends View {
     private LinearGradient mapMistActiveGrad;
     private LinearGradient mapMistVeilGrad;
     private LinearGradient mapMistSheerVeilGrad;
-    private Bitmap mapFrostGrainBmp;
-    private BitmapShader mapFrostGrainShader;
     private final RectF rightRailBounds = new RectF();
+    private Bitmap activeMapFrostedBmp;
+    private final RectF activeMapFrostedBounds = new RectF();
 
     // Viewport-proportional scale unit (h / 720f) so strokes/radii/text scale identically at any resolution
     private float sc = 1f;
@@ -551,88 +550,59 @@ public final class LauncherView extends View {
                 new int[]{0x10FFFFFF, 0x44FFFFFF, 0x10FFFFFF},
                 new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP);
 
-        // Unified Kenwood + Pioneer Matte Frosted Slate Glass (high readability over bright day & dark night maps)
+        // Unified Kenwood + Pioneer Neutral Smoked-Obsidian Glass (matches Home Media / Weather / Dock 1:1)
         mapGlassGrad = new LinearGradient(
                 0f, 0f, 0f, 1f,
-                new int[]{0xDE1B232F, 0xE6141B25, 0xEE0F151E},
-                new float[]{0f, 0.46f, 1f}, Shader.TileMode.CLAMP);
+                new int[]{0xB2141922, 0xBF0B0E14, 0xCA06080D},
+                new float[]{0f, 0.44f, 1f}, Shader.TileMode.CLAMP);
         mapGlassActiveGrad = new LinearGradient(
                 0f, 0f, 0f, 1f,
-                new int[]{0xE8164D84, 0xEE0E3763, 0xF40A274A},
+                new int[]{0xC4113966, 0xCE0A2346, 0xD806152C},
                 new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP);
         mapGlassNavGreenGrad = new LinearGradient(
                 0f, 0f, 0f, 1f,
-                new int[]{0xE6104C2F, 0xEC0C3C24, 0xF2082E1B},
+                new int[]{0xC80A522C, 0xD4063A1E, 0xDE042614},
                 new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP);
         mapGlassAmberGrad = new LinearGradient(
                 0f, 0f, 0f, 1f,
-                new int[]{0xE433220E, 0xEC24180A, 0xF2191007},
+                new int[]{0xBC2B1C0B, 0xC61A1107, 0xD2100A04},
                 new float[]{0f, 0.50f, 1f}, Shader.TileMode.CLAMP);
         mapGlassCrimsonGrad = new LinearGradient(
                 0f, 0f, 0f, 1f,
-                new int[]{0xE4451721, 0xEC301018, 0xF2210A10},
+                new int[]{0xBC3C131C, 0xC6260B12, 0xD218070B},
                 new float[]{0f, 0.50f, 1f}, Shader.TileMode.CLAMP);
         mapGlassTopSpecGrad = new LinearGradient(
                 0f, 0f, 0f, 1f,
-                new int[]{0x18E4EEF8, 0x0AC4D4E4, 0x02FFFFFF},
-                new float[]{0f, 0.44f, 1f}, Shader.TileMode.CLAMP);
+                new int[]{0x22FFFFFF, 0x07FFFFFF, 0x00FFFFFF},
+                new float[]{0f, 0.32f, 1f}, Shader.TileMode.CLAMP);
 
-        // Matte Cloudy Frosted Glass Shaders (beta gmap 16): high-density etched frost for effortless 1-glance readability
+        // True Frosted-Matte Acrylic Glass Shaders (beta gmap 16):
+        // Paired with real 2-pass blurred map backdrop for authentic cloudy frosted glass ("กระจกขุ่น")
+        // with effortless automotive legibility over bright daylight, satellite & dark night maps!
         mapMistGreenGrad = new LinearGradient(
                 0f, 0f, 0f, 1f,
-                new int[]{0xE6104C2F, 0xEC0C3C24, 0xF2082E1B},
+                new int[]{0xBC105834, 0xC80C4529, 0xD208331E},
                 new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP);
         mapMistEtaGrad = new LinearGradient(
                 0f, 0f, 0f, 1f,
-                new int[]{0xE41E2734, 0xEC161E29, 0xF2101721},
+                new int[]{0xC217202B, 0xCC111821, 0xD40C1119},
                 new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP);
         mapMistSheerGrad = new LinearGradient(
                 0f, 0f, 0f, 1f,
-                new int[]{0xDC222C3A, 0xE619222E, 0xEE131B26},
+                new int[]{0xB81C2532, 0xC4141C27, 0xCE0F151E},
                 new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP);
         mapMistActiveGrad = new LinearGradient(
                 0f, 0f, 0f, 1f,
-                new int[]{0xE8164D84, 0xEE0E3763, 0xF40A274A},
+                new int[]{0xC413487E, 0xCE0C325B, 0xD6082140},
                 new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP);
         mapMistVeilGrad = new LinearGradient(
                 0f, 0f, 0f, 1f,
-                new int[]{0x1EE2ECF6, 0x0EC2D2E2, 0x04FFFFFF},
-                new float[]{0f, 0.46f, 1f}, Shader.TileMode.CLAMP);
+                new int[]{0x22EEF5FC, 0x10E4EEF8, 0x05FFFFFF},
+                new float[]{0f, 0.44f, 1f}, Shader.TileMode.CLAMP);
         mapMistSheerVeilGrad = new LinearGradient(
                 0f, 0f, 0f, 1f,
-                new int[]{0x24EAF2FA, 0x12CCD9E8, 0x06B8C8DC},
-                new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP);
-        buildMapFrostGrainShader();
-    }
-
-    /**
-     * Pre-bakes a tiny 64x64 (16 KB RAM) monochrome sandblasted micro-frost tile once at startup.
-     * Gives matte frosted glass cards genuine tactile etched-glass diffusion at 60 FPS with 0 per-frame allocs.
-     */
-    private void buildMapFrostGrainShader() {
-        if (mapFrostGrainShader != null) return;
-        try {
-            final int sz = 64;
-            int[] px = new int[sz * sz];
-            int seed = 0x5A3C91E7;
-            for (int i = 0; i < px.length; i++) {
-                seed ^= (seed << 13);
-                seed ^= (seed >>> 17);
-                seed ^= (seed << 5);
-                int r = seed & 0xFF;
-                if ((r & 1) == 0) {
-                    int a = 5 + (r & 0x07); // 5..12 soft cool-white micro-frost crystal
-                    px[i] = (a << 24) | 0xE6F0FA;
-                } else {
-                    int a = 2 + ((r >> 1) & 0x05); // 2..7 matte micro-pit for even satin diffusion
-                    px[i] = (a << 24) | 0x070B12;
-                }
-            }
-            mapFrostGrainBmp = Bitmap.createBitmap(px, sz, sz, Bitmap.Config.ARGB_8888);
-            mapFrostGrainShader = new BitmapShader(mapFrostGrainBmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
-        } catch (Throwable ignored) {
-            mapFrostGrainShader = null;
-        }
+                new int[]{0x28F2F7FC, 0x14E6EFF8, 0x06FFFFFF},
+                new float[]{0f, 0.46f, 1f}, Shader.TileMode.CLAMP);
     }
 
     private void buildSettingsShellShadersAndPreviews() {
@@ -2325,7 +2295,11 @@ public final class LauncherView extends View {
                     allowFetch,
                     builtInRt,
                     incList);
+            activeMapFrostedBmp = liveMapTileRenderer.getFrostedBackdrop(
+                    rTmp, liveMapTileRenderer.getMiniCamera(), builtInRt);
+            activeMapFrostedBounds.set(rTmp);
         } else {
+            activeMapFrostedBmp = null;
             drawSmokedGlass(canvas, rTmp, rad, tileGlassGrad, 0x36FFFFFF);
         }
 
@@ -2462,6 +2436,7 @@ public final class LauncherView extends View {
             textPaint.setColor(0xFFE6EFF8);
             canvasDrawCenteredText(canvas, ellLbl.toString(), rTmp4.left + 7f * sc + dotLead, rTmp3.centerY());
         }
+        activeMapFrostedBmp = null;
     }
 
     private void drawFullScreenMapPill(Canvas c, RectF r) {
@@ -3976,59 +3951,73 @@ public final class LauncherView extends View {
     }
 
     // -------------------------------------------------------------------------
-    // PAGE 3 & FULL-SCREEN: KENWOOD + PIONEER MATTE FROSTED 3D MAP (beta gmap 16)
-    // (High-readability sandblasted matte frosted glass over bright daylight, satellite & night maps:
-    //  cloudy frosted emerald turn banner, matte slate ETA console, speed & search cards,
-    //  crisp 10-13px automotive squircle cards, ONE unified vertical glass instrument rail,
-    //  long-press Google Maps POI inspection, bespoke geometric instrument vectors!)
+    // PAGE 3 & FULL-SCREEN: KENWOOD + PIONEER FROSTED-MATTE 3D MAP (beta gmap 16)
+    // (Real 2-pass blurred map backdrop + cloudy frosted-matte acrylic finish,
+    //  effortless driving legibility over bright daylight, satellite & dark night maps,
+    //  crisp 10-12px automotive squircle geometry, zero AI slop!)
     // -------------------------------------------------------------------------
 
     private void applyMistTextShadow() {
-        textPaint.setShadowLayer(Math.max(1.0f, 1.25f * sc), 0f, Math.max(0.6f, 0.75f * sc), 0x6C02050A);
+        textPaint.setShadowLayer(Math.max(1.5f, 1.9f * sc), 0f, Math.max(0.7f, 0.9f * sc), 0xA802060B);
     }
 
     private void clearMistTextShadow() {
         textPaint.clearShadowLayer();
     }
 
+    private void drawFrostedBackdropClip(Canvas c, RectF r, float rad) {
+        if (activeMapFrostedBmp == null || activeMapFrostedBmp.isRecycled() || activeMapFrostedBounds.isEmpty()) {
+            return;
+        }
+        c.save();
+        pathTmp.reset();
+        pathTmp.addRoundRect(r, rad, rad, Path.Direction.CW);
+        c.clipPath(pathTmp);
+        bmpPaint.setAlpha(255);
+        bmpPaint.setColorFilter(null);
+        c.drawBitmap(activeMapFrostedBmp, null, activeMapFrostedBounds, bmpPaint);
+        c.restore();
+    }
+
     private void drawKpMistCard(
             Canvas c, RectF r, float rad, Shader mistGrad, Shader mistVeilGrad,
             int rimColor, float rimW, int edgeReflectionColor) {
+        // 1. Real physically-blurred map backdrop clipped cleanly to this card ("กระจกขุ่นของแท้")
+        drawFrostedBackdropClip(c, r, rad);
+
+        // 2. Cloudy frosted-matte tint + soft satin diffusion veil
         if (mistGrad != null) {
             applyUnitShader(mistGrad, r);
         } else {
             fillPaint.setShader(null);
-            fillPaint.setColor(0xE419222E);
+            fillPaint.setAlpha(255);
+            fillPaint.setColor(0xC2141C27);
         }
         c.drawRoundRect(r, rad, rad, fillPaint);
         if (mistVeilGrad != null) {
             applyUnitShader(mistVeilGrad, r);
             c.drawRoundRect(r, rad, rad, fillPaint);
         }
-        if (mapFrostGrainShader != null) {
-            fillPaint.setShader(mapFrostGrainShader);
-            c.drawRoundRect(r, rad, rad, fillPaint);
-        }
         fillPaint.setShader(null);
 
-        // Crisp matte frosted outer hairline rim
+        // 3. Crisp satin frosted outer hairline rim
         strokePaint.setShader(null);
         strokePaint.setColor(rimColor);
         strokePaint.setStrokeWidth(rimW);
         c.drawRoundRect(r, rad, rad, strokePaint);
 
-        // Subtle satin matte top edge bevel (etched glass edge without glossy AI glow)
+        // 4. Restrained top frosted bevel hairline (matte optical depth, zero AI glow)
         if (r.width() > 32f) {
             float topPad = Math.max(rad * 0.85f, 6f * sc);
             if (r.right - topPad > r.left + topPad + 6f) {
-                strokePaint.setColor(0x2AFFFFFF);
-                strokePaint.setStrokeWidth(Math.max(0.85f, 0.95f * sc));
+                strokePaint.setColor(0x2EFFFFFF);
+                strokePaint.setStrokeWidth(Math.max(0.85f, 1.0f * sc));
                 strokePaint.setStrokeCap(Paint.Cap.ROUND);
                 c.drawLine(r.left + topPad, r.top + 1.15f, r.right - topPad, r.top + 1.15f, strokePaint);
             }
         }
 
-        // Subtle Pioneer signature bottom-right optical edge reflection
+        // 5. Subtle Pioneer signature bottom-right optical edge reflection
         if (edgeReflectionColor != 0 && r.width() > 42f) {
             float rx0 = r.left + r.width() * 0.50f;
             float rx1 = r.right - Math.max(rad * 0.85f, 6f * sc);
@@ -4043,19 +4032,17 @@ public final class LauncherView extends View {
 
     private void drawKpGlassCard(
             Canvas c, RectF r, float rad, Shader glassGrad, int rimColor, float rimW, int edgeReflectionColor) {
+        drawFrostedBackdropClip(c, r, rad);
         if (glassGrad != null) {
             applyUnitShader(glassGrad, r);
         } else {
             fillPaint.setShader(null);
-            fillPaint.setColor(0xE6141B25);
+            fillPaint.setAlpha(255);
+            fillPaint.setColor(0xCC0D131D);
         }
         c.drawRoundRect(r, rad, rad, fillPaint);
         if (mapGlassTopSpecGrad != null) {
             applyUnitShader(mapGlassTopSpecGrad, r);
-            c.drawRoundRect(r, rad, rad, fillPaint);
-        }
-        if (mapFrostGrainShader != null) {
-            fillPaint.setShader(mapFrostGrainShader);
             c.drawRoundRect(r, rad, rad, fillPaint);
         }
         fillPaint.setShader(null);
@@ -4227,7 +4214,7 @@ public final class LauncherView extends View {
             canvas.clipRect(bounds);
         }
 
-        // 1. Live 60 FPS HiDPI Retina 2D/3D Google Maps Canvas
+        // 1. Live 60 FPS HiDPI Retina 2D/3D Google Maps Canvas + Real Frosted Backdrop Snapshot
         if (liveMapTileRenderer != null && wsCam != null) {
             liveMapTileRenderer.drawInteractiveMap(
                     canvas,
@@ -4241,8 +4228,12 @@ public final class LauncherView extends View {
                     allowFetch,
                     builtInRt,
                     incList);
+            activeMapFrostedBmp = liveMapTileRenderer.getFrostedBackdrop(bounds, wsCam, builtInRt);
+            activeMapFrostedBounds.set(bounds);
         } else {
+            activeMapFrostedBmp = null;
             fillPaint.setShader(null);
+            fillPaint.setAlpha(255);
             fillPaint.setColor(0xFF0A111B);
             canvas.drawRect(bounds, fillPaint);
         }
@@ -4369,7 +4360,7 @@ public final class LauncherView extends View {
             clearMistTextShadow();
 
             page3CancelRouteRect.set(rTmp3.right + gap, rTmp3.top, rTmp3.right + gap + cancelSz, rTmp3.bottom);
-            drawCancelCrossTile(canvas, page3CancelRouteRect, activeMapHudBtn == P3_HUD_CANCEL_ROUTE);
+            drawCancelCrossTile(canvas, page3CancelRouteRect, activeMapHudBtn == P3_HUD_CANCEL_ROUTE, false);
         } else if (extNavActive && builtInRt == null && strSnap[38] != null && !strSnap[38].isEmpty()) {
             float bh = Math.max(52f, Math.min(cardH * 0.135f, 82f * sc));
             float actBtnSz = Math.max(40f, Math.min(bh * 0.82f, 50f * sc));
@@ -4619,7 +4610,7 @@ public final class LauncherView extends View {
                 page3CancelRouteRect.set(
                         rTmp3.right - padIn - cancelSz, rTmp3.centerY() - cancelSz * 0.5f,
                         rTmp3.right - padIn, rTmp3.centerY() + cancelSz * 0.5f);
-                drawCancelCrossTile(canvas, page3CancelRouteRect, activeMapHudBtn == P3_HUD_CANCEL_ROUTE);
+                drawCancelCrossTile(canvas, page3CancelRouteRect, activeMapHudBtn == P3_HUD_CANCEL_ROUTE, true);
 
                 float startH = Math.max(38f, barH * 0.66f);
                 float startW = Math.max(startH * 2.45f, Math.min(barW * 0.34f, 150f * sc));
@@ -4695,13 +4686,13 @@ public final class LauncherView extends View {
                 page3CancelRouteRect.set(
                         rTmp3.left + padIn, rTmp3.centerY() - btnSz * 0.5f,
                         rTmp3.left + padIn + btnSz, rTmp3.centerY() + btnSz * 0.5f);
-                drawCancelCrossTile(canvas, page3CancelRouteRect, activeMapHudBtn == P3_HUD_CANCEL_ROUTE);
+                drawCancelCrossTile(canvas, page3CancelRouteRect, activeMapHudBtn == P3_HUD_CANCEL_ROUTE, true);
 
                 page3VoiceBtnRect.set(
                         rTmp3.right - padIn - btnSz, rTmp3.centerY() - btnSz * 0.5f,
                         rTmp3.right - padIn, rTmp3.centerY() + btnSz * 0.5f);
                 boolean voiceMuted = (nativeRouteManager != null && nativeRouteManager.isVoiceMuted());
-                drawVoiceMuteTile(canvas, page3VoiceBtnRect, voiceMuted, activeMapHudBtn == P3_HUD_VOICE);
+                drawVoiceMuteTile(canvas, page3VoiceBtnRect, voiceMuted, activeMapHudBtn == P3_HUD_VOICE, true);
 
                 strokePaint.setShader(null);
                 strokePaint.setColor(0x3CFFFFFF);
@@ -4730,6 +4721,7 @@ public final class LauncherView extends View {
             }
         }
 
+        activeMapFrostedBmp = null;
         canvas.restore();
     }
 
@@ -4783,11 +4775,22 @@ public final class LauncherView extends View {
         canvasDrawCenteredText(c, lbl, startX + iconSz + gap, r.centerY());
     }
 
-    private void drawCancelCrossTile(Canvas c, RectF r, boolean pressed) {
+    private void drawCancelCrossTile(Canvas c, RectF r, boolean pressed, boolean insetInsideBar) {
         float rad = Math.min(r.width() * 0.24f, 10f * sc);
-        drawKpGlassCard(c, r, rad,
-                pressed ? mapGlassCrimsonGrad : mapGlassGrad,
-                pressed ? 0xD8F87171 : 0x52F87171, Math.max(1.05f, 1.2f * sc), 0);
+        if (insetInsideBar) {
+            fillPaint.setShader(null);
+            fillPaint.setAlpha(255);
+            fillPaint.setColor(pressed ? 0xA44A1622 : 0x58090D14);
+            c.drawRoundRect(r, rad, rad, fillPaint);
+            strokePaint.setShader(null);
+            strokePaint.setColor(pressed ? 0xE0F87171 : 0x4CF87171);
+            strokePaint.setStrokeWidth(Math.max(1.0f, 1.15f * sc));
+            c.drawRoundRect(r, rad, rad, strokePaint);
+        } else {
+            drawKpMistCard(c, r, rad,
+                    pressed ? mapGlassCrimsonGrad : mapMistSheerGrad, mapMistVeilGrad,
+                    pressed ? 0xD8F87171 : 0x5CF87171, Math.max(1.05f, 1.2f * sc), 0);
+        }
         float xr = r.width() * 0.19f;
         strokePaint.setShader(null);
         strokePaint.setColor(0xFFFDE4E7);
@@ -4798,12 +4801,23 @@ public final class LauncherView extends View {
         strokePaint.setStrokeCap(Paint.Cap.ROUND);
     }
 
-    private void drawVoiceMuteTile(Canvas c, RectF r, boolean muted, boolean pressed) {
+    private void drawVoiceMuteTile(Canvas c, RectF r, boolean muted, boolean pressed, boolean insetInsideBar) {
         float rad = Math.min(r.width() * 0.24f, 10f * sc);
-        drawKpGlassCard(c, r, rad,
-                pressed ? mapGlassActiveGrad : mapGlassGrad,
-                pressed ? 0xCC38B6FF : 0x3EFFFFFF, Math.max(1.05f, 1.2f * sc),
-                muted ? 0 : 0x6026A8FF);
+        if (insetInsideBar) {
+            fillPaint.setShader(null);
+            fillPaint.setAlpha(255);
+            fillPaint.setColor(pressed ? 0x9C13467D : 0x58090D14);
+            c.drawRoundRect(r, rad, rad, fillPaint);
+            strokePaint.setShader(null);
+            strokePaint.setColor(pressed ? 0xD858C4FF : 0x38FFFFFF);
+            strokePaint.setStrokeWidth(Math.max(1.0f, 1.15f * sc));
+            c.drawRoundRect(r, rad, rad, strokePaint);
+        } else {
+            drawKpGlassCard(c, r, rad,
+                    pressed ? mapGlassActiveGrad : mapGlassGrad,
+                    pressed ? 0xCC38B6FF : 0x3EFFFFFF, Math.max(1.05f, 1.2f * sc),
+                    muted ? 0 : 0x6026A8FF);
+        }
 
         float cx = r.centerX();
         float cy = r.centerY();
@@ -5207,6 +5221,7 @@ public final class LauncherView extends View {
         shaderMtx.setScale(Math.max(1f, r.width()), Math.max(1f, r.height()));
         shaderMtx.postTranslate(r.left, r.top);
         grad.setLocalMatrix(shaderMtx);
+        fillPaint.setAlpha(255);
         fillPaint.setShader(grad);
     }
 
