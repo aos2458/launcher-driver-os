@@ -16,7 +16,6 @@ import android.hardware.display.VirtualDisplay;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.Process;
 import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.util.DisplayMetrics;
@@ -988,7 +987,7 @@ public final class DriveOSActivityView extends FrameLayout {
             if (i == null) {
                 LauncherApps la = (LauncherApps) getContext().getSystemService(Context.LAUNCHER_APPS_SERVICE);
                 if (la != null) {
-                    List<LauncherActivityInfo> list = la.getActivityList(pkg, Process.myUserHandle());
+                    List<LauncherActivityInfo> list = la.getActivityList(pkg, android.os.Process.myUserHandle());
                     if (list != null && !list.isEmpty()) {
                         ComponentName cn = list.get(0).getComponentName();
                         i = new Intent(Intent.ACTION_MAIN);

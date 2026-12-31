@@ -2256,6 +2256,14 @@ public final class SystemBridge {
         return launchMapAppWithZoom(hostActivity, targetPkg, sourceRect, true);
     }
 
+    private static void applyFullscreenWindowing(ActivityOptions ao) {
+        if (ao == null || Build.VERSION.SDK_INT < 28) return;
+        try {
+            java.lang.reflect.Method m = ActivityOptions.class.getMethod("setLaunchWindowingMode", int.class);
+            m.invoke(ao, 1); // WINDOWING_MODE_FULLSCREEN
+        } catch (Throwable ignored) {}
+    }
+
     private Bundle buildZoomLaunchOptions(android.app.Activity hostActivity, android.graphics.RectF sourceRect) {
         if (hostActivity == null || sourceRect == null || sourceRect.width() <= 8f || sourceRect.height() <= 8f) {
             return null;
@@ -2269,7 +2277,7 @@ public final class SystemBridge {
             ActivityOptions ao = (Build.VERSION.SDK_INT >= 23)
                     ? ActivityOptions.makeClipRevealAnimation(anchor, sx, sy, sw, sh)
                     : ActivityOptions.makeScaleUpAnimation(anchor, sx, sy, sw, sh);
-            FreeformMapHost.applyFullscreenWindowing(ao);
+            applyFullscreenWindowing(ao);
             return ao.toBundle();
         } catch (Throwable ignored) {
             return null;
@@ -2307,7 +2315,7 @@ public final class SystemBridge {
                 ActivityOptions ao = (Build.VERSION.SDK_INT >= 23)
                         ? ActivityOptions.makeClipRevealAnimation(anchor, sx, sy, sw, sh)
                         : ActivityOptions.makeScaleUpAnimation(anchor, sx, sy, sw, sh);
-                FreeformMapHost.applyFullscreenWindowing(ao);
+                applyFullscreenWindowing(ao);
                 launchOpts = ao.toBundle();
             } catch (Throwable ignored) {
                 launchOpts = null;
