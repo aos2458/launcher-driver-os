@@ -378,7 +378,7 @@ public final class LiveMapTileRenderer {
                             // Double-tap zoom +1.0 smoothly!
                             lastTapUpMs = 0L;
                             followGps = false;
-                            float nextZ = clampZoom(Math.min(MAX_ZOOM, Math.floor(targetZoom + 1.001f)));
+                            float nextZ = clampZoom((float) Math.min(MAX_ZOOM, Math.floor(targetZoom + 1.001f)));
                             // Slightly nudge center toward tapped point before zooming in
                             float pivX = mapBounds.centerX();
                             float pivY = mapBounds.top + mapBounds.height() * anchorYFrac;
