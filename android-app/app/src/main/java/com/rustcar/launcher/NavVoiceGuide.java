@@ -13,7 +13,7 @@ import android.speech.tts.UtteranceProgressListener;
 import java.util.Locale;
 
 /**
- * Lightweight Built-in Thai Turn-by-Turn Voice Guidance Engine (beta gmap 13).
+ * Lightweight Built-in Thai Turn-by-Turn Voice Guidance Engine (beta gmap 14).
  * - Supports Google Maps 3-mode voice settings: All Voice (0), Alerts Only (1), Muted (2).
  * - Uses Android's built-in TextToSpeech (zero extra APK weight, zero RAM until navigation starts).
  * - Automatically ducks background music/radio while speaking and restores volume immediately after.

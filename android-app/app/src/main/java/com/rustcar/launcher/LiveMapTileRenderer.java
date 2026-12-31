@@ -43,7 +43,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import javax.net.ssl.SSLException;
 
 /**
- * Built-in Real Google Maps 60 FPS Automotive 3D Engine (beta gmap 13).
+ * Built-in Real Google Maps 60 FPS Automotive 3D Engine (beta gmap 14).
  * - Automotive-Native HiDPI Tile Scale (`300-600px`, matching Android Auto / CarPlay proportions 1:1!)
  * - Always-Crisp Retina `scale=2` (512x512) Google Maps tiles forced to `RGB_565` (512 KB/tile = 2x RAM efficiency!)
  * - Unified High-Capacity `ramCache` (Z11..Z19, up to 112+ Retina tiles -> ZERO LRU thrashing at Z11-Z14!)
@@ -84,7 +84,7 @@ public final class LiveMapTileRenderer {
     private static final long ZOOM_HOLD_MAX_MS = 850L;
     private static final float TILE_FADE_MS = 150f;
     private static final String USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 11; DriveOS beta-gmap-13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
+            "Mozilla/5.0 (Linux; Android 11; DriveOS beta-gmap-14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
 
     private static final class TileEntry {
         final Bitmap bmp;
@@ -1832,11 +1832,11 @@ public final class LiveMapTileRenderer {
         c.drawPath(destPinPath, fillPaint);
 
         c.drawCircle(0f, headCy, pinR, fillPaint);
-        fillPaint.setColor(0xEE0B1424);
-        c.drawCircle(0f, headCy, pinR * 0.80f, fillPaint);
+        fillPaint.setColor(0xF00B0F16);
+        c.drawCircle(0f, headCy, pinR * 0.82f, fillPaint);
         strokePaint.setShader(null);
-        strokePaint.setColor(0xF2FFFFFF);
-        strokePaint.setStrokeWidth(Math.max(1.3f, pinR * 0.11f));
+        strokePaint.setColor(0xE8FFFFFF);
+        strokePaint.setStrokeWidth(Math.max(1.2f, pinR * 0.10f));
         c.drawCircle(0f, headCy, pinR, strokePaint);
 
         strokePaint.setColor(accentColor);
@@ -2018,25 +2018,29 @@ public final class LiveMapTileRenderer {
 
     private void drawGpsNavigationPuck(
             Canvas c, float cx, float cy, float r, float bearingDeg, boolean hasFix) {
+        // Restrained Pioneer sapphire ambient halo + obsidian machined casing
         fillPaint.setShader(null);
-        fillPaint.setColor(hasFix ? 0x3C1C94FF : 0x247890A8);
-        c.drawCircle(cx, cy, r * 1.66f, fillPaint);
+        fillPaint.setColor(hasFix ? 0x3438B6FF : 0x207890A8);
+        c.drawCircle(cx, cy, r * 1.62f, fillPaint);
 
-        fillPaint.setColor(hasFix ? 0xFF1A84F8 : 0xFF4A627A);
-        c.drawCircle(cx, cy, r, fillPaint);
+        fillPaint.setColor(hasFix ? 0xF00C131E : 0xE026303D);
+        c.drawCircle(cx, cy, r * 1.04f, fillPaint);
+
+        fillPaint.setColor(hasFix ? 0xFF1A84F8 : 0xFF475569);
+        c.drawCircle(cx, cy, r * 0.84f, fillPaint);
 
         strokePaint.setShader(null);
-        strokePaint.setColor(hasFix ? 0xFFEAF7FF : 0xB8C8D8E8);
-        strokePaint.setStrokeWidth(Math.max(1.8f, r * 0.14f));
-        c.drawCircle(cx, cy, r, strokePaint);
+        strokePaint.setColor(hasFix ? 0xF4FFFFFF : 0xA8C8D6E4);
+        strokePaint.setStrokeWidth(Math.max(1.6f, r * 0.12f));
+        c.drawCircle(cx, cy, r * 1.02f, strokePaint);
 
         c.save();
         c.translate(cx, cy);
         if (hasFix) {
             c.rotate(bearingDeg);
         }
-        float aw = r * 0.50f;
-        float ah = r * 0.58f;
+        float aw = r * 0.46f;
+        float ah = r * 0.54f;
         chevronPath.reset();
         chevronPath.moveTo(0f, -ah);
         chevronPath.lineTo(aw, ah * 0.78f);

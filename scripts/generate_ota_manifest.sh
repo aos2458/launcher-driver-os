@@ -3,14 +3,14 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${OTA_REPO_SLUG:-aos2458/launcher-driver-os}"
-RELEASE_TAG="${OTA_RELEASE_TAG:-beta-gmap-13}"
-LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-beta-gmap-13-android7.1+.apk}"
-STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-beta-gmap-13-android7.1+.apk}"
+RELEASE_TAG="${OTA_RELEASE_TAG:-beta-gmap-14}"
+LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-beta-gmap-14-android7.1+.apk}"
+STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-beta-gmap-14-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta gmap 13 (Car Stereo Edition): Eliminated Z11-Z14 black-hole tile disappearing bug (unified high-capacity RGB_565 Retina cache holding 88-128 tiles instead of tiny 10MB overview cache, forced RGB_565 compression halving Satellite+Traffic RAM, always-warm Z9+Z10 province anchor backdrop, 3D perspective trapezoid frustum culling, and isolated per-tile retry without 10s global freeze)}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta gmap 13 (Standard Edition): Eliminated Z11-Z14 black-hole tile disappearing bug (unified high-capacity RGB_565 Retina cache holding 88-128 tiles instead of tiny 10MB overview cache, forced RGB_565 compression halving Satellite+Traffic RAM, always-warm Z9+Z10 province anchor backdrop, 3D perspective trapezoid frustum culling, and isolated per-tile retry without 10s global freeze)}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta gmap 14 (Car Stereo Edition): Redesigned Map HUD, Icons & Traffic Report Cockpit in unified Kenwood + Pioneer architectural smoked-glass style matching Home Launcher widgets (vertical docked 5-slot instrument rail with bespoke vector glyphs, unified digital speed+telemetry bar, square-rounded smoked-glass search/fullscreen/traffic modules, and redesigned Traffic Report & Search modals)}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta gmap 14 (Standard Edition): Redesigned Map HUD, Icons & Traffic Report Cockpit in unified Kenwood + Pioneer architectural smoked-glass style matching Home Launcher widgets (vertical docked 5-slot instrument rail with bespoke vector glyphs, unified digital speed+telemetry bar, square-rounded smoked-glass search/fullscreen/traffic modules, and redesigned Traffic Report & Search modals)}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-v1.3.H16: อ่านแบตตรงจาก BatteryManager.BATTERY_PROPERTY_CAPACITY 1:1 กับแถบสถานะมือถือ + ส่งข้อมูลไวขึ้น (150ms debounce / 12s keepalive) เพื่อแสดงแบต Realtime บนจอติดรถ}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"
