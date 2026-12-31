@@ -214,7 +214,7 @@ public final class NativeRouteManager {
     private static final long REROUTE_COOLDOWN_MS = 14_000L;
     private static final double OFF_ROUTE_THRESHOLD_M = 85.0;
     private static final String USER_AGENT =
-            "DriveOS-Launcher/beta-gmap-7 (Android Automotive; https://github.com/aos2458/launcher-driver-os)";
+            "DriveOS-Launcher/beta-gmap-8 (Android Automotive; https://github.com/aos2458/launcher-driver-os)";
 
     private final Context appCtx;
     private final RouteListener listener;
@@ -245,6 +245,14 @@ public final class NativeRouteManager {
         boolean muted = voiceGuide.toggleMute();
         notifyListener();
         return muted;
+    }
+
+    public void speakTrafficHazard(String phrase, float distanceMeters) {
+        voiceGuide.announceTrafficHazard(phrase, distanceMeters);
+    }
+
+    public void speakReportConfirmed(String titleTh) {
+        voiceGuide.announceReportConfirmed(titleTh);
     }
 
     public boolean startActiveNavigation() {

@@ -47,7 +47,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
     private LiveWallpaperHost liveWallpaperHost;
     private LiveMapTileRenderer liveMapTileRenderer;
     private NativeRouteManager nativeRouteManager;
+    private TrafficIncidentManager trafficIncidentManager;
     private android.app.Dialog activeMapSearchDialog;
+    private android.app.Dialog activeTrafficReportDialog;
     private WallpaperProfileManager.Profile wallpaperProfile;
     private int liveWallpaperResPreset = WallpaperProfileManager.RES_AUTO;
     private SystemBridge systemBridge;
@@ -152,6 +154,12 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             }
         });
         launcherView.setNativeRouteManager(nativeRouteManager, this::openDestinationSearchDialog);
+        trafficIncidentManager = new TrafficIncidentManager(this, () -> {
+            if (launcherView != null) {
+                launcherView.invalidate();
+            }
+        });
+        launcherView.setTrafficIncidentManager(trafficIncidentManager, this::openTrafficReportDialog);
 
         recentAppsOverlay = new RecentAppsOverlay(this, systemBridge, new RecentAppsOverlay.HostCallback() {
             @Override
@@ -326,6 +334,7 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         dismissVideoProgressDialog();
         dismissVideoWarningDialog();
         dismissMapSearchDialog();
+        dismissTrafficReportDialog();
         unregisterSystemReceivers();
         if (liveWallpaperHost != null) {
             liveWallpaperHost.onHostDestroy();
@@ -935,6 +944,67 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
     private void dismissMapSearchDialog() {
         android.app.Dialog d = activeMapSearchDialog;
         activeMapSearchDialog = null;
+        if (d != null) {
+            try { d.dismiss(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void openTrafficReportDialog() {
+        if (isFinishing() || isDestroyed() || trafficIncidentManager == null || systemBridge == null) return;
+        dismissTrafficReportDialog();
+        final double curLat = systemBridge.getLastLat();
+        final double curLon = systemBridge.getLastLon();
+        activeTrafficReportDialog = TrafficReportDialog.show(
+                this,
+                trafficIncidentManager,
+                liveMapTileRenderer,
+                curLat,
+                curLon,
+                new TrafficReportDialog.Callback() {
+                    @Override
+                    public void onIncidentReported(int incidentType) {
+                        double rLat = systemBridge.getLastLat();
+                        double rLon = systemBridge.getLastLon();
+                        TrafficIncidentManager.Incident added =
+                                trafficIncidentManager.reportIncident(incidentType, rLat, rLon);
+                        if (nativeRouteManager != null) {
+                            nativeRouteManager.speakReportConfirmed(added.getTitleTh());
+                        }
+                        try {
+                            Toast.makeText(MainActivity.this,
+                                    "รายงานแล้ว: " + added.getTitleTh(), Toast.LENGTH_SHORT).show();
+                        } catch (Throwable ignored) {}
+                        if (launcherView != null) {
+                            launcherView.invalidate();
+                        }
+                    }
+
+                    @Override
+                    public void onToggleLiveTraffic() {
+                        if (liveMapTileRenderer != null) {
+                            String next = liveMapTileRenderer.toggleTrafficOverlay();
+                            try {
+                                Toast.makeText(MainActivity.this,
+                                        "Google Maps: " + next, Toast.LENGTH_SHORT).show();
+                            } catch (Throwable ignored) {}
+                        }
+                        if (launcherView != null) {
+                            launcherView.invalidate();
+                        }
+                    }
+
+                    @Override
+                    public void onIncidentsMutated() {
+                        if (launcherView != null) {
+                            launcherView.invalidate();
+                        }
+                    }
+                });
+    }
+
+    private void dismissTrafficReportDialog() {
+        android.app.Dialog d = activeTrafficReportDialog;
+        activeTrafficReportDialog = null;
         if (d != null) {
             try { d.dismiss(); } catch (Throwable ignored) {}
         }

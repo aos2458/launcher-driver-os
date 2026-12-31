@@ -68,11 +68,22 @@ public final class MapSearchDialog {
         root.setOrientation(LinearLayout.VERTICAL);
         int pad = Math.round(16f * d);
         root.setPadding(pad, Math.round(14f * d), pad, Math.round(14f * d));
-        GradientDrawable panelBg = new GradientDrawable();
-        panelBg.setColor(0xF50A111C);
+        GradientDrawable panelBg = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xF70C1728, 0xF9060B14});
         panelBg.setCornerRadius(18f * d);
-        panelBg.setStroke(Math.max(1, Math.round(1.3f * d)), 0x5552C4FF);
+        panelBg.setStroke(Math.max(1, Math.round(1.35f * d)), 0x6252C4FF);
         root.setBackground(panelBg);
+
+        // Signature Driver-OS Header Title ("// ค้นหาปลายทาง")
+        TextView hdrTitle = new TextView(activity);
+        hdrTitle.setText("// ค้นหาปลายทาง · Google Maps");
+        hdrTitle.setTextColor(0xFFF4F9FF);
+        hdrTitle.setTypeface(Typeface.create("sans-serif", Typeface.BOLD_ITALIC));
+        hdrTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        hdrTitle.setPadding(Math.round(2f * d), 0, 0, Math.round(9f * d));
+        root.addView(hdrTitle, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // Top Search Bar Row
         LinearLayout searchRow = new LinearLayout(activity);

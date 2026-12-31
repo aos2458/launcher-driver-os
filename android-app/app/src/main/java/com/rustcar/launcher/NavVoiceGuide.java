@@ -94,6 +94,17 @@ public final class NavVoiceGuide {
         speakNow("กำลังคำนวณเส้นทางใหม่");
     }
 
+    public void announceTrafficHazard(String phrase, float distanceMeters) {
+        if (muted || destroyed || phrase == null || phrase.trim().isEmpty()) return;
+        int rounded = Math.max(50, ((Math.round(distanceMeters) + 25) / 50) * 50);
+        speakNow("ระวัง " + phrase.trim() + " ในระยะ " + rounded + " เมตร");
+    }
+
+    public void announceReportConfirmed(String titleTh) {
+        if (muted || destroyed || titleTh == null || titleTh.trim().isEmpty()) return;
+        speakNow("รายงาน " + titleTh.trim() + " บนแผนที่แล้ว");
+    }
+
     public void onLiveProgress(int stepIndex, double nextTurnMeters, String instruction, boolean arrived) {
         if (muted || destroyed) return;
         if (arrived) {
