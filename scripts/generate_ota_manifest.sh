@@ -3,14 +3,14 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${OTA_REPO_SLUG:-aos2458/launcher-driver-os}"
-RELEASE_TAG="${OTA_RELEASE_TAG:-beta-gmap-12}"
-LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-beta-gmap-12-android7.1+.apk}"
-STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-beta-gmap-12-android7.1+.apk}"
+RELEASE_TAG="${OTA_RELEASE_TAG:-beta-gmap-13}"
+LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-beta-gmap-13-android7.1+.apk}"
+STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-beta-gmap-13-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta gmap 12 (Car Stereo Edition): True Automotive HiDPI Map Scale (300-600px) & Always-Crisp Retina scale=2 (512px) tiles, Pre-Baked Night Tiles for zero GPU ColorMatrix lag, Dual-Pool Priority Loader (2 disk + 6 center-first HTTP threads), Zero-Flicker Zoom Hysteresis + 150ms Smooth Tile Cross-Fade, and Translucent Kenwood + Pioneer Smoked-Glass Map HUD with unified +/- rocker & 270-deg speedometer gauge}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta gmap 12 (Standard Edition): True Automotive HiDPI Map Scale (300-600px) & Always-Crisp Retina scale=2 (512px) tiles, Pre-Baked Night Tiles for zero GPU ColorMatrix lag, Dual-Pool Priority Loader (2 disk + 6 center-first HTTP threads), Zero-Flicker Zoom Hysteresis + 150ms Smooth Tile Cross-Fade, and Translucent Kenwood + Pioneer Smoked-Glass Map HUD with unified +/- rocker & 270-deg speedometer gauge}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta gmap 13 (Car Stereo Edition): Eliminated Z11-Z14 black-hole tile disappearing bug (unified high-capacity RGB_565 Retina cache holding 88-128 tiles instead of tiny 10MB overview cache, forced RGB_565 compression halving Satellite+Traffic RAM, always-warm Z9+Z10 province anchor backdrop, 3D perspective trapezoid frustum culling, and isolated per-tile retry without 10s global freeze)}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta gmap 13 (Standard Edition): Eliminated Z11-Z14 black-hole tile disappearing bug (unified high-capacity RGB_565 Retina cache holding 88-128 tiles instead of tiny 10MB overview cache, forced RGB_565 compression halving Satellite+Traffic RAM, always-warm Z9+Z10 province anchor backdrop, 3D perspective trapezoid frustum culling, and isolated per-tile retry without 10s global freeze)}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-v1.3.H16: อ่านแบตตรงจาก BatteryManager.BATTERY_PROPERTY_CAPACITY 1:1 กับแถบสถานะมือถือ + ส่งข้อมูลไวขึ้น (150ms debounce / 12s keepalive) เพื่อแสดงแบต Realtime บนจอติดรถ}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"

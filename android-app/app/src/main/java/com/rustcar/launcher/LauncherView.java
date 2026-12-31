@@ -3885,7 +3885,7 @@ public final class LauncherView extends View {
     }
 
     // -------------------------------------------------------------------------
-    // PAGE 3 & FULL-SCREEN: TRANSLUCENT KENWOOD + PIONEER GLASS 3D MAP (beta gmap 12)
+    // PAGE 3 & FULL-SCREEN: TRANSLUCENT KENWOOD + PIONEER GLASS 3D MAP (beta gmap 13)
     // (Matches Home Launcher Smoked-Glass Widgets 1:1 — zero AI slop, precision hardware
     //  + / - zoom rocker, 270-deg instrument speedometer gauge, etched glass dividers!)
     // -------------------------------------------------------------------------
@@ -5603,7 +5603,7 @@ public final class LauncherView extends View {
         if (strSnap[32] != null && !strSnap[32].isEmpty()) {
             otaSb.append(strSnap[32]);
         } else {
-            otaSb.append("beta gmap 12");
+            otaSb.append("beta gmap 13");
         }
         boolean hasDsp = (iState[65] == 1 && strSnap[35] != null && !strSnap[35].isEmpty());
         float bh = Math.max(26f, cardH * (hasDsp ? 0.096f : 0.105f));

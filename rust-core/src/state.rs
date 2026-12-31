@@ -127,9 +127,9 @@ impl Default for OtaState {
         Self {
             status: ota_status::IDLE,
             progress: 0,
-            current_version: "beta gmap 12".to_string(),
+            current_version: "beta gmap 13".to_string(),
             latest_version: String::new(),
-            message: "Beta GMap 12 · HiDPI Retina Scale, 60FPS Pre-Baked Night, Zero-Flicker Cross-Fade & Kenwood+Pioneer Glass HUD".to_string(),
+            message: "Beta GMap 13 · Zero Black Holes at Z11-Z14 (Unified 112-Tile RGB_565 Cache, Z9/Z10 Province Anchor, 3D Frustum Culling & Per-Tile Retry)".to_string(),
         }
     }
 }
