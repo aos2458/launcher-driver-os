@@ -3,14 +3,14 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${OTA_REPO_SLUG:-aos2458/launcher-driver-os}"
-RELEASE_TAG="${OTA_RELEASE_TAG:-beta-gmap-11}"
-LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-beta-gmap-11-android7.1+.apk}"
-STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-beta-gmap-11-android7.1+.apk}"
+RELEASE_TAG="${OTA_RELEASE_TAG:-beta-gmap-12}"
+LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-beta-gmap-12-android7.1+.apk}"
+STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-beta-gmap-12-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta gmap 11 (Car Stereo Edition): Official Google Maps Android SDK (play-services-maps 18.2.0) GPU Vector 3D Map Engine with real 3D buildings, Live Traffic, Custom Night JSON style, native gestures, scalable GPS arrow, route polylines, traffic hazard pins, plus double-buffered fallback engine & 1-tap Google Maps handoff}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta gmap 11 (Standard Edition): Official Google Maps Android SDK (play-services-maps 18.2.0) GPU Vector 3D Map Engine with real 3D buildings, Live Traffic, Custom Night JSON style, native gestures, scalable GPS arrow, route polylines, traffic hazard pins, plus double-buffered fallback engine & 1-tap Google Maps handoff}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta gmap 12 (Car Stereo Edition): True Automotive HiDPI Map Scale (300-600px) & Always-Crisp Retina scale=2 (512px) tiles, Pre-Baked Night Tiles for zero GPU ColorMatrix lag, Dual-Pool Priority Loader (2 disk + 6 center-first HTTP threads), Zero-Flicker Zoom Hysteresis + 150ms Smooth Tile Cross-Fade, and Translucent Kenwood + Pioneer Smoked-Glass Map HUD with unified +/- rocker & 270-deg speedometer gauge}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta gmap 12 (Standard Edition): True Automotive HiDPI Map Scale (300-600px) & Always-Crisp Retina scale=2 (512px) tiles, Pre-Baked Night Tiles for zero GPU ColorMatrix lag, Dual-Pool Priority Loader (2 disk + 6 center-first HTTP threads), Zero-Flicker Zoom Hysteresis + 150ms Smooth Tile Cross-Fade, and Translucent Kenwood + Pioneer Smoked-Glass Map HUD with unified +/- rocker & 270-deg speedometer gauge}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-v1.3.H16: อ่านแบตตรงจาก BatteryManager.BATTERY_PROPERTY_CAPACITY 1:1 กับแถบสถานะมือถือ + ส่งข้อมูลไวขึ้น (150ms debounce / 12s keepalive) เพื่อแสดงแบต Realtime บนจอติดรถ}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"

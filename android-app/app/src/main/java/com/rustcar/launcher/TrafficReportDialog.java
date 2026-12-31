@@ -65,12 +65,12 @@ public final class TrafficReportDialog {
         int pad = Math.round(16f * d);
         root.setPadding(pad, Math.round(14f * d), pad, Math.round(14f * d));
 
-        // Signature Driver-OS Smoked Sapphire Glass Panel
+        // Translucent Kenwood + Pioneer Smoked-Glass Modal matching Home Launcher Widgets
         GradientDrawable panelBg = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xF70C1728, 0xF9060B14});
+                new int[]{0xDF101824, 0xEA070B12});
         panelBg.setCornerRadius(18f * d);
-        panelBg.setStroke(Math.max(1, Math.round(1.35f * d)), 0x6252C4FF);
+        panelBg.setStroke(Math.max(1, Math.round(1.25f * d)), 0x52FFFFFF);
         root.setBackground(panelBg);
 
         // Header Row ("// รายงานสภาพจราจร" + Live Traffic Toggle + Close)

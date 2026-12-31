@@ -42,12 +42,6 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
-      - name: Cache Official Google Maps SDK 18.2.0 artifacts
-        uses: actions/cache@v4
-        with:
-          path: android-app/.gmaps-sdk-cache
-          key: gmaps-sdk-18.2.0-${{ hashFiles('scripts/fetch_gmaps_sdk.sh') }}
-
       - name: Ensure Android SDK 35, Build-Tools 35.0.0, and NDK
         run: |
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
@@ -90,17 +84,16 @@ jobs:
           DRIVEOS_KEYSTORE_PASS: ${{ secrets.DRIVEOS_KEYSTORE_PASS }}
           DRIVEOS_KEY_ALIAS: ${{ secrets.DRIVEOS_KEY_ALIAS }}
           DRIVEOS_KEY_PASS: ${{ secrets.DRIVEOS_KEY_PASS }}
-          GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
-          OTA_RELEASE_TAG: beta-gmap-11
+          OTA_RELEASE_TAG: beta-gmap-12
         run: |
-          sed -i 's/\r$//' build_apk.sh build_phone_bridge_apk.sh scripts/generate_ota_manifest.sh scripts/fetch_gmaps_sdk.sh
-          chmod +x build_apk.sh build_phone_bridge_apk.sh scripts/generate_ota_manifest.sh scripts/fetch_gmaps_sdk.sh
+          sed -i 's/\r$//' build_apk.sh build_phone_bridge_apk.sh scripts/generate_ota_manifest.sh
+          chmod +x build_apk.sh build_phone_bridge_apk.sh scripts/generate_ota_manifest.sh
           ./build_apk.sh car-stereo
           SKIP_RUST_BUILD=1 ./build_apk.sh standard
           ./build_phone_bridge_apk.sh
           ./scripts/generate_ota_manifest.sh \
-            DriveOS-Launcher-CarStereo-beta-gmap-11-android7.1+.apk \
-            DriveOS-Launcher-Standard-beta-gmap-11-android7.1+.apk \
+            DriveOS-Launcher-CarStereo-beta-gmap-12-android7.1+.apk \
+            DriveOS-Launcher-Standard-beta-gmap-12-android7.1+.apk \
             DriveOS-Phone-Bridge-v1.3-android7.1+.apk
 
       - name: Clean up temporary keystore
@@ -111,14 +104,14 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: DriveOS-Launcher-CarStereo-APK
-          path: DriveOS-Launcher-CarStereo-beta-gmap-11-android7.1+.apk
+          path: DriveOS-Launcher-CarStereo-beta-gmap-12-android7.1+.apk
           if-no-files-found: error
 
       - name: Upload signed Standard Android Launcher APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: DriveOS-Launcher-Standard-APK
-          path: DriveOS-Launcher-Standard-beta-gmap-11-android7.1+.apk
+          path: DriveOS-Launcher-Standard-beta-gmap-12-android7.1+.apk
           if-no-files-found: error
 
       - name: Upload signed Phone Bridge APK artifact

@@ -7,19 +7,19 @@ case "$EDITION" in
         IS_CAR_STEREO="true"
         OTA_SECTION_KEY="launcher"
         EDITION_BADGE_PREFIX="Car Stereo "
-        OTA_USER_AGENT="DriveOS-OTA/beta-gmap-11 (Android; CarStereo)"
-        VERSION_CODE=57
-        VERSION_NAME="beta gmap 11-CarStereo"
-        APK_FILENAME="DriveOS-Launcher-CarStereo-beta-gmap-11-android7.1+.apk"
+        OTA_USER_AGENT="DriveOS-OTA/beta-gmap-12 (Android; CarStereo)"
+        VERSION_CODE=58
+        VERSION_NAME="beta gmap 12-CarStereo"
+        APK_FILENAME="DriveOS-Launcher-CarStereo-beta-gmap-12-android7.1+.apk"
         ;;
     standard)
         IS_CAR_STEREO="false"
         OTA_SECTION_KEY="standard"
         EDITION_BADGE_PREFIX="Standard "
-        OTA_USER_AGENT="DriveOS-OTA/beta-gmap-11 (Android; Standard)"
-        VERSION_CODE=55
-        VERSION_NAME="beta gmap 11-Standard"
-        APK_FILENAME="DriveOS-Launcher-Standard-beta-gmap-11-android7.1+.apk"
+        OTA_USER_AGENT="DriveOS-OTA/beta-gmap-12 (Android; Standard)"
+        VERSION_CODE=56
+        VERSION_NAME="beta gmap 12-Standard"
+        APK_FILENAME="DriveOS-Launcher-Standard-beta-gmap-12-android7.1+.apk"
         ;;
     *)
         echo "Usage: $0 [car-stereo|standard]"
@@ -78,14 +78,6 @@ else
     done
 fi
 
-echo "==> Ensuring Official Google Maps SDK 18.2.0 artifacts..."
-chmod +x "$ROOT_DIR/scripts/fetch_gmaps_sdk.sh"
-"$ROOT_DIR/scripts/fetch_gmaps_sdk.sh"
-GMAPS_CACHE="$ANDROID_DIR/.gmaps-sdk-cache"
-GMAPS_JARS=("$GMAPS_CACHE/jars/"*.jar)
-GMAPS_RES_ZIPS=("$GMAPS_CACHE/res_zips/"*.zip)
-GMAPS_CLASSPATH="$(IFS=:; echo "${GMAPS_JARS[*]}")"
-
 echo "==> Packaging $APK_FILENAME ($VERSION_NAME, code $VERSION_CODE, minSdk 25 -> targetSdk 34)..."
 rm -rf "$BUILD_OUT"
 mkdir -p "$BUILD_OUT/res_flat" "$BUILD_OUT/gen/com/rustcar/launcher" "$BUILD_OUT/classes" "$BUILD_OUT/dex" "$BUILD_OUT/stage"
@@ -104,71 +96,47 @@ public final class EditionConfig {
 }
 EOF
 
-# 0b. Prepare build-time AndroidManifest.xml with optional GOOGLE_MAPS_API_KEY secret (never mutates tracked source!)
-cp "$APP_MAIN/AndroidManifest.xml" "$BUILD_OUT/AndroidManifest.xml"
-if [[ -n "${GOOGLE_MAPS_API_KEY:-}" ]]; then
-    echo "==> Injecting GOOGLE_MAPS_API_KEY into build-time manifest (secret value hidden)"
-    python3 - "$BUILD_OUT/AndroidManifest.xml" <<'PYEOF'
-import os, sys, xml.etree.ElementTree as ET
-path = sys.argv[1]
-api_key = os.environ.get("GOOGLE_MAPS_API_KEY", "").strip()
-ns_android = "{http://schemas.android.com/apk/res/android}"
-ET.register_namespace("android", "http://schemas.android.com/apk/res/android")
-tree = ET.parse(path)
-root = tree.getroot()
-for meta in root.findall("./application/meta-data"):
-    if meta.get(ns_android + "name") == "com.google.android.geo.API_KEY":
-        meta.set(ns_android + "value", api_key)
-tree.write(path, encoding="utf-8", xml_declaration=True)
-PYEOF
-else
-    echo "==> GOOGLE_MAPS_API_KEY not set; SDK will safely fall back to built-in 60 FPS tile engine until configured"
-fi
-
 # 1. Compile Android XML resources
 "$BUILD_TOOLS/aapt2" compile --dir "$APP_MAIN/res" -o "$BUILD_OUT/res_flat/resources.zip"
 
-# 2. Link resources (app + Google Maps SDK + Play Services + AndroidX Core) & generate R.java + base APK
+# 2. Link resources & generate R.java + base APK
 "$BUILD_TOOLS/aapt2" link \
     -o "$BUILD_OUT/unaligned.apk" \
     -I "$PLATFORM_JAR" \
-    --manifest "$BUILD_OUT/AndroidManifest.xml" \
+    --manifest "$APP_MAIN/AndroidManifest.xml" \
     --java "$BUILD_OUT/gen" \
     --min-sdk-version 25 \
     --target-sdk-version 34 \
     --version-code "$VERSION_CODE" \
     --version-name "$VERSION_NAME" \
-    --extra-packages "com.google.android.gms.maps:com.google.android.gms.base:com.google.android.gms.common:androidx.core:androidx.coordinatorlayout" \
     --auto-add-overlay \
-    "${GMAPS_RES_ZIPS[@]}" \
     "$BUILD_OUT/res_flat/resources.zip"
 
-# 3. Compile Java bridge + Official Google Maps SDK host (Java 8 bytecode for full Android 7.1+ compatibility)
+# 3. Compile ultra-thin Java bridge (Java 8 bytecode for full Android 7.1+ compatibility)
 find "$APP_MAIN/java" "$BUILD_OUT/gen" -name "*.java" > "$BUILD_OUT/sources.txt"
 javac \
     --release 8 \
-    -classpath "$PLATFORM_JAR:$GMAPS_CLASSPATH" \
+    -classpath "$PLATFORM_JAR" \
     -d "$BUILD_OUT/classes" \
     @"$BUILD_OUT/sources.txt"
 
-# 4. Compile app classes + Google Maps SDK jars to optimized release DEX bytecode via d8 (min-api 25 = Android 7.1)
+# 4. Compile to optimized release DEX bytecode via d8 (min-api 25 = Android 7.1)
 "$BUILD_TOOLS/d8" \
     --release \
     --min-api 25 \
     --lib "$PLATFORM_JAR" \
     --output "$BUILD_OUT/dex" \
-    $(find "$BUILD_OUT/classes" -name "*.class") \
-    "${GMAPS_JARS[@]}"
+    $(find "$BUILD_OUT/classes" -name "*.class")
 
-# 5. Add classes*.dex (supports automatic multidex if >64K methods) and uncompressed 16KB-aligned Rust .so libraries
-cp "$BUILD_OUT/dex/"classes*.dex "$BUILD_OUT/stage/"
+# 5. Add classes.dex and uncompressed 16KB-aligned Rust .so libraries to APK
+cp "$BUILD_OUT/dex/classes.dex" "$BUILD_OUT/stage/classes.dex"
 mkdir -p "$BUILD_OUT/stage/lib"
 cp -r "$JNI_LIBS/armeabi-v7a" "$JNI_LIBS/arm64-v8a" "$JNI_LIBS/x86" "$JNI_LIBS/x86_64" "$BUILD_OUT/stage/lib/"
 
 (
     cd "$BUILD_OUT/stage"
-    # Store classes*.dex compressed, and .so libs uncompressed (-0) for instant mmap + Android 15/16 16KB alignment
-    zip -q -u "$BUILD_OUT/unaligned.apk" classes*.dex
+    # Store classes.dex compressed, and .so libs uncompressed (-0) for instant mmap + Android 15/16 16KB alignment
+    zip -q -u "$BUILD_OUT/unaligned.apk" classes.dex
     zip -q -0 -r -u "$BUILD_OUT/unaligned.apk" lib
 )
 
