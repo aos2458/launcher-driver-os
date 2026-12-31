@@ -46,10 +46,13 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
     private RecentAppsOverlay recentAppsOverlay;
     private LiveWallpaperHost liveWallpaperHost;
     private LiveMapTileRenderer liveMapTileRenderer;
+    private GoogleSdkMapHost googleSdkMapHost;
+    private View mapHudOverlayView;
     private NativeRouteManager nativeRouteManager;
     private TrafficIncidentManager trafficIncidentManager;
     private android.app.Dialog activeMapSearchDialog;
     private android.app.Dialog activeTrafficReportDialog;
+    private android.app.Dialog activeMapSetupDialog;
     private WallpaperProfileManager.Profile wallpaperProfile;
     private int liveWallpaperResPreset = WallpaperProfileManager.RES_AUTO;
     private SystemBridge systemBridge;
@@ -162,6 +165,80 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         launcherView.setTrafficIncidentManager(trafficIncidentManager, this::openTrafficReportDialog);
         launcherView.setExternalMapLauncher(this::openExternalMapWithActiveRoute);
 
+        // Official Google Maps Android SDK (play-services-maps 18.2.0) Vector 3D Map Host
+        // + Transparent Smoked-Glass HUD Overlay passing all map gestures natively to MapView!
+        mapHudOverlayView = new View(this) {
+            @Override
+            protected void onDraw(android.graphics.Canvas canvas) {
+                if (launcherView != null && launcherView.isSdkMapShown()) {
+                    launcherView.drawSdkMapHudOnly(canvas);
+                }
+            }
+
+            @Override
+            public boolean onTouchEvent(android.view.MotionEvent event) {
+                if (launcherView != null && launcherView.isSdkMapShown()) {
+                    return launcherView.dispatchSdkMapHudTouch(event);
+                }
+                return false;
+            }
+        };
+        mapHudOverlayView.setVisibility(View.GONE);
+
+        googleSdkMapHost = new GoogleSdkMapHost(this, new GoogleSdkMapHost.HostListener() {
+            @Override
+            public void onLongPressDestination(double lat, double lon) {
+                if (nativeRouteManager != null && systemBridge != null) {
+                    nativeRouteManager.navigateToPinnedLocation(
+                            systemBridge.getLastLat(), systemBridge.getLastLon(), lat, lon);
+                    if (googleSdkMapHost != null) {
+                        googleSdkMapHost.focusForNavigation(15.5f);
+                    }
+                    if (liveMapTileRenderer != null) {
+                        liveMapTileRenderer.getPage3Camera().focusForNavigation(
+                                systemBridge.getLastLat(), systemBridge.getLastLon(), 15.5f);
+                    }
+                    if (launcherView != null) {
+                        launcherView.invalidate();
+                    }
+                }
+            }
+
+            @Override
+            public void onCameraFollowChanged(boolean followingGps) {
+                if (mapHudOverlayView != null && mapHudOverlayView.getVisibility() == View.VISIBLE) {
+                    mapHudOverlayView.invalidate();
+                }
+            }
+
+            @Override
+            public void onMapStatusChanged(int status) {
+                if (launcherView != null) {
+                    launcherView.invalidate();
+                }
+                if (mapHudOverlayView != null) {
+                    mapHudOverlayView.setVisibility(
+                            (launcherView != null && launcherView.isSdkMapShown()) ? View.VISIBLE : View.GONE);
+                    mapHudOverlayView.invalidate();
+                }
+            }
+        });
+        launcherView.setGoogleSdkMapHost(
+                googleSdkMapHost,
+                this::openGoogleMapSetupDialog,
+                () -> {
+                    if (mapHudOverlayView != null) {
+                        boolean showHud = (launcherView != null && launcherView.isSdkMapShown());
+                        int targetVis = showHud ? View.VISIBLE : View.GONE;
+                        if (mapHudOverlayView.getVisibility() != targetVis) {
+                            mapHudOverlayView.setVisibility(targetVis);
+                        }
+                        if (showHud) {
+                            mapHudOverlayView.invalidate();
+                        }
+                    }
+                });
+
         recentAppsOverlay = new RecentAppsOverlay(this, systemBridge, new RecentAppsOverlay.HostCallback() {
             @Override
             public void onSwitchToApp(String packageName) {
@@ -209,12 +286,16 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             }
         });
 
-        // Zero-waste layered root (beta gmap 6): LiveWallpaperHost -> LauncherView (Built-in Google Maps 60 FPS) -> RecentAppsOverlay
+        // Zero-waste layered root (beta gmap 10):
+        // LiveWallpaperHost -> LauncherView -> GoogleSdkMapHost (Vector 3D MapView) -> MapHudOverlayView -> RecentAppsOverlay
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         root.addView(liveWallpaperHost, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(launcherView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(googleSdkMapHost, new FrameLayout.LayoutParams(1, 1));
+        root.addView(mapHudOverlayView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(recentAppsOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -264,6 +345,14 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        if (googleSdkMapHost != null) {
+            googleSdkMapHost.onHostStart();
+        }
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         NativeBridge.nativeWakeScreen();
@@ -276,6 +365,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         }
         if (liveMapTileRenderer != null) {
             liveMapTileRenderer.onHostResume();
+        }
+        if (googleSdkMapHost != null) {
+            googleSdkMapHost.onHostResume();
         }
         if (systemBridge != null) {
             systemBridge.resume();
@@ -300,6 +392,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         if (liveMapTileRenderer != null) {
             liveMapTileRenderer.onHostPause();
         }
+        if (googleSdkMapHost != null) {
+            googleSdkMapHost.onHostPause();
+        }
         if (systemBridge != null) {
             systemBridge.pause();
         }
@@ -310,6 +405,25 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         super.onStop();
         if (liveWallpaperHost != null) {
             liveWallpaperHost.onHostStop();
+        }
+        if (googleSdkMapHost != null) {
+            googleSdkMapHost.onHostStop();
+        }
+    }
+
+    @Override
+    public void onLowMemory() {
+        super.onLowMemory();
+        if (googleSdkMapHost != null) {
+            googleSdkMapHost.onHostLowMemory();
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (googleSdkMapHost != null) {
+            googleSdkMapHost.onHostSaveInstanceState(outState);
         }
     }
 
@@ -336,9 +450,13 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
         dismissVideoWarningDialog();
         dismissMapSearchDialog();
         dismissTrafficReportDialog();
+        dismissMapSetupDialog();
         unregisterSystemReceivers();
         if (liveWallpaperHost != null) {
             liveWallpaperHost.onHostDestroy();
+        }
+        if (googleSdkMapHost != null) {
+            googleSdkMapHost.onHostDestroy();
         }
         if (liveMapTileRenderer != null) {
             liveMapTileRenderer.release();
@@ -939,6 +1057,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
             if (liveMapTileRenderer != null) {
                 liveMapTileRenderer.applyNavigationPreferences(arrowSize, mapLayer, mode3d, northUp);
             }
+            if (googleSdkMapHost != null) {
+                googleSdkMapHost.applyPreferences(mapLayer, mode3d, northUp, arrowSize);
+            }
             if (nativeRouteManager != null && systemBridge != null) {
                 nativeRouteManager.applyRouteOptions(
                         avoidTolls, avoidHighways, avoidFerries, useMiles, voiceMode, autoReroute,
@@ -968,6 +1089,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
                     double curLon = systemBridge.getLastLon();
                     nativeRouteManager.navigateToPlace(
                             curLat, curLon, result.lat, result.lon, result.name, result.subtitle, true);
+                    if (googleSdkMapHost != null && googleSdkMapHost.isSdkActive()) {
+                        googleSdkMapHost.focusForNavigation(15.5f);
+                    }
                     if (liveMapTileRenderer != null) {
                         liveMapTileRenderer.getPage3Camera().focusForNavigation(curLat, curLon, 15.5f);
                         liveMapTileRenderer.getMiniCamera().focusForNavigation(curLat, curLon, 14.5f);
@@ -1035,6 +1159,9 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
                     public void onToggleLiveTraffic() {
                         if (liveMapTileRenderer != null) {
                             String next = liveMapTileRenderer.toggleTrafficOverlay();
+                            if (googleSdkMapHost != null && googleSdkMapHost.isSdkActive()) {
+                                googleSdkMapHost.setMapLayer(liveMapTileRenderer.getMapLayer());
+                            }
                             int vm = (nativeRouteManager != null) ? nativeRouteManager.getVoiceMode() : 0;
                             NativeBridge.nativeSyncNavQuickState(
                                     liveMapTileRenderer.getMapLayer(),
@@ -1063,6 +1190,20 @@ public class MainActivity extends Activity implements SystemBridge.UpdateListene
     private void dismissTrafficReportDialog() {
         android.app.Dialog d = activeTrafficReportDialog;
         activeTrafficReportDialog = null;
+        if (d != null) {
+            try { d.dismiss(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void openGoogleMapSetupDialog() {
+        if (isFinishing() || isDestroyed()) return;
+        dismissMapSetupDialog();
+        activeMapSetupDialog = GoogleMapSetupDialog.show(this, googleSdkMapHost);
+    }
+
+    private void dismissMapSetupDialog() {
+        android.app.Dialog d = activeMapSetupDialog;
+        activeMapSetupDialog = null;
         if (d != null) {
             try { d.dismiss(); } catch (Throwable ignored) {}
         }

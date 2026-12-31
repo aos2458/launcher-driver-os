@@ -3,14 +3,14 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${OTA_REPO_SLUG:-aos2458/launcher-driver-os}"
-RELEASE_TAG="${OTA_RELEASE_TAG:-beta-gmap-10}"
-LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-beta-gmap-10-android7.1+.apk}"
-STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-beta-gmap-10-android7.1+.apk}"
+RELEASE_TAG="${OTA_RELEASE_TAG:-beta-gmap-11}"
+LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-beta-gmap-11-android7.1+.apk}"
+STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-beta-gmap-11-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta gmap 10 (Car Stereo Edition): Double-Buffered Single-Quad Zero-Flicker Google Maps Engine (pre-baked RGB_565 Night tiles on worker threads, refined 28 deg distortion-free 3D, zero blank frames on zoom/pan) + 1-Tap Seamless Real Google Maps/GPS App Handoff + Left-Edge Page 3 Swipe + Full Navigation Setting}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta gmap 10 (Standard Edition): Double-Buffered Single-Quad Zero-Flicker Google Maps Engine (pre-baked RGB_565 Night tiles on worker threads, refined 28 deg distortion-free 3D, zero blank frames on zoom/pan) + 1-Tap Seamless Real Google Maps/GPS App Handoff + Left-Edge Page 3 Swipe + Full Navigation Setting}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta gmap 11 (Car Stereo Edition): Official Google Maps Android SDK (play-services-maps 18.2.0) GPU Vector 3D Map Engine with real 3D buildings, Live Traffic, Custom Night JSON style, native gestures, scalable GPS arrow, route polylines, traffic hazard pins, plus double-buffered fallback engine & 1-tap Google Maps handoff}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta gmap 11 (Standard Edition): Official Google Maps Android SDK (play-services-maps 18.2.0) GPU Vector 3D Map Engine with real 3D buildings, Live Traffic, Custom Night JSON style, native gestures, scalable GPS arrow, route polylines, traffic hazard pins, plus double-buffered fallback engine & 1-tap Google Maps handoff}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-v1.3.H16: อ่านแบตตรงจาก BatteryManager.BATTERY_PROPERTY_CAPACITY 1:1 กับแถบสถานะมือถือ + ส่งข้อมูลไวขึ้น (150ms debounce / 12s keepalive) เพื่อแสดงแบต Realtime บนจอติดรถ}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"

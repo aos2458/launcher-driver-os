@@ -5,6 +5,7 @@ rust-core/target/
 build/
 build-*/
 android-app/.gradle/
+android-app/.gmaps-sdk-cache/
 android-app/build/
 android-app/app/build/
 android-app/local.properties

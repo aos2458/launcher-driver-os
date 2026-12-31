@@ -127,9 +127,9 @@ impl Default for OtaState {
         Self {
             status: ota_status::IDLE,
             progress: 0,
-            current_version: "beta gmap 10".to_string(),
+            current_version: "beta gmap 11".to_string(),
             latest_version: String::new(),
-            message: "Beta GMap 10 · Double-Buffered Zero-Flicker Engine, Single-Quad 3D & 1-Tap Maps Handoff".to_string(),
+            message: "Beta GMap 11 · Official Google Maps SDK 3D Vector + Navigation Setting".to_string(),
         }
     }
 }

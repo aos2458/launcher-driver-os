@@ -88,11 +88,19 @@ public final class LauncherView extends View {
     private final String[] strSnap = new String[42];
     private boolean liveWallpaperOpaque = false;
     private LiveMapTileRenderer liveMapTileRenderer;
+    private GoogleSdkMapHost googleSdkMapHost;
     private NativeRouteManager nativeRouteManager;
     private TrafficIncidentManager trafficIncidentManager;
     private Runnable mapSearchTrigger;
     private Runnable trafficReportTrigger;
     private Runnable externalMapLauncher;
+    private Runnable mapSetupDialogTrigger;
+    private Runnable sdkHudSyncCallback;
+    private final RectF navSdkBadgeRect = new RectF();
+    private final RectF sdkPlacementBounds = new RectF();
+    private boolean sdkMapShownNow = false;
+    private boolean sdkMapIsFullScreenNow = false;
+    private boolean sdkMapIsMiniNow = false;
     private boolean navUseMiles = false;
     private boolean navShowSpeedometer = true;
     private boolean navTrafficAlertsEnabled = true;
@@ -680,6 +688,257 @@ public final class LauncherView extends View {
         return (strSnap[10] != null) ? strSnap[10] : "";
     }
 
+    public void setGoogleSdkMapHost(
+            GoogleSdkMapHost sdkHost, Runnable setupDialogTrigger, Runnable hudSyncCallback) {
+        this.googleSdkMapHost = sdkHost;
+        this.mapSetupDialogTrigger = setupDialogTrigger;
+        this.sdkHudSyncCallback = hudSyncCallback;
+    }
+
+    public boolean isSdkMapShown() {
+        return sdkMapShownNow && googleSdkMapHost != null && googleSdkMapHost.isSdkActive();
+    }
+
+    public boolean isSdkMapFullScreen() {
+        return sdkMapIsFullScreenNow;
+    }
+
+    public boolean isSdkMapMini() {
+        return sdkMapIsMiniNow;
+    }
+
+    /**
+     * Computes exact placement for the single shared Official Google Maps SDK MapView.
+     * Hides immediately during swipes, Settings, App Drawer, Recent Apps, or Screen Off.
+     */
+    private void syncSdkMapPlacement() {
+        if (googleSdkMapHost == null || !googleSdkMapHost.isSdkActive()) {
+            sdkMapShownNow = false;
+            return;
+        }
+        int w = getWidth();
+        int h = getHeight();
+        boolean visible = false;
+        boolean fs = false;
+        boolean mini = false;
+        float rad = 0f;
+
+        if (w > 0 && h > 0 && iState[32] == 0 && !recentAppsOpen) {
+            if (mapZoomMode == MAP_ZOOM_FULLSCREEN) {
+                visible = true;
+                fs = true;
+                sdkPlacementBounds.set(0f, 0f, w, h);
+                rad = 0f;
+            } else if (mapZoomMode == MAP_ZOOM_NONE && iState[1] == 0) {
+                boolean p3Settled = (iState[0] == 2 && Math.abs(fState[0] - 2f) < 0.025f);
+                boolean p1MiniSettled = (iState[0] == 0 && Math.abs(fState[0]) < 0.025f && iState[74] == 2);
+                if (p3Settled && rects[266] > 40f && rects[267] > 40f) {
+                    visible = true;
+                    setRect(sdkPlacementBounds, 264);
+                    rad = sdkPlacementBounds.height() * 0.036f;
+                } else if (p1MiniSettled && rects[466] > 40f && rects[467] > 40f) {
+                    visible = true;
+                    mini = true;
+                    setRect(sdkPlacementBounds, 464);
+                    rad = sdkPlacementBounds.height() * 0.072f;
+                }
+            }
+        }
+
+        boolean changed = (visible != sdkMapShownNow) || (fs != sdkMapIsFullScreenNow) || (mini != sdkMapIsMiniNow);
+        sdkMapShownNow = visible;
+        sdkMapIsFullScreenNow = fs;
+        sdkMapIsMiniNow = mini;
+        googleSdkMapHost.updatePlacement(visible, visible ? sdkPlacementBounds : null, rad, mini);
+        if (visible) {
+            NativeRouteManager.ActiveRoute rt = (nativeRouteManager != null)
+                    ? nativeRouteManager.getActiveRoute() : null;
+            List<TrafficIncidentManager.Incident> incList = (trafficIncidentManager != null)
+                    ? trafficIncidentManager.getActiveIncidentsSnapshot() : null;
+            googleSdkMapHost.updateLiveState(
+                    bridge.getLastLat(), bridge.getLastLon(), fState[4], iState[14] == 1, rt, incList);
+        }
+        if ((changed || visible) && sdkHudSyncCallback != null) {
+            sdkHudSyncCallback.run();
+        }
+    }
+
+    /**
+     * Renders ONLY our Pioneer Smoked-Glass Map HUD directly over the live Official Google Maps MapView!
+     */
+    public void drawSdkMapHudOnly(Canvas canvas) {
+        if (!isSdkMapShown()) return;
+        if (sdkMapIsMiniNow) {
+            drawMiniMapHudOverlay(canvas);
+        } else {
+            drawGoogleMapsWorkspace(canvas, sdkPlacementBounds, sdkMapIsFullScreenNow ? 0f : sdkPlacementBounds.height() * 0.036f,
+                    sdkMapIsFullScreenNow, false, true);
+            if (sdkMapIsFullScreenNow) {
+                if (!EditionConfig.IS_CAR_STEREO && fState[6] > 0f) {
+                    drawVolumeOsd(canvas);
+                }
+                if (fState[5] > 0f && strSnap[13] != null && !strSnap[13].isEmpty()) {
+                    drawToast(canvas, strSnap[13], Math.min(1f, fState[5] * 2.5f));
+                }
+            }
+        }
+    }
+
+    /**
+     * Routes touches over the live Google Maps MapView:
+     * - Returns true ONLY if user tapped one of our Driver-OS smoked-glass HUD buttons.
+     * - Returns false for everywhere else so Google's real MapView receives 100% native pan/pinch/tilt/rotate/long-press!
+     */
+    public boolean dispatchSdkMapHudTouch(MotionEvent event) {
+        if (!isSdkMapShown()) return false;
+        int masked = event.getActionMasked();
+        float x = event.getX();
+        float y = event.getY();
+
+        if (masked == MotionEvent.ACTION_DOWN) {
+            activeMapHudBtn = P3_HUD_NONE;
+            if (sdkMapIsMiniNow) {
+                if (hitRectIdx(472, x, y)) {
+                    activeMapHudBtn = P3_HUD_FULLSCREEN;
+                    mapFsFromPage3 = false;
+                    if (sdkHudSyncCallback != null) sdkHudSyncCallback.run();
+                    return true;
+                }
+                if (!googleSdkMapHost.isFollowingGps() && isPointInActiveMapHud(P3_HUD_MINI_RECENTER, x, y)) {
+                    activeMapHudBtn = P3_HUD_MINI_RECENTER;
+                    if (sdkHudSyncCallback != null) sdkHudSyncCallback.run();
+                    return true;
+                }
+                return false; // Let real Google MapView handle native pan/zoom!
+            }
+
+            int[] btnIds = {
+                    P3_HUD_FULLSCREEN, P3_HUD_START_NAV, P3_HUD_OPEN_EXT_MAP, P3_HUD_CANCEL_ROUTE, P3_HUD_VOICE,
+                    P3_HUD_SEARCH, P3_HUD_COMPASS, P3_HUD_3D, P3_HUD_ZOOM_IN,
+                    P3_HUD_ZOOM_OUT, P3_HUD_LAYERS, P3_HUD_TRAFFIC_REPORT
+            };
+            for (int bid : btnIds) {
+                if (isPointInActiveMapHud(bid, x, y)) {
+                    activeMapHudBtn = bid;
+                    if (sdkHudSyncCallback != null) sdkHudSyncCallback.run();
+                    return true;
+                }
+            }
+            return false; // Pass straight through to Google Maps Vector 3D gestures!
+        }
+
+        if (activeMapHudBtn == P3_HUD_NONE) {
+            return false;
+        }
+        if (masked == MotionEvent.ACTION_UP) {
+            int btn = activeMapHudBtn;
+            activeMapHudBtn = P3_HUD_NONE;
+            if (isPointInActiveMapHud(btn, x, y) || (sdkMapIsMiniNow && btn == P3_HUD_FULLSCREEN && hitRectIdx(472, x, y))) {
+                executeMapHudButton(btn, sdkMapIsFullScreenNow, sdkMapIsMiniNow);
+            }
+            if (sdkHudSyncCallback != null) sdkHudSyncCallback.run();
+            invalidate();
+            return true;
+        }
+        if (masked == MotionEvent.ACTION_CANCEL) {
+            activeMapHudBtn = P3_HUD_NONE;
+            if (sdkHudSyncCallback != null) sdkHudSyncCallback.run();
+            return true;
+        }
+        return true;
+    }
+
+    private void executeMapHudButton(int btn, boolean fsOpen, boolean isMini) {
+        if (btn == P3_HUD_FULLSCREEN) {
+            if (fsOpen) {
+                exitBuiltInFullScreenMap();
+            } else {
+                enterBuiltInFullScreenMap(!isMini);
+            }
+            return;
+        }
+        LiveMapTileRenderer.MapCamera wsCam = getActiveWorkspaceCamera();
+        boolean useSdk = (googleSdkMapHost != null && googleSdkMapHost.isSdkActive());
+        if (btn == P3_HUD_START_NAV) {
+            if (nativeRouteManager != null && nativeRouteManager.startActiveNavigation()) {
+                if (useSdk) googleSdkMapHost.startActiveNavigation(17.0f);
+                if (wsCam != null) wsCam.startActiveNavigation(bridge.getLastLat(), bridge.getLastLon(), fState[4], 16.8f);
+                if (liveMapTileRenderer != null) {
+                    liveMapTileRenderer.getMiniCamera().startActiveNavigation(
+                            bridge.getLastLat(), bridge.getLastLon(), fState[4], 15.2f);
+                }
+                bridge.startLocationUpdates();
+            }
+        } else if (btn == P3_HUD_VOICE) {
+            if (nativeRouteManager != null) {
+                boolean mutedNow = nativeRouteManager.toggleVoiceMute();
+                int layer = (liveMapTileRenderer != null) ? liveMapTileRenderer.getMapLayer() : 0;
+                boolean is3d = (liveMapTileRenderer != null) && liveMapTileRenderer.is3dEnabled();
+                NativeBridge.nativeSyncNavQuickState(layer, is3d, nativeRouteManager.getVoiceMode());
+                syncFromRust();
+                try {
+                    android.widget.Toast.makeText(getContext(),
+                            mutedNow ? "ปิดเสียงนำทาง" : "เปิดเสียงนำทางภาษาไทย",
+                            android.widget.Toast.LENGTH_SHORT).show();
+                } catch (Throwable ignored) {}
+            }
+        } else if (btn == P3_HUD_SEARCH) {
+            if (mapSearchTrigger != null) mapSearchTrigger.run();
+        } else if (btn == P3_HUD_CANCEL_ROUTE) {
+            if (nativeRouteManager != null) nativeRouteManager.clearRoute();
+        } else if (btn == P3_HUD_OPEN_EXT_MAP) {
+            if (externalMapLauncher != null) externalMapLauncher.run();
+        } else if (btn == P3_HUD_COMPASS) {
+            if (useSdk) googleSdkMapHost.onCompassOrRecenterTapped();
+            if (wsCam != null) wsCam.onCompassOrRecenterTapped(bridge.getLastLat(), bridge.getLastLon(), fState[4]);
+            bridge.startLocationUpdates();
+        } else if (btn == P3_HUD_3D && liveMapTileRenderer != null) {
+            boolean is3dNow = liveMapTileRenderer.toggle3dMode();
+            if (useSdk) {
+                googleSdkMapHost.applyPreferences(
+                        liveMapTileRenderer.getMapLayer(), is3dNow, iState[87] == 1, iState[84]);
+            }
+            NativeBridge.nativeSyncNavQuickState(
+                    liveMapTileRenderer.getMapLayer(), is3dNow,
+                    nativeRouteManager != null ? nativeRouteManager.getVoiceMode() : 0);
+            syncFromRust();
+            try {
+                android.widget.Toast.makeText(getContext(),
+                        is3dNow ? "มุมมองแผนที่ 3 มิติ (3D)" : "มุมมองแผนที่ 2 มิติ (2D)",
+                        android.widget.Toast.LENGTH_SHORT).show();
+            } catch (Throwable ignored) {}
+        } else if (btn == P3_HUD_ZOOM_IN) {
+            if (useSdk) googleSdkMapHost.stepZoom(1.0f);
+            if (wsCam != null) wsCam.stepZoom(1.0f);
+        } else if (btn == P3_HUD_ZOOM_OUT) {
+            if (useSdk) googleSdkMapHost.stepZoom(-1.0f);
+            if (wsCam != null) wsCam.stepZoom(-1.0f);
+        } else if (btn == P3_HUD_LAYERS && liveMapTileRenderer != null) {
+            String nextLbl = liveMapTileRenderer.cycleMapLayer();
+            if (useSdk) {
+                googleSdkMapHost.applyPreferences(
+                        liveMapTileRenderer.getMapLayer(), liveMapTileRenderer.is3dEnabled(), iState[87] == 1, iState[84]);
+            }
+            NativeBridge.nativeSyncNavQuickState(
+                    liveMapTileRenderer.getMapLayer(), liveMapTileRenderer.is3dEnabled(),
+                    nativeRouteManager != null ? nativeRouteManager.getVoiceMode() : 0);
+            syncFromRust();
+            try {
+                android.widget.Toast.makeText(getContext(),
+                        "Google Maps: " + nextLbl, android.widget.Toast.LENGTH_SHORT).show();
+            } catch (Throwable ignored) {}
+        } else if (btn == P3_HUD_TRAFFIC_REPORT) {
+            if (trafficReportTrigger != null) trafficReportTrigger.run();
+        } else if (btn == P3_HUD_MINI_RECENTER) {
+            if (useSdk) googleSdkMapHost.recenterOnGps(true);
+            if (liveMapTileRenderer != null) {
+                liveMapTileRenderer.getMiniCamera().recenterOnGps(bridge.getLastLat(), bridge.getLastLon(), true);
+            }
+            bridge.startLocationUpdates();
+        }
+        kickAnimation();
+    }
+
     public void applyNavDisplayFlags(boolean useMiles, boolean showSpeedo, boolean trafficAlerts) {
         this.navUseMiles = useMiles;
         this.navShowSpeedometer = showSpeedo;
@@ -1023,6 +1282,15 @@ public final class LauncherView extends View {
         final float x = event.getX();
         final float y = event.getY();
 
+        // Check tap on live Google Maps SDK Status / Setup badge inside Navigation Setting (Tab 3)
+        if (masked == MotionEvent.ACTION_UP && iState[1] == 1 && iState[62] == 3
+                && !navSdkBadgeRect.isEmpty() && navSdkBadgeRect.contains(x, y + fState[1])) {
+            if (mapSetupDialogTrigger != null) {
+                mapSetupDialogTrigger.run();
+            }
+            return true;
+        }
+
         // Consume touches cleanly while Zoom-In / Zoom-Out animation is running
         if (mapZoomMode == MAP_ZOOM_IN || mapZoomMode == MAP_ZOOM_OUT) {
             return true;
@@ -1160,8 +1428,6 @@ public final class LauncherView extends View {
                                         bridge.getLastLat(), bridge.getLastLon(), fState[4], 15.2f);
                                 bridge.startLocationUpdates();
                             }
-                        } else if (btn == P3_HUD_OPEN_EXT_MAP) {
-                            if (externalMapLauncher != null) externalMapLauncher.run();
                         } else if (btn == P3_HUD_VOICE) {
                             if (nativeRouteManager != null) {
                                 boolean mutedNow = nativeRouteManager.toggleVoiceMute();
@@ -1180,6 +1446,8 @@ public final class LauncherView extends View {
                             if (mapSearchTrigger != null) mapSearchTrigger.run();
                         } else if (btn == P3_HUD_CANCEL_ROUTE) {
                             if (nativeRouteManager != null) nativeRouteManager.clearRoute();
+                        } else if (btn == P3_HUD_OPEN_EXT_MAP) {
+                            if (externalMapLauncher != null) externalMapLauncher.run();
                         } else if (btn == P3_HUD_COMPASS) {
                             if (wsCam != null) {
                                 wsCam.onCompassOrRecenterTapped(bridge.getLastLat(), bridge.getLastLon(), fState[4]);
@@ -1289,14 +1557,20 @@ public final class LauncherView extends View {
 
         // Display Blackout / Screen Off mode: pure #000000 with zero UI overdraw (tap anywhere to wake)
         if (iState[32] == 1) {
+            syncSdkMapPlacement();
             canvas.drawColor(Color.BLACK);
             return;
         }
 
         // Edge-to-Edge Built-In Full-Screen Google Maps App Mode (0% launcher overdraw!)
         if (mapZoomMode == MAP_ZOOM_FULLSCREEN) {
+            syncSdkMapPlacement();
+            if (isSdkMapShown()) {
+                canvas.drawColor(0xFF0A111B);
+                return;
+            }
             fullScreenBoundsTmp.set(0f, 0f, w, h);
-            drawGoogleMapsWorkspace(canvas, fullScreenBoundsTmp, 0f, true, true);
+            drawGoogleMapsWorkspace(canvas, fullScreenBoundsTmp, 0f, true, true, false);
             if (!EditionConfig.IS_CAR_STEREO && fState[6] > 0f) {
                 drawVolumeOsd(canvas);
             }
@@ -1305,6 +1579,8 @@ public final class LauncherView extends View {
             }
             return;
         }
+
+        syncSdkMapPlacement();
 
         // 1. Background Layer (Transparent when Live Wallpaper renders underneath; Pure Black #000000 by default)
         if (!liveWallpaperOpaque && iState[67] != 1) {
@@ -2208,6 +2484,17 @@ public final class LauncherView extends View {
         boolean navActive = (builtInRt != null) || extNavActive;
         boolean allowFetch = (iState[1] == 0 && iState[32] == 0 && Math.abs(fState[0]) < 0.85f);
 
+        if (isSdkMapShown() && sdkMapIsMiniNow) {
+            fillPaint.setShader(null);
+            fillPaint.setColor(0xFF0C1420);
+            canvas.drawRoundRect(rTmp, rad, rad, fillPaint);
+            strokePaint.setShader(null);
+            strokePaint.setColor(0x46FFFFFF);
+            strokePaint.setStrokeWidth(Math.max(1.2f, 1.35f * sc));
+            canvas.drawRoundRect(rTmp, rad, rad, strokePaint);
+            return;
+        }
+
         if (liveMapTileRenderer != null) {
             List<TrafficIncidentManager.Incident> incList = (trafficIncidentManager != null)
                     ? trafficIncidentManager.getActiveIncidentsSnapshot() : null;
@@ -2233,11 +2520,29 @@ public final class LauncherView extends View {
         strokePaint.setStrokeWidth(Math.max(1.2f, 1.35f * sc));
         canvas.drawRoundRect(rTmp, rad, rad, strokePaint);
 
+        drawMiniMapHudOverlay(canvas);
+    }
+
+    private void drawMiniMapHudOverlay(Canvas canvas) {
+        setRect(rTmp, 464);
+        float w = rTmp.width();
+        float h = rTmp.height();
+        if (w < 40f || h < 40f) return;
+
+        boolean hasFix = iState[14] == 1;
+        boolean extNavActive = iState[75] == 1;
+        NativeRouteManager.ActiveRoute builtInRt = (nativeRouteManager != null)
+                ? nativeRouteManager.getActiveRoute() : null;
+        boolean navActive = (builtInRt != null) || extNavActive;
+        boolean following = (isSdkMapShown() && sdkMapIsMiniNow)
+                ? googleSdkMapHost.isFollowingGps()
+                : (liveMapTileRenderer == null || liveMapTileRenderer.getMiniCamera().isFollowingGps());
+
         // Top-Left compact Recenter GPS circle when user panned Mini Map away, OR compact Green Turn Pill when navigating
         float topPadL = Math.max(8f, w * 0.032f);
         float topPadT = Math.max(7f, h * 0.065f);
         float leftCursorX = rTmp.left + topPadL;
-        if (liveMapTileRenderer != null && !liveMapTileRenderer.getMiniCamera().isFollowingGps()) {
+        if (!following) {
             float recSz = Math.max(28f, Math.min(h * 0.225f, 40f * sc));
             miniRecenterRect.set(leftCursorX, rTmp.top + topPadT, leftCursorX + recSz, rTmp.top + topPadT + recSz);
             boolean recPressed = (activeMapHudBtn == P3_HUD_MINI_RECENTER);
@@ -3909,8 +4214,18 @@ public final class LauncherView extends View {
     private void drawPage3MapApps(Canvas canvas) {
         setRect(rTmp, 264); // map_hero_card (100% of Page 3 frame)
         float cardRad = rTmp.height() * 0.036f;
+        if (isSdkMapShown() && !sdkMapIsFullScreenNow && !sdkMapIsMiniNow) {
+            fillPaint.setShader(null);
+            fillPaint.setColor(0xFF0A111B);
+            canvas.drawRoundRect(rTmp, cardRad, cardRad, fillPaint);
+            strokePaint.setShader(null);
+            strokePaint.setColor(0x4A52C4FF);
+            strokePaint.setStrokeWidth(Math.max(1.2f, 1.35f * sc));
+            canvas.drawRoundRect(rTmp, cardRad, cardRad, strokePaint);
+            return;
+        }
         boolean allowFetch = (iState[1] == 0 && iState[32] == 0 && fState[0] > 1.15f && mapZoomMode == MAP_ZOOM_NONE);
-        drawGoogleMapsWorkspace(canvas, rTmp, cardRad, false, allowFetch);
+        drawGoogleMapsWorkspace(canvas, rTmp, cardRad, false, allowFetch, false);
 
         // Crisp outer smoked-glass Pioneer frame around Page 3 card
         strokePaint.setShader(null);
@@ -3920,7 +4235,7 @@ public final class LauncherView extends View {
     }
 
     private void drawGoogleMapsWorkspace(
-            Canvas canvas, RectF bounds, float cornerRad, boolean isFullScreen, boolean allowFetch) {
+            Canvas canvas, RectF bounds, float cornerRad, boolean isFullScreen, boolean allowFetch, boolean hudOnly) {
         float cardW = bounds.width();
         float cardH = bounds.height();
         if (cardW < 40f || cardH < 40f) return;
@@ -3950,24 +4265,26 @@ public final class LauncherView extends View {
             canvas.clipRect(bounds);
         }
 
-        // 1. Live 60 FPS Real 2D/3D Google Maps Canvas + Route Polyline + Traffic Incident Pins + Moving Car Puck
-        if (liveMapTileRenderer != null && wsCam != null) {
-            liveMapTileRenderer.drawInteractiveMap(
-                    canvas,
-                    bounds,
-                    0f,
-                    wsCam,
-                    bridge.getLastLat(),
-                    bridge.getLastLon(),
-                    fState[4],
-                    hasFix,
-                    allowFetch,
-                    builtInRt,
-                    incList);
-        } else {
-            fillPaint.setShader(null);
-            fillPaint.setColor(0xFF0A111B);
-            canvas.drawRect(bounds, fillPaint);
+        // 1. Live 60 FPS Google Maps Canvas (skipped in hudOnly mode when Official Google Maps SDK MapView is live underneath!)
+        if (!hudOnly) {
+            if (liveMapTileRenderer != null && wsCam != null) {
+                liveMapTileRenderer.drawInteractiveMap(
+                        canvas,
+                        bounds,
+                        0f,
+                        wsCam,
+                        bridge.getLastLat(),
+                        bridge.getLastLon(),
+                        fState[4],
+                        hasFix,
+                        allowFetch,
+                        builtInRt,
+                        incList);
+            } else {
+                fillPaint.setShader(null);
+                fillPaint.setColor(0xFF0A111B);
+                canvas.drawRect(bounds, fillPaint);
+            }
         }
 
         float mapPad = Math.max(12f, Math.min(cardH * (isFullScreen ? 0.028f : 0.032f), 20f * sc));
@@ -4610,8 +4927,12 @@ public final class LauncherView extends View {
         boolean pressed = (kind == 0 && activeMapHudBtn == P3_HUD_COMPASS)
                 || (kind == 1 && activeMapHudBtn == P3_HUD_ZOOM_IN)
                 || (kind == 2 && activeMapHudBtn == P3_HUD_ZOOM_OUT);
-        boolean recenterNeeded = (kind == 0 && cam != null && !cam.isFollowingGps());
-        boolean headingMode = (kind == 0 && cam != null && cam.isFollowingGps() && cam.isHeadingUp());
+        boolean useSdkCam = isSdkMapShown() && googleSdkMapHost != null;
+        boolean camFollowing = useSdkCam ? googleSdkMapHost.isFollowingGps() : (cam != null && cam.isFollowingGps());
+        boolean camHeadingUp = useSdkCam ? googleSdkMapHost.isHeadingUp() : (cam != null && cam.isHeadingUp());
+        float camBearing = useSdkCam ? googleSdkMapHost.getDisplayBearingDeg() : (cam != null ? cam.getDisplayBearingDeg() : 0f);
+        boolean recenterNeeded = (kind == 0 && (useSdkCam || cam != null) && !camFollowing);
+        boolean headingMode = (kind == 0 && (useSdkCam || cam != null) && camFollowing && camHeadingUp);
 
         drawMapGlassCircle(c, cx, cy, r,
                 (pressed || recenterNeeded || headingMode) ? 0xE60C223E : 0xDE08111F,
@@ -4624,8 +4945,8 @@ public final class LauncherView extends View {
                 drawGpsTargetGlyph(c, cx, cy, r * 0.56f, 0xFF7CE2FF);
             } else {
                 c.save();
-                if (cam != null && cam.isHeadingUp()) {
-                    c.rotate(-cam.getDisplayBearingDeg(), cx, cy);
+                if (camHeadingUp) {
+                    c.rotate(-camBearing, cx, cy);
                 }
                 float nr = r * 0.56f;
                 float nw = r * 0.24f;
@@ -5403,7 +5724,31 @@ public final class LauncherView extends View {
                 if (id == 230) {
                     drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Route Options");
                 } else if (id == 236) {
-                    drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "Map Display & Navigation Arrow");
+                    float hdrBaseY = rTmp2.top - secBaseOff;
+                    drawSettingsSectionHeader(canvas, content.left, hdrBaseY, secFontSz, "Map Display & Navigation Arrow");
+                    // Right-aligned live Official Google Maps SDK status badge (tap to view setup / SHA-1 guide)
+                    boolean sdkOk = (googleSdkMapHost != null && googleSdkMapHost.isSdkActive());
+                    String sdkBadge = (googleSdkMapHost != null)
+                            ? googleSdkMapHost.getStatusBadgeLabel()
+                            : "Fallback · Setup SDK";
+                    float badgeH = Math.max(18f, secFontSz * 1.28f);
+                    textPaint.setTypeface(tfBold);
+                    textPaint.setTextSize(Math.max(9.4f, secFontSz * 0.78f));
+                    float badgeW = Math.min(content.width() * 0.48f, textPaint.measureText(sdkBadge) + badgeH * 1.2f);
+                    float badgeCy = hdrBaseY - secFontSz * 0.32f;
+                    navSdkBadgeRect.set(content.right - badgeW, badgeCy - badgeH * 0.5f, content.right, badgeCy + badgeH * 0.5f);
+                    fillPaint.setShader(null);
+                    fillPaint.setColor(sdkOk ? 0x3A22C55E : 0x38FFA726);
+                    canvas.drawRoundRect(navSdkBadgeRect, badgeH * 0.5f, badgeH * 0.5f, fillPaint);
+                    strokePaint.setShader(null);
+                    strokePaint.setColor(sdkOk ? 0x994ADE80 : 0x99FFB74D);
+                    strokePaint.setStrokeWidth(Math.max(1.0f, 1.1f * sc));
+                    canvas.drawRoundRect(navSdkBadgeRect, badgeH * 0.5f, badgeH * 0.5f, strokePaint);
+                    textPaint.setTextAlign(Paint.Align.CENTER);
+                    textPaint.setColor(sdkOk ? 0xFFBBF7D0 : 0xFFFFE0A3);
+                    CharSequence ellSdk = TextUtils.ellipsize(sdkBadge, textPaint, badgeW - badgeH * 0.6f, TextUtils.TruncateAt.END);
+                    canvasDrawCenteredText(canvas, ellSdk.toString(), navSdkBadgeRect.centerX(), navSdkBadgeRect.centerY());
+                    textPaint.setTypeface(tfRegular);
                 } else if (id == 202) {
                     drawSettingsSectionHeader(canvas, content.left, rTmp2.top - secBaseOff, secFontSz, "GPS & External Map App");
                 }
@@ -5531,7 +5876,7 @@ public final class LauncherView extends View {
         if (strSnap[32] != null && !strSnap[32].isEmpty()) {
             otaSb.append(strSnap[32]);
         } else {
-            otaSb.append("beta gmap 10");
+            otaSb.append("beta gmap 11");
         }
         boolean hasDsp = (iState[65] == 1 && strSnap[35] != null && !strSnap[35].isEmpty());
         float bh = Math.max(26f, cardH * (hasDsp ? 0.096f : 0.105f));
