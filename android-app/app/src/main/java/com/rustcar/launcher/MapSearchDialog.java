@@ -35,7 +35,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Kenwood + Pioneer Frosted-Matte Google Maps Search Cockpit (beta gmap 17).
+ * Kenwood + Pioneer Frosted-Matte Google Maps Search Cockpit (beta gmap 18).
  * - Real-time Google Maps type-ahead autocomplete (260ms debounce) + full Google Maps place search
  * - Handles Thai typos, abbreviations (ปตท, รพ, มข, บขส, เซเว่น), local shops, English/Thai mix & lat,lon
  * - Displays real Google Maps category, star rating, review count, live open/closed hours & distance
@@ -65,7 +65,7 @@ public final class MapSearchDialog {
             final double carLat,
             final double carLon,
             final DestinationSelectedListener listener) {
-        return show(activity, routeManager, carLat, carLon, listener, null);
+        return show(activity, routeManager, carLat, carLon, listener, null, null);
     }
 
     public static Dialog show(
@@ -75,6 +75,17 @@ public final class MapSearchDialog {
             final double carLon,
             final DestinationSelectedListener listener,
             final Runnable onOpenExternalMap) {
+        return show(activity, routeManager, carLat, carLon, listener, onOpenExternalMap, null);
+    }
+
+    public static Dialog show(
+            final Activity activity,
+            final NativeRouteManager routeManager,
+            final double carLat,
+            final double carLon,
+            final DestinationSelectedListener listener,
+            final Runnable onOpenExternalMap,
+            final String initialQuery) {
         if (activity == null || activity.isFinishing() || routeManager == null) return null;
 
         final float d = Math.max(1f, activity.getResources().getDisplayMetrics().density);
@@ -350,7 +361,15 @@ public final class MapSearchDialog {
         });
         dlg.setOnDismissListener(d1 -> uiHandler.removeCallbacksAndMessages(null));
 
-        renderRecent.run();
+        boolean hasInitQuery = (initialQuery != null && !initialQuery.trim().isEmpty());
+        if (hasInitQuery) {
+            suppressWatcher[0] = true;
+            input.setText(initialQuery.trim());
+            input.setSelection(initialQuery.trim().length());
+            suppressWatcher[0] = false;
+        } else {
+            renderRecent.run();
+        }
 
         dlg.setContentView(root);
         Window win = dlg.getWindow();
@@ -363,11 +382,17 @@ public final class MapSearchDialog {
             lp.height = Math.min(Math.round(screenH * 0.82f), Math.round(520f * d));
             lp.gravity = Gravity.CENTER;
             win.setAttributes(lp);
-            win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-                    | WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+            win.setSoftInputMode(hasInitQuery
+                    ? WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
+                    : (WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                            | WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE));
         }
         dlg.show();
-        input.requestFocus();
+        if (hasInitQuery) {
+            runFullSearchRef[0].run();
+        } else {
+            input.requestFocus();
+        }
         return dlg;
     }
 

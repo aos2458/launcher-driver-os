@@ -119,6 +119,19 @@ public final class LauncherView extends View {
     private static final int P3_HUD_ALERT_CLOSE = 15;
     private static final int P3_HUD_ALERT_BODY = 16;
     private static final int P3_HUD_HAZARD_PILL = 17;
+    private static final int P3_HUD_RECENTER_PILL = 18;
+    private static final int P3_HUD_CLOSED_EXIT = 19;
+    private static final int P3_HUD_CLOSED_CONT = 20;
+    private static final int P3_HUD_CHIP_0 = 21;
+    private static final int P3_HUD_CHIP_1 = 22;
+    private static final int P3_HUD_CHIP_2 = 23;
+    private static final int P3_HUD_CHIP_3 = 24;
+    private static final String[][] MAP_QUICK_CHIPS = {
+            {"ปั๊มน้ำมัน", "ปั๊มน้ำมันใกล้ฉัน"},
+            {"ร้านอาหาร", "ร้านอาหารใกล้ฉัน"},
+            {"คาเฟ่", "คาเฟ่ใกล้ฉัน"},
+            {"โรงแรม", "โรงแรมใกล้ฉัน"}
+    };
     private int activeMapTouchTarget = MAP_TOUCH_NONE;
     private int activeMapHudBtn = P3_HUD_NONE;
     private final RectF activeMapBounds = new RectF();
@@ -135,6 +148,10 @@ public final class LauncherView extends View {
     private final RectF page3AlertYesRect = new RectF();
     private final RectF page3AlertNoRect = new RectF();
     private final RectF page3AlertCloseRect = new RectF();
+    private final RectF page3RecenterPillRect = new RectF();
+    private final RectF page3ClosedExitRect = new RectF();
+    private final RectF page3ClosedContRect = new RectF();
+    private final RectF[] page3QuickChipRects = { new RectF(), new RectF(), new RectF(), new RectF() };
     private final RectF page3SearchBtnRect = new RectF();
     private final RectF page3CancelRouteRect = new RectF();
     private final RectF page3StartNavBtnRect = new RectF();
@@ -144,11 +161,33 @@ public final class LauncherView extends View {
     private float p3TouchDownX = 0f;
     private float p3TouchDownY = 0f;
     private boolean p3TouchMoved = false;
+    private float p3SingleTapX = 0f;
+    private float p3SingleTapY = 0f;
+    private final Runnable p3SingleTapInspectRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (liveMapTileRenderer == null || mapLongPressListener == null
+                    || iState[1] != 0 || iState[32] != 0 || recentAppsOpen
+                    || (mapZoomMode != MAP_ZOOM_FULLSCREEN && iState[0] != 2)) {
+                return;
+            }
+            LiveMapTileRenderer.MapCamera cam = getActiveWorkspaceCamera();
+            if (cam == null || activeMapBounds.isEmpty()) return;
+            cam.screenToLatLon(p3SingleTapX, p3SingleTapY, activeMapBounds, pinLatLonBuf);
+            mapLongPressListener.onMapLongPressed(pinLatLonBuf[0], pinLatLonBuf[1], cam.getZoomInt());
+        }
+    };
     public interface MapLongPressListener {
         void onMapLongPressed(double lat, double lon, int mapZoomInt);
     }
 
+    public interface QuickSearchListener {
+        void onQuickSearch(String query);
+    }
+
     private MapLongPressListener mapLongPressListener;
+    private QuickSearchListener quickSearchListener;
+    private Runnable mapLayersTrigger;
     private final double[] pinLatLonBuf = new double[2];
     private float p3LongPressX = 0f;
     private float p3LongPressY = 0f;
@@ -771,6 +810,14 @@ public final class LauncherView extends View {
         this.mapLongPressListener = listener;
     }
 
+    public void setQuickSearchListener(QuickSearchListener listener) {
+        this.quickSearchListener = listener;
+    }
+
+    public void setMapLayersTrigger(Runnable trigger) {
+        this.mapLayersTrigger = trigger;
+    }
+
     public String getConfiguredMapPackage() {
         return (strSnap != null && strSnap.length > 10 && strSnap[10] != null) ? strSnap[10] : "";
     }
@@ -1120,6 +1167,20 @@ public final class LauncherView extends View {
                 return !page3AlertCloseRect.isEmpty() && page3AlertCloseRect.contains(x, y);
             case P3_HUD_ALERT_BODY:
                 return !page3AlertCardRect.isEmpty() && page3AlertCardRect.contains(x, y);
+            case P3_HUD_RECENTER_PILL:
+                return !page3RecenterPillRect.isEmpty() && page3RecenterPillRect.contains(x, y);
+            case P3_HUD_CLOSED_EXIT:
+                return !page3ClosedExitRect.isEmpty() && page3ClosedExitRect.contains(x, y);
+            case P3_HUD_CLOSED_CONT:
+                return !page3ClosedContRect.isEmpty() && page3ClosedContRect.contains(x, y);
+            case P3_HUD_CHIP_0:
+                return !page3QuickChipRects[0].isEmpty() && page3QuickChipRects[0].contains(x, y);
+            case P3_HUD_CHIP_1:
+                return !page3QuickChipRects[1].isEmpty() && page3QuickChipRects[1].contains(x, y);
+            case P3_HUD_CHIP_2:
+                return !page3QuickChipRects[2].isEmpty() && page3QuickChipRects[2].contains(x, y);
+            case P3_HUD_CHIP_3:
+                return !page3QuickChipRects[3].isEmpty() && page3QuickChipRects[3].contains(x, y);
             default: return false;
         }
     }
@@ -1129,6 +1190,7 @@ public final class LauncherView extends View {
             p3LongPressArmed = false;
             removeCallbacks(p3LongPressRunnable);
         }
+        removeCallbacks(p3SingleTapInspectRunnable);
     }
 
     @Override
@@ -1188,6 +1250,29 @@ public final class LauncherView extends View {
                         activeMapHudBtn = P3_HUD_ALERT_BODY;
                         invalidate();
                         return true;
+                    }
+                    if (isPointInActiveMapHud(P3_HUD_CLOSED_EXIT, x, y)) {
+                        activeMapHudBtn = P3_HUD_CLOSED_EXIT;
+                        invalidate();
+                        return true;
+                    }
+                    if (isPointInActiveMapHud(P3_HUD_CLOSED_CONT, x, y)) {
+                        activeMapHudBtn = P3_HUD_CLOSED_CONT;
+                        invalidate();
+                        return true;
+                    }
+                    if (isPointInActiveMapHud(P3_HUD_RECENTER_PILL, x, y)) {
+                        activeMapHudBtn = P3_HUD_RECENTER_PILL;
+                        invalidate();
+                        return true;
+                    }
+                    for (int ci = 0; ci < 4; ci++) {
+                        int chipId = P3_HUD_CHIP_0 + ci;
+                        if (isPointInActiveMapHud(chipId, x, y)) {
+                            activeMapHudBtn = chipId;
+                            invalidate();
+                            return true;
+                        }
                     }
                     if (isPointInActiveMapHud(P3_HUD_HAZARD_PILL, x, y)) {
                         activeMapHudBtn = P3_HUD_HAZARD_PILL;
@@ -1334,16 +1419,36 @@ public final class LauncherView extends View {
                         } else if (btn == P3_HUD_ZOOM_OUT) {
                             if (wsCam != null) wsCam.stepZoom(-1.0f);
                         } else if (btn == P3_HUD_LAYERS) {
-                            String nextLbl = liveMapTileRenderer.cycleMapLayer();
-                            NativeBridge.nativeSyncNavQuickState(
-                                    liveMapTileRenderer.getMapLayer(),
-                                    liveMapTileRenderer.is3dEnabled(),
-                                    nativeRouteManager != null ? nativeRouteManager.getVoiceMode() : 0);
-                            syncFromRust();
-                            try {
-                                android.widget.Toast.makeText(getContext(),
-                                        "Google Maps: " + nextLbl, android.widget.Toast.LENGTH_SHORT).show();
-                            } catch (Throwable ignored) {}
+                            if (mapLayersTrigger != null) {
+                                mapLayersTrigger.run();
+                            } else {
+                                String nextLbl = liveMapTileRenderer.cycleMapLayer();
+                                NativeBridge.nativeSyncNavQuickState(
+                                        liveMapTileRenderer.getMapLayer(),
+                                        liveMapTileRenderer.is3dEnabled(),
+                                        nativeRouteManager != null ? nativeRouteManager.getVoiceMode() : 0);
+                                syncFromRust();
+                                try {
+                                    android.widget.Toast.makeText(getContext(),
+                                            "Google Maps: " + nextLbl, android.widget.Toast.LENGTH_SHORT).show();
+                                } catch (Throwable ignored) {}
+                            }
+                        } else if (btn == P3_HUD_RECENTER_PILL) {
+                            if (wsCam != null) {
+                                wsCam.recenterOnGps(bridge.getLastLat(), bridge.getLastLon(), false);
+                            }
+                            bridge.startLocationUpdates();
+                        } else if (btn == P3_HUD_CLOSED_EXIT) {
+                            if (nativeRouteManager != null) nativeRouteManager.clearRoute();
+                        } else if (btn == P3_HUD_CLOSED_CONT) {
+                            if (nativeRouteManager != null) nativeRouteManager.dismissClosedArrivalWarning();
+                        } else if (btn >= P3_HUD_CHIP_0 && btn <= P3_HUD_CHIP_3) {
+                            int ci = btn - P3_HUD_CHIP_0;
+                            if (quickSearchListener != null) {
+                                quickSearchListener.onQuickSearch(MAP_QUICK_CHIPS[ci][1]);
+                            } else if (mapSearchTrigger != null) {
+                                mapSearchTrigger.run();
+                            }
                         } else if (btn == P3_HUD_TRAFFIC_REPORT) {
                             if (trafficReportTrigger != null) trafficReportTrigger.run();
                         } else if (btn == P3_HUD_HAZARD_PILL) {
@@ -1420,25 +1525,52 @@ public final class LauncherView extends View {
                 LiveMapTileRenderer.MapCamera cam = (activeMapTouchTarget == MAP_TOUCH_MINI)
                         ? liveMapTileRenderer.getMiniCamera()
                         : getActiveWorkspaceCamera();
+                int camTapRes = 0;
                 if (cam != null) {
-                    cam.onTouchEvent(event, activeMapBounds);
+                    camTapRes = cam.onTouchEvent(event, activeMapBounds);
                 }
                 if (masked == MotionEvent.ACTION_UP) {
-                    if (wasTapBeforeUp && cam != null && trafficIncidentManager != null) {
-                        List<TrafficIncidentManager.Incident> incSnap =
-                                trafficIncidentManager.getActiveIncidentsSnapshot();
-                        TrafficIncidentManager.Incident hitInc = liveMapTileRenderer.findTappedIncident(
-                                x, y, activeMapBounds, cam, incSnap);
-                        if (hitInc != null) {
-                            trafficIncidentManager.openPromptForIncident(
-                                    hitInc, bridge.getLastLat(), bridge.getLastLon());
-                        } else if (nativeRouteManager != null) {
-                            NativeRouteManager.RoadSign hitSign = liveMapTileRenderer.findTappedRoadSign(
-                                    x, y, activeMapBounds, cam, nativeRouteManager.getActiveRoute());
-                            if (hitSign != null) {
-                                trafficIncidentManager.openPromptForRoadSign(
-                                        hitSign, bridge.getLastLat(), bridge.getLastLon());
+                    if (wasTapBeforeUp && cam != null) {
+                        boolean handledTap = false;
+                        NativeRouteManager.ActiveRoute curRt = (nativeRouteManager != null)
+                                ? nativeRouteManager.getActiveRoute() : null;
+                        // 1. Alternate Route Pill tap -> switch primary route immediately!
+                        if (curRt != null && nativeRouteManager != null) {
+                            int hitAlt = liveMapTileRenderer.findTappedAltRoute(x, y, activeMapBounds, cam, curRt);
+                            if (hitAlt >= 0 && nativeRouteManager.selectAlternateRoute(hitAlt)) {
+                                handledTap = true;
+                                try {
+                                    android.widget.Toast.makeText(getContext(),
+                                            "เปลี่ยนเป็นเส้นทางเลือกแล้ว", android.widget.Toast.LENGTH_SHORT).show();
+                                } catch (Throwable ignored) {}
                             }
+                        }
+                        // 2. Incident / Road Sign warning pin tap -> open Google Maps Yes/No alert card
+                        if (!handledTap && trafficIncidentManager != null) {
+                            List<TrafficIncidentManager.Incident> incSnap =
+                                    trafficIncidentManager.getActiveIncidentsSnapshot();
+                            TrafficIncidentManager.Incident hitInc = liveMapTileRenderer.findTappedIncident(
+                                    x, y, activeMapBounds, cam, incSnap);
+                            if (hitInc != null) {
+                                trafficIncidentManager.openPromptForIncident(
+                                        hitInc, bridge.getLastLat(), bridge.getLastLon());
+                                handledTap = true;
+                            } else if (curRt != null) {
+                                NativeRouteManager.RoadSign hitSign = liveMapTileRenderer.findTappedRoadSign(
+                                        x, y, activeMapBounds, cam, curRt);
+                                if (hitSign != null) {
+                                    trafficIncidentManager.openPromptForRoadSign(
+                                            hitSign, bridge.getLastLat(), bridge.getLastLon());
+                                    handledTap = true;
+                                }
+                            }
+                        }
+                        // 3. Single-tap on Google Maps POI/road (debounced 250ms so double-tap zoom works cleanly!)
+                        if (!handledTap && camTapRes == 1 && mapLongPressListener != null) {
+                            p3SingleTapX = x;
+                            p3SingleTapY = y;
+                            removeCallbacks(p3SingleTapInspectRunnable);
+                            postDelayed(p3SingleTapInspectRunnable, 250L);
                         }
                     }
                     activeMapTouchTarget = MAP_TOUCH_NONE;
@@ -4075,7 +4207,7 @@ public final class LauncherView extends View {
     }
 
     // -------------------------------------------------------------------------
-    // PAGE 3 & FULL-SCREEN: KENWOOD + PIONEER FROSTED-MATTE 3D MAP (beta gmap 17)
+    // PAGE 3 & FULL-SCREEN: KENWOOD + PIONEER FROSTED-MATTE 3D MAP (beta gmap 18)
     // (Real 2-pass blurred map backdrop + cloudy frosted-matte acrylic finish,
     //  Google-Maps 3D on-road turn arrows, stacked "ถัดไป" next-turn strip,
     //  highway warning signs & interactive Yes/No ahead alert card, zero AI slop!)
@@ -4421,6 +4553,10 @@ public final class LauncherView extends View {
         page3AlertYesRect.setEmpty();
         page3AlertNoRect.setEmpty();
         page3AlertCloseRect.setEmpty();
+        page3RecenterPillRect.setEmpty();
+        page3ClosedExitRect.setEmpty();
+        page3ClosedContRect.setEmpty();
+        for (int ci = 0; ci < 4; ci++) page3QuickChipRects[ci].setEmpty();
 
         float topHudBottomY = bounds.top + mapPad;
 
@@ -4444,13 +4580,40 @@ public final class LauncherView extends View {
 
             float tx = divX + Math.max(11f, bh * 0.16f);
             float tAvail = Math.max(50f, rTmp3.right - tx - mapPad * 0.7f);
+
+            // Optional Thai Highway Route Shield Badge (e.g. [1017] / [1013]) inline on Row 1
+            String hwRef = builtInRt.getDisplayHighwayRef();
+            float shieldAdv = 0f;
+            if (hwRef != null && !hwRef.isEmpty() && hwRef.length() <= 8) {
+                textPaint.setTypeface(tfBold);
+                textPaint.setTextSize(Math.max(10.5f, bh * 0.21f));
+                float sw = textPaint.measureText(hwRef) + 12f * sc;
+                float sh = Math.max(18f, bh * 0.30f);
+                if (sw < tAvail * 0.42f) {
+                    rTmp4.set(tx, rTmp3.top + bh * 0.36f - sh * 0.5f, tx + sw, rTmp3.top + bh * 0.36f + sh * 0.5f);
+                    fillPaint.setShader(null);
+                    fillPaint.setAlpha(255);
+                    fillPaint.setColor(0xEB2277E8);
+                    canvas.drawRoundRect(rTmp4, 4.5f * sc, 4.5f * sc, fillPaint);
+                    strokePaint.setShader(null);
+                    strokePaint.setColor(0xEEFFFFFF);
+                    strokePaint.setStrokeWidth(Math.max(1.1f, 1.2f * sc));
+                    canvas.drawRoundRect(rTmp4, 4.5f * sc, 4.5f * sc, strokePaint);
+                    textPaint.setTextAlign(Paint.Align.CENTER);
+                    textPaint.setColor(0xFFFFFFFF);
+                    canvasDrawCenteredText(canvas, hwRef, rTmp4.centerX(), rTmp4.centerY());
+                    shieldAdv = sw + 7f * sc;
+                }
+            }
+
             applyMistTextShadow();
             textPaint.setTypeface(tfBold);
             textPaint.setTextAlign(Paint.Align.LEFT);
             textPaint.setColor(0xFFFFFFFF);
             textPaint.setTextSize(Math.max(14f, bh * 0.30f));
-            CharSequence ellIns = TextUtils.ellipsize(builtInRt.getDisplayInstruction(), textPaint, tAvail, TextUtils.TruncateAt.END);
-            canvasDrawCenteredText(canvas, ellIns.toString(), tx, rTmp3.top + bh * 0.36f);
+            CharSequence ellIns = TextUtils.ellipsize(builtInRt.getDisplayInstruction(), textPaint,
+                    Math.max(36f, tAvail - shieldAdv), TextUtils.TruncateAt.END);
+            canvasDrawCenteredText(canvas, ellIns.toString(), tx + shieldAdv, rTmp3.top + bh * 0.36f);
 
             textPaint.setTypeface(tfRegular);
             textPaint.setColor(0xF6ECFDF5);
@@ -4601,6 +4764,34 @@ public final class LauncherView extends View {
             canvasDrawCenteredText(canvas, ellS.toString(), tx, page3SearchBtnRect.centerY());
             clearMistTextShadow();
             textPaint.setTypeface(tfRegular);
+
+            // Google-Maps-Style Quick-Category Filter Chips beside Search Bar (ปั๊มน้ำมัน | ร้านอาหาร | คาเฟ่ | โรงแรม)
+            if (builtInRt == null) {
+                float chipCursorX = page3SearchBtnRect.right + Math.max(8f, mapPad * 0.55f);
+                float chipH = Math.max(32f, bh * 0.80f);
+                float chipTop = page3SearchBtnRect.centerY() - chipH * 0.5f;
+                float chipGap = Math.max(6f, 7f * sc);
+                float chipRad = Math.min(chipH * 0.32f, 10f * sc);
+                textPaint.setTypeface(tfBold);
+                textPaint.setTextSize(Math.max(11f, chipH * 0.36f));
+                for (int ci = 0; ci < MAP_QUICK_CHIPS.length; ci++) {
+                    String cLbl = MAP_QUICK_CHIPS[ci][0];
+                    float cw = textPaint.measureText(cLbl) + 22f * sc;
+                    if (chipCursorX + cw > topRightLimit) break;
+                    page3QuickChipRects[ci].set(chipCursorX, chipTop, chipCursorX + cw, chipTop + chipH);
+                    boolean cPr = (activeMapHudBtn == (P3_HUD_CHIP_0 + ci));
+                    drawKpMistCard(canvas, page3QuickChipRects[ci], chipRad,
+                            cPr ? mapMistActiveGrad : mapMistSheerGrad, mapMistSheerVeilGrad,
+                            cPr ? 0xCC58C4FF : 0x54FFFFFF, Math.max(1.0f, 1.1f * sc), 0);
+                    applyMistTextShadow();
+                    textPaint.setTextAlign(Paint.Align.CENTER);
+                    textPaint.setColor(0xFFF6FAFF);
+                    canvasDrawCenteredText(canvas, cLbl, page3QuickChipRects[ci].centerX(), page3QuickChipRects[ci].centerY());
+                    clearMistTextShadow();
+                    chipCursorX += cw + chipGap;
+                }
+                textPaint.setTypeface(tfRegular);
+            }
         }
 
         // 6. Compact Top Hazard Pill (shown when an incident is nearby & full Yes/No verification card is closed)
@@ -4726,6 +4917,38 @@ public final class LauncherView extends View {
             CharSequence ellMeta = TextUtils.ellipsize(metaSub, textPaint, availInfoW, TextUtils.TruncateAt.END);
             canvasDrawCenteredText(canvas, ellMeta.toString(), infoStartX, row2Y);
             clearMistTextShadow();
+
+            // Subtle Frosted-Matte Live Weather Readout beside idle pod (matches Google Maps "Local vibe" in video!)
+            if (iState[57] == 1) {
+                String unitStr = (iState[18] == 1) ? "°C" : "°F";
+                String wxLine1 = iState[8] + unitStr;
+                int hum = iState[54];
+                String wxLine2 = (hum >= 0) ? ("RH " + hum + "%") : ((iState[52] == 1) ? "กลางวัน" : "กลางคืน");
+                textPaint.setTypeface(tfBold);
+                textPaint.setTextSize(Math.max(12f, podH * 0.255f));
+                float w1 = textPaint.measureText(wxLine1);
+                textPaint.setTypeface(tfRegular);
+                textPaint.setTextSize(Math.max(9.5f, podH * 0.185f));
+                float w2 = textPaint.measureText(wxLine2);
+                float wxW = Math.max(w1, w2) + Math.max(22f, podH * 0.44f);
+                float wxL = rTmp3.right + Math.max(8f, mapPad * 0.55f);
+                if (wxL + wxW <= botRightBeforeTraffic) {
+                    rTmp2.set(wxL, rTmp3.top, wxL + wxW, rTmp3.bottom);
+                    drawKpMistCard(canvas, rTmp2, cardUiRad, mapMistSheerGrad, mapMistSheerVeilGrad,
+                            0x5CFFFFFF, Math.max(1.05f, 1.15f * sc), 0x5238B6FF);
+                    applyMistTextShadow();
+                    textPaint.setTextAlign(Paint.Align.CENTER);
+                    textPaint.setTypeface(tfBold);
+                    textPaint.setColor(0xFFFFFFFF);
+                    textPaint.setTextSize(Math.max(12f, podH * 0.255f));
+                    canvasDrawCenteredText(canvas, wxLine1, rTmp2.centerX(), row1Y);
+                    textPaint.setTypeface(tfRegular);
+                    textPaint.setColor(0xE8CFE0F2);
+                    textPaint.setTextSize(Math.max(9.5f, podH * 0.185f));
+                    canvasDrawCenteredText(canvas, wxLine2, rTmp2.centerX(), row2Y);
+                    clearMistTextShadow();
+                }
+            }
         } else {
             // ROUTE PREVIEW / ACTIVE NAVIGATION: Sheer Frosted-Mist Speedometer (left) + Frosted-Mist ETA Console
             float barH = !builtInRt.navigatingStarted
@@ -4887,19 +5110,87 @@ public final class LauncherView extends View {
                 CharSequence ellDet = TextUtils.ellipsize(builtInRt.getEtaDistanceAndClockLabel(), textPaint, midAvail, TextUtils.TruncateAt.END);
                 canvasDrawCenteredText(canvas, ellDet.toString(), midCx, rTmp3.top + barH * 0.72f);
                 clearMistTextShadow();
+
+                // Floating "จัดกึ่งกลาง (Re-center)" Frosted Pill when user pans/tilts away during active nav!
+                if (wsCam != null && !wsCam.isFollowingGps()) {
+                    float recH = Math.max(36f, barH * 0.66f);
+                    String recTxt = "จัดกึ่งกลาง";
+                    textPaint.setTypeface(tfBold);
+                    textPaint.setTextSize(Math.max(11.5f, recH * 0.36f));
+                    float recW = textPaint.measureText(recTxt) + recH * 1.15f;
+                    float recL = rTmp3.right + Math.max(8f, mapPad * 0.55f);
+                    if (recL + recW <= botRightBeforeTraffic) {
+                        page3RecenterPillRect.set(recL, rTmp3.centerY() - recH * 0.5f,
+                                recL + recW, rTmp3.centerY() + recH * 0.5f);
+                        boolean rPr = (activeMapHudBtn == P3_HUD_RECENTER_PILL);
+                        drawKpMistCard(canvas, page3RecenterPillRect, tileUiRad,
+                                rPr ? mapMistActiveGrad : mapMistSheerGrad, mapMistSheerVeilGrad,
+                                rPr ? 0xCC58C4FF : 0x66FFFFFF, Math.max(1.05f, 1.2f * sc), 0x7038B6FF);
+                        drawGpsTargetGlyph(canvas, page3RecenterPillRect.left + recH * 0.48f,
+                                page3RecenterPillRect.centerY(), recH * 0.25f, 0xFF66D4FF);
+                        applyMistTextShadow();
+                        textPaint.setTextAlign(Paint.Align.LEFT);
+                        textPaint.setColor(0xFFFFFFFF);
+                        canvasDrawCenteredText(canvas, recTxt,
+                                page3RecenterPillRect.left + recH * 0.86f, page3RecenterPillRect.centerY());
+                        clearMistTextShadow();
+                    }
+                    textPaint.setTypeface(tfRegular);
+                }
             }
         }
 
-        // 9. Google-Maps-Style Frosted-Matte Ahead Alert Verification Card ("ยังเกิดขึ้นอยู่หรือไม่? | ใช่ / ไม่ใช่")
+        // 8.5 Dynamic Calibrated Distance Scale Bar (50 m / 100 m / 200 m / 500 m / 1 km) & Current Road Name Pill
+        float botConsoleH = !routeBarActive
+                ? Math.max(50f, Math.min(cardH * 0.118f, 64f * sc))
+                : (!builtInRt.navigatingStarted
+                        ? Math.max(58f, Math.min(cardH * 0.140f, 74f * sc))
+                        : Math.max(54f, Math.min(cardH * 0.130f, 68f * sc)));
+        float consoleTopY = bounds.bottom - mapPad - botConsoleH;
+
+        if (liveMapTileRenderer != null && wsCam != null) {
+            drawMapDistanceScaleBar(canvas, wsCam,
+                    page3TrafficBtnRect.left - Math.max(12f, mapPad * 0.75f),
+                    bounds.bottom - mapPad - 4f * sc);
+        }
+
+        // Current Road Name Callout Pill during active navigation (e.g. นม.1017 / Rural Rd นม.1013)
+        if (activeNav && activePrompt == null && !builtInRt.shouldShowClosedArrivalWarning()) {
+            String curRoad = builtInRt.getCurrentRoadName();
+            if (curRoad != null && !curRoad.isEmpty()) {
+                float rdH = Math.max(26f, 30f * sc);
+                textPaint.setTypeface(tfBold);
+                textPaint.setTextSize(Math.max(11f, rdH * 0.42f));
+                float rdW = Math.min(cardW * 0.36f, textPaint.measureText(curRoad) + 24f * sc);
+                float rdCx = bounds.centerX();
+                float rdBot = consoleTopY - Math.max(8f, mapPad * 0.55f);
+                if (rdBot - rdH > topHudBottomY + 12f) {
+                    rTmp4.set(rdCx - rdW * 0.5f, rdBot - rdH, rdCx + rdW * 0.5f, rdBot);
+                    drawKpMistCard(canvas, rTmp4, rdH * 0.34f, mapMistEtaGrad, mapMistVeilGrad,
+                            0x62FFFFFF, Math.max(1.0f, 1.15f * sc), 0);
+                    applyMistTextShadow();
+                    textPaint.setTextAlign(Paint.Align.CENTER);
+                    textPaint.setColor(0xFFFFFFFF);
+                    CharSequence ellRd = TextUtils.ellipsize(curRoad, textPaint,
+                            Math.max(40f, rdW - 18f * sc), TextUtils.TruncateAt.END);
+                    canvasDrawCenteredText(canvas, ellRd.toString(), rTmp4.centerX(), rTmp4.centerY());
+                    clearMistTextShadow();
+                }
+                textPaint.setTypeface(tfRegular);
+            }
+        }
+
+        // 9. Google-Maps-Style Frosted-Matte Ahead Alert Verification Card OR Closed-on-Arrival Warning Card
         if (activePrompt != null) {
-            float botConsoleH = !routeBarActive
-                    ? Math.max(50f, Math.min(cardH * 0.118f, 64f * sc))
-                    : (!builtInRt.navigatingStarted
-                            ? Math.max(58f, Math.min(cardH * 0.140f, 74f * sc))
-                            : Math.max(54f, Math.min(cardH * 0.130f, 68f * sc)));
-            float consoleTopY = bounds.bottom - mapPad - botConsoleH;
             drawMapAheadAlertCard(
                     canvas, bounds, activePrompt,
+                    bounds.left + mapPad, botRightBeforeTraffic,
+                    topHudBottomY + Math.max(6f, mapPad * 0.45f),
+                    consoleTopY - Math.max(8f, mapPad * 0.58f),
+                    cardUiRad, tileUiRad);
+        } else if (activeNav && builtInRt.shouldShowClosedArrivalWarning()) {
+            drawClosedArrivalWarningCard(
+                    canvas, bounds, builtInRt,
                     bounds.left + mapPad, botRightBeforeTraffic,
                     topHudBottomY + Math.max(6f, mapPad * 0.45f),
                     consoleTopY - Math.max(8f, mapPad * 0.58f),
@@ -4910,8 +5201,160 @@ public final class LauncherView extends View {
         canvas.restore();
     }
 
+    /** Calibrated Google-Maps dynamic metric/imperial distance scale bar (bottom-right). */
+    private void drawMapDistanceScaleBar(
+            Canvas c, LiveMapTileRenderer.MapCamera cam, float rightX, float bottomY) {
+        double mpp = liveMapTileRenderer.getMetersPerPixel(cam);
+        if (mpp <= 0.001) return;
+        float targetPx = Math.max(58f, Math.min(108f, 78f * sc));
+        String label;
+        float barPx;
+        if (navUseMiles) {
+            double ftPerPx = mpp * 3.28084;
+            double rawFt = targetPx * ftPerPx;
+            double[] stepsFt = {50, 100, 200, 500, 1000, 2640, 5280, 10560, 26400};
+            double chosen = stepsFt[0];
+            for (double s : stepsFt) {
+                if (s <= rawFt * 1.35) chosen = s;
+            }
+            barPx = (float) Math.max(34.0, Math.min(120.0 * sc, chosen / ftPerPx));
+            label = (chosen >= 5280) ? (Math.round(chosen / 5280.0) + " mi") : (Math.round(chosen) + " ft");
+        } else {
+            double rawM = targetPx * mpp;
+            double[] stepsM = {20, 50, 100, 200, 500, 1000, 2000, 5000, 10000};
+            double chosen = stepsM[0];
+            for (double s : stepsM) {
+                if (s <= rawM * 1.35) chosen = s;
+            }
+            barPx = (float) Math.max(34.0, Math.min(120.0 * sc, chosen / mpp));
+            label = (chosen >= 1000) ? (Math.round(chosen / 1000.0) + " กม.") : (Math.round(chosen) + " ม.");
+        }
+        float leftX = rightX - barPx;
+        float tickH = Math.max(4.5f, 5.5f * sc);
+
+        // Subtle dark halo + crisp white scale bracket
+        strokePaint.setShader(null);
+        strokePaint.setStrokeCap(Paint.Cap.SQUARE);
+        strokePaint.setColor(0xC003070E);
+        strokePaint.setStrokeWidth(Math.max(3.2f, 3.5f * sc));
+        c.drawLine(leftX, bottomY, rightX, bottomY, strokePaint);
+        c.drawLine(leftX, bottomY - tickH, leftX, bottomY, strokePaint);
+        c.drawLine(rightX, bottomY - tickH, rightX, bottomY, strokePaint);
+
+        strokePaint.setColor(0xF2FFFFFF);
+        strokePaint.setStrokeWidth(Math.max(1.5f, 1.65f * sc));
+        c.drawLine(leftX, bottomY, rightX, bottomY, strokePaint);
+        c.drawLine(leftX, bottomY - tickH, leftX, bottomY, strokePaint);
+        c.drawLine(rightX, bottomY - tickH, rightX, bottomY, strokePaint);
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+
+        applyMistTextShadow();
+        textPaint.setTypeface(tfBold);
+        textPaint.setTextAlign(Paint.Align.RIGHT);
+        textPaint.setColor(0xF5FFFFFF);
+        textPaint.setTextSize(Math.max(9.5f, 10.5f * sc));
+        canvasDrawCenteredText(c, label, rightX, bottomY - tickH - 6.5f * sc);
+        clearMistTextShadow();
+        textPaint.setTypeface(tfRegular);
+    }
+
     /**
-     * Kenwood + Pioneer Frosted-Matte Google-Maps Ahead Alert Verification Card (beta gmap 17).
+     * Google-Maps-Style Destination Closed-on-Arrival Warning Card (beta gmap 18):
+     * "<ชื่อสถานที่> (ปิดอยู่) / คาดว่าจะถึงเวลา HH:mm น." with "ออก" & "เดินทางต่อ" buttons.
+     */
+    private void drawClosedArrivalWarningCard(
+            Canvas c,
+            RectF mapBounds,
+            NativeRouteManager.ActiveRoute rt,
+            float availLeft,
+            float availRight,
+            float minTopY,
+            float maxBotY,
+            float cardRad,
+            float btnRad) {
+        float availW = availRight - availLeft;
+        float availH = maxBotY - minTopY;
+        if (availW < 230f || availH < 86f) return;
+
+        float cardW = Math.min(availW, Math.max(mapBounds.width() * 0.44f, 360f * sc));
+        float cardH = Math.min(availH, Math.max(96f, Math.min(mapBounds.height() * 0.22f, 116f * sc)));
+        page3AlertCardRect.set(availLeft, maxBotY - cardH, availLeft + cardW, maxBotY);
+
+        drawKpMistCard(c, page3AlertCardRect, cardRad, mapMistEtaGrad, mapMistVeilGrad,
+                0x88F87171, Math.max(1.15f, 1.3f * sc), 0x80F87171);
+
+        float padX = Math.max(12f, cardH * 0.12f);
+        float topH = cardH * 0.48f;
+        float icR = Math.max(9f, topH * 0.24f);
+        float icCx = page3AlertCardRect.left + padX + icR;
+        float icCy = page3AlertCardRect.top + topH * 0.54f;
+
+        // Crisp Clock Warning Vector
+        strokePaint.setShader(null);
+        strokePaint.setColor(0xFFFCA5A5);
+        strokePaint.setStrokeWidth(Math.max(1.7f, 1.85f * sc));
+        c.drawCircle(icCx, icCy, icR, strokePaint);
+        c.drawLine(icCx, icCy, icCx, icCy - icR * 0.52f, strokePaint);
+        c.drawLine(icCx, icCy, icCx + icR * 0.42f, icCy + icR * 0.24f, strokePaint);
+
+        float txtL = icCx + icR + 10f * sc;
+        float txtAvail = Math.max(60f, page3AlertCardRect.right - padX - txtL);
+        applyMistTextShadow();
+        textPaint.setTypeface(tfBold);
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setColor(0xFFFFFFFF);
+        textPaint.setTextSize(Math.max(12.5f, cardH * 0.135f));
+        String line1 = rt.destName + "  (" + rt.destOpenStatus + ")";
+        CharSequence ell1 = TextUtils.ellipsize(line1, textPaint, txtAvail, TextUtils.TruncateAt.END);
+        canvasDrawCenteredText(c, ell1.toString(), txtL, page3AlertCardRect.top + topH * 0.36f);
+
+        textPaint.setTypeface(tfRegular);
+        textPaint.setColor(0xE8D8E6F4);
+        textPaint.setTextSize(Math.max(11f, cardH * 0.112f));
+        String line2 = "คาดว่าจะถึงเวลา " + rt.getArrivalClockOnly();
+        CharSequence ell2 = TextUtils.ellipsize(line2, textPaint, txtAvail, TextUtils.TruncateAt.END);
+        canvasDrawCenteredText(c, ell2.toString(), txtL, page3AlertCardRect.top + topH * 0.78f);
+        clearMistTextShadow();
+
+        float btnTop = page3AlertCardRect.top + topH + Math.max(8f, cardH * 0.08f);
+        float btnBot = page3AlertCardRect.bottom - Math.max(9f, cardH * 0.09f);
+        float btnGap = Math.max(9f, 10f * sc);
+        float halfW = (cardW - padX * 2f - btnGap) * 0.5f;
+        page3ClosedExitRect.set(page3AlertCardRect.left + padX, btnTop,
+                page3AlertCardRect.left + padX + halfW, btnBot);
+        page3ClosedContRect.set(page3ClosedExitRect.right + btnGap, btnTop,
+                page3AlertCardRect.right - padX, btnBot);
+
+        boolean exPr = (activeMapHudBtn == P3_HUD_CLOSED_EXIT);
+        fillPaint.setShader(null);
+        fillPaint.setAlpha(255);
+        fillPaint.setColor(exPr ? 0xE65C1C28 : 0xC426141A);
+        c.drawRoundRect(page3ClosedExitRect, btnRad, btnRad, fillPaint);
+        strokePaint.setColor(0x8CF87171);
+        strokePaint.setStrokeWidth(Math.max(1.05f, 1.15f * sc));
+        c.drawRoundRect(page3ClosedExitRect, btnRad, btnRad, strokePaint);
+        applyMistTextShadow();
+        textPaint.setTypeface(tfBold);
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        textPaint.setColor(0xFFFDE4E7);
+        textPaint.setTextSize(Math.max(12f, (btnBot - btnTop) * 0.39f));
+        canvasDrawCenteredText(c, "ออก", page3ClosedExitRect.centerX(), page3ClosedExitRect.centerY());
+        clearMistTextShadow();
+
+        boolean ctPr = (activeMapHudBtn == P3_HUD_CLOSED_CONT);
+        fillPaint.setColor(ctPr ? 0xEE1884E8 : 0xDC1164B8);
+        c.drawRoundRect(page3ClosedContRect, btnRad, btnRad, fillPaint);
+        strokePaint.setColor(0xAA78DCFF);
+        c.drawRoundRect(page3ClosedContRect, btnRad, btnRad, strokePaint);
+        applyMistTextShadow();
+        textPaint.setColor(0xFFFFFFFF);
+        canvasDrawCenteredText(c, "เดินทางต่อ", page3ClosedContRect.centerX(), page3ClosedContRect.centerY());
+        clearMistTextShadow();
+        textPaint.setTypeface(tfRegular);
+    }
+
+    /**
+     * Kenwood + Pioneer Frosted-Matte Google-Maps Ahead Alert Verification Card (beta gmap 18).
      * Shows exact traffic congestion reason / road hazard ahead, live distance, "ยังเกิดขึ้นอยู่หรือไม่?",
      * big automotive "ใช่" / "ไม่ใช่" buttons, and a calm 16s auto-dismiss countdown track.
      */
@@ -6478,7 +6921,7 @@ public final class LauncherView extends View {
         if (strSnap[32] != null && !strSnap[32].isEmpty()) {
             otaSb.append(strSnap[32]);
         } else {
-            otaSb.append("beta gmap 17");
+            otaSb.append("beta gmap 18");
         }
         boolean hasDsp = (iState[65] == 1 && strSnap[35] != null && !strSnap[35].isEmpty());
         float bh = Math.max(26f, cardH * (hasDsp ? 0.096f : 0.105f));

@@ -43,7 +43,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import javax.net.ssl.SSLException;
 
 /**
- * Built-in Real Google Maps 60 FPS Automotive 3D Engine (beta gmap 17).
+ * Built-in Real Google Maps 60 FPS Automotive 3D Engine (beta gmap 18).
  * - Automotive-Native HiDPI Tile Scale (`300-600px`, matching Android Auto / CarPlay proportions 1:1!)
  * - Always-Crisp Retina `scale=2` (512x512) Google Maps tiles forced to `RGB_565` (512 KB/tile = 2x RAM efficiency!)
  * - Unified High-Capacity `ramCache` (Z11..Z19, up to 112+ Retina tiles -> ZERO LRU thrashing at Z11-Z14!)
@@ -64,7 +64,15 @@ public final class LiveMapTileRenderer {
     public static final int LAYER_GMAP_SAT_TRAFFIC = 2;
     public static final int LAYER_GMAP_SATELLITE = 3;
     public static final int LAYER_GMAP_DAY_TRAFFIC = 4;
-    public static final int LAYER_COUNT = 5;
+    public static final int LAYER_GMAP_DAY = 5;
+    public static final int LAYER_GMAP_TERRAIN_TRAFFIC = 6;
+    public static final int LAYER_GMAP_TERRAIN = 7;
+    public static final int LAYER_COUNT = 8;
+
+    public static final int BASE_TYPE_NIGHT = 0;
+    public static final int BASE_TYPE_DAY = 1;
+    public static final int BASE_TYPE_SATELLITE = 2;
+    public static final int BASE_TYPE_TERRAIN = 3;
 
     public static final float MIN_ZOOM = 11.0f;
     public static final float MAX_ZOOM = 19.0f;
@@ -84,7 +92,7 @@ public final class LiveMapTileRenderer {
     private static final long ZOOM_HOLD_MAX_MS = 850L;
     private static final float TILE_FADE_MS = 150f;
     private static final String USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 11; DriveOS beta-gmap-17) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
+            "Mozilla/5.0 (Linux; Android 11; DriveOS beta-gmap-18) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
 
     private static final class TileEntry {
         final Bitmap bmp;
@@ -175,6 +183,12 @@ public final class LiveMapTileRenderer {
         private float prevPinchSpan = 0f;
         private float prevPinchMidX = 0f;
         private float prevPinchMidY = 0f;
+        private float prevPinchAngleDeg = 0f;
+        private float accumTwistDeg = 0f;
+        private boolean userFreeRotation = false;
+        private boolean userManualTilt = false;
+        private float freeRotationDeg = 0f;
+        private float manualTiltDeg = 0f;
         private long lastTapUpMs = 0L;
         private float lastTapUpX = 0f;
         private float lastTapUpY = 0f;
@@ -236,6 +250,7 @@ public final class LiveMapTileRenderer {
         }
 
         public void set3dMode(boolean enabled) {
+            this.userManualTilt = false;
             if (this.mode3d != enabled) {
                 this.mode3d = enabled;
                 lastTickMs = SystemClock.uptimeMillis();
@@ -329,6 +344,8 @@ public final class LiveMapTileRenderer {
 
         public void recenterOnGps(double gpsLat, double gpsLon, boolean resetZoom) {
             followGps = true;
+            userFreeRotation = false;
+            userManualTilt = false;
             velX = 0f;
             velY = 0f;
             flyTargetLat = clampLat(gpsLat);
@@ -336,6 +353,19 @@ public final class LiveMapTileRenderer {
             flyAnimating = true;
             if (resetZoom) {
                 targetZoom = defaultZoom;
+            }
+            lastTickMs = SystemClock.uptimeMillis();
+        }
+
+        public void focusOnLocationWithOffset(double targetLat, double targetLon, float minZoom) {
+            followGps = false;
+            velX = 0f;
+            velY = 0f;
+            flyTargetLat = clampLat(targetLat);
+            flyTargetLon = wrapLon(targetLon);
+            flyAnimating = true;
+            if (targetZoom < minZoom) {
+                targetZoom = clampZoom(minZoom);
             }
             lastTickMs = SystemClock.uptimeMillis();
         }
@@ -457,6 +487,9 @@ public final class LiveMapTileRenderer {
                         prevPinchSpan = computeSpan(ev);
                         prevPinchMidX = (ev.getX(0) + ev.getX(1)) * 0.5f;
                         prevPinchMidY = (ev.getY(0) + ev.getY(1)) * 0.5f;
+                        prevPinchAngleDeg = (float) Math.toDegrees(
+                                Math.atan2(ev.getY(1) - ev.getY(0), ev.getX(1) - ev.getX(0)));
+                        accumTwistDeg = 0f;
                         targetZoom = zoom;
                     }
                     return 0;
@@ -467,15 +500,39 @@ public final class LiveMapTileRenderer {
                         float span = computeSpan(ev);
                         float midX = (ev.getX(0) + ev.getX(1)) * 0.5f;
                         float midY = (ev.getY(0) + ev.getY(1)) * 0.5f;
+                        float angleDeg = (float) Math.toDegrees(
+                                Math.atan2(ev.getY(1) - ev.getY(0), ev.getX(1) - ev.getX(0)));
 
                         float mdx = midX - prevPinchMidX;
                         float mdy = midY - prevPinchMidY;
-                        if (Math.abs(mdx) > 0.01f || Math.abs(mdy) > 0.01f) {
+
+                        // Two-finger vertical drag tilts 3D perspective (0..52 deg) just like Google Maps!
+                        float ratio = (prevPinchSpan > 16f && span > 16f) ? (span / prevPinchSpan) : 1f;
+                        float dAng = shortestAngleDiff(prevPinchAngleDeg, angleDeg);
+                        boolean mostlyParallelVert = Math.abs(mdy) > Math.abs(mdx) * 1.45f
+                                && Math.abs(ratio - 1f) < 0.045f && Math.abs(dAng) < 3.0f
+                                && Math.abs(ev.getY(1) - ev.getY(0)) < Math.max(120f, span * 0.55f);
+                        if (mostlyParallelVert && Math.abs(mdy) > 1.2f) {
+                            float nextTilt = Math.max(0f, Math.min(52f, tiltDeg - mdy * 0.24f));
+                            tiltDeg = nextTilt;
+                            manualTiltDeg = nextTilt;
+                            userManualTilt = true;
+                            mode3d = (nextTilt >= 8f);
+                        } else if (Math.abs(mdx) > 0.01f || Math.abs(mdy) > 0.01f) {
                             panByScreenPixels(mdx, mdy);
                         }
 
+                        // Two-finger twist rotates map smoothly
+                        if (Math.abs(dAng) < 28f) {
+                            accumTwistDeg += dAng;
+                            if (userFreeRotation || Math.abs(accumTwistDeg) > 6.5f) {
+                                userFreeRotation = true;
+                                displayBearingDeg = normalizeDeg(displayBearingDeg - dAng);
+                                freeRotationDeg = displayBearingDeg;
+                            }
+                        }
+
                         if (prevPinchSpan > 16f && span > 16f) {
-                            float ratio = span / prevPinchSpan;
                             if (ratio > 0.5f && ratio < 2.0f) {
                                 float dz = (float) (Math.log(ratio) / Math.log(2.0));
                                 float nextZoom = clampZoom(zoom + dz);
@@ -487,6 +544,7 @@ public final class LiveMapTileRenderer {
                         prevPinchSpan = span;
                         prevPinchMidX = midX;
                         prevPinchMidY = midY;
+                        prevPinchAngleDeg = angleDeg;
                         return 0;
                     }
 
@@ -643,7 +701,9 @@ public final class LiveMapTileRenderer {
                 }
             }
 
-            float goalBearing = (headingUp && !northUpLocked && hasFix) ? normalizeDeg(gpsBearingDeg) : 0f;
+            float goalBearing = userFreeRotation
+                    ? freeRotationDeg
+                    : ((headingUp && !northUpLocked && hasFix) ? normalizeDeg(gpsBearingDeg) : 0f);
             float bDiff = shortestAngleDiff(displayBearingDeg, goalBearing);
             if (Math.abs(bDiff) > 0.25f) {
                 float alpha = (float) (1.0 - Math.exp(-10.0 * dt));
@@ -657,7 +717,7 @@ public final class LiveMapTileRenderer {
                 displayBearingDeg = goalBearing;
             }
 
-            float goalTilt = mode3d ? maxTilt3dDeg : 0f;
+            float goalTilt = userManualTilt ? manualTiltDeg : (mode3d ? maxTilt3dDeg : 0f);
             float tDiff = goalTilt - tiltDeg;
             if (Math.abs(tDiff) > 0.15f) {
                 float alpha = (float) (1.0 - Math.exp(-10.5 * dt));
@@ -833,6 +893,14 @@ public final class LiveMapTileRenderer {
     private final Paint routeArrowCasingPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint routeArrowCorePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint routeArrowHeadPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint altRouteCasingPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint altRouteCorePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pillTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path altRoutePath = new Path();
+    private final RectF altPillTmp = new RectF();
+    private volatile boolean hasInspectedPin = false;
+    private volatile double inspectedPinLat = 0.0;
+    private volatile double inspectedPinLon = 0.0;
     private final Path clipPath = new Path();
     private final Path chevronPath = new Path();
     private final Path routeAheadPath = new Path();
@@ -1081,25 +1149,72 @@ public final class LiveMapTileRenderer {
     public boolean isTrafficLayerActive() {
         return mapLayer == LAYER_GMAP_NIGHT_TRAFFIC
                 || mapLayer == LAYER_GMAP_SAT_TRAFFIC
-                || mapLayer == LAYER_GMAP_DAY_TRAFFIC;
+                || mapLayer == LAYER_GMAP_DAY_TRAFFIC
+                || mapLayer == LAYER_GMAP_TERRAIN_TRAFFIC;
     }
 
     public boolean isSatelliteLayer() {
         return mapLayer == LAYER_GMAP_SAT_TRAFFIC || mapLayer == LAYER_GMAP_SATELLITE;
     }
 
+    public boolean isTerrainLayer() {
+        return mapLayer == LAYER_GMAP_TERRAIN_TRAFFIC || mapLayer == LAYER_GMAP_TERRAIN;
+    }
+
+    public static boolean isLightMapLayer(int layer) {
+        return layer == LAYER_GMAP_DAY_TRAFFIC
+                || layer == LAYER_GMAP_DAY
+                || layer == LAYER_GMAP_TERRAIN_TRAFFIC
+                || layer == LAYER_GMAP_TERRAIN;
+    }
+
     public boolean isDarkMapLayer() {
         return mapLayer == LAYER_GMAP_NIGHT_TRAFFIC || mapLayer == LAYER_GMAP_NIGHT;
     }
 
+    public int getBaseMapType() {
+        switch (mapLayer) {
+            case LAYER_GMAP_SAT_TRAFFIC:
+            case LAYER_GMAP_SATELLITE:       return BASE_TYPE_SATELLITE;
+            case LAYER_GMAP_DAY_TRAFFIC:
+            case LAYER_GMAP_DAY:             return BASE_TYPE_DAY;
+            case LAYER_GMAP_TERRAIN_TRAFFIC:
+            case LAYER_GMAP_TERRAIN:         return BASE_TYPE_TERRAIN;
+            default:                         return BASE_TYPE_NIGHT;
+        }
+    }
+
+    public String setMapTypeAndTraffic(int baseType, boolean trafficOn) {
+        int next;
+        switch (baseType) {
+            case BASE_TYPE_DAY:
+                next = trafficOn ? LAYER_GMAP_DAY_TRAFFIC : LAYER_GMAP_DAY;
+                break;
+            case BASE_TYPE_SATELLITE:
+                next = trafficOn ? LAYER_GMAP_SAT_TRAFFIC : LAYER_GMAP_SATELLITE;
+                break;
+            case BASE_TYPE_TERRAIN:
+                next = trafficOn ? LAYER_GMAP_TERRAIN_TRAFFIC : LAYER_GMAP_TERRAIN;
+                break;
+            default:
+                next = trafficOn ? LAYER_GMAP_NIGHT_TRAFFIC : LAYER_GMAP_NIGHT;
+                break;
+        }
+        setMapLayer(next);
+        return getMapLayerShortLabel();
+    }
+
     public String getMapLayerShortLabel() {
         switch (mapLayer) {
-            case LAYER_GMAP_NIGHT_TRAFFIC: return "Night · Traffic";
-            case LAYER_GMAP_NIGHT:         return "Night Road";
-            case LAYER_GMAP_SAT_TRAFFIC:   return "Satellite · Traffic";
-            case LAYER_GMAP_SATELLITE:     return "Satellite";
-            case LAYER_GMAP_DAY_TRAFFIC:   return "Day · Traffic";
-            default:                       return "Google Maps";
+            case LAYER_GMAP_NIGHT_TRAFFIC:   return "Night · Traffic";
+            case LAYER_GMAP_NIGHT:           return "Night Road";
+            case LAYER_GMAP_SAT_TRAFFIC:     return "Satellite · Traffic";
+            case LAYER_GMAP_SATELLITE:       return "Satellite";
+            case LAYER_GMAP_DAY_TRAFFIC:     return "Day · Traffic";
+            case LAYER_GMAP_DAY:             return "Day Road";
+            case LAYER_GMAP_TERRAIN_TRAFFIC: return "Terrain · Traffic";
+            case LAYER_GMAP_TERRAIN:         return "Terrain";
+            default:                         return "Google Maps";
         }
     }
 
@@ -1109,17 +1224,39 @@ public final class LiveMapTileRenderer {
     }
 
     public String toggleTrafficOverlay() {
-        int next;
-        switch (mapLayer) {
-            case LAYER_GMAP_NIGHT_TRAFFIC: next = LAYER_GMAP_NIGHT; break;
-            case LAYER_GMAP_NIGHT:         next = LAYER_GMAP_NIGHT_TRAFFIC; break;
-            case LAYER_GMAP_SAT_TRAFFIC:   next = LAYER_GMAP_SATELLITE; break;
-            case LAYER_GMAP_SATELLITE:     next = LAYER_GMAP_SAT_TRAFFIC; break;
-            case LAYER_GMAP_DAY_TRAFFIC:   next = LAYER_GMAP_NIGHT; break;
-            default:                       next = LAYER_GMAP_NIGHT_TRAFFIC; break;
-        }
-        setMapLayer(next);
-        return getMapLayerShortLabel();
+        return setMapTypeAndTraffic(getBaseMapType(), !isTrafficLayerActive());
+    }
+
+    public void setInspectedPin(double lat, double lon) {
+        this.inspectedPinLat = lat;
+        this.inspectedPinLon = lon;
+        this.hasInspectedPin = true;
+    }
+
+    public void focusCameraForLeftSheet(MapCamera cam, double pinLat, double pinLon, float screenWidthPx) {
+        if (cam == null) return;
+        float targetZ = Math.max(cam.getZoom(), 16.0f);
+        double latRad = Math.toRadians(Math.max(-80.0, Math.min(80.0, pinLat)));
+        double worldPx = baseTilePx * Math.pow(2.0, clampZoom(targetZ));
+        double mpp = (worldPx > 1.0) ? ((40075016.686 * Math.cos(latRad)) / worldPx) : 1.0;
+        // Shift camera center ~23% west so the inspected pin sits cleanly in the visible RIGHT half
+        double shiftMetersWest = Math.max(60.0, screenWidthPx * 0.23 * mpp);
+        double metersPerDegLon = Math.max(1000.0, 111320.0 * Math.cos(latRad));
+        double offsetLon = wrapLon(pinLon - (shiftMetersWest / metersPerDegLon));
+        cam.focusOnLocationWithOffset(pinLat, offsetLon, targetZ);
+    }
+
+    public void clearInspectedPin() {
+        this.hasInspectedPin = false;
+    }
+
+    /** Calibrated real-world meters per screen pixel for the Google-Maps dynamic distance scale bar. */
+    public double getMetersPerPixel(MapCamera cam) {
+        if (cam == null) return 1.0;
+        double latRad = Math.toRadians(Math.max(-80.0, Math.min(80.0, cam.getCenterLat())));
+        double worldPx = baseTilePx * Math.pow(2.0, clampZoom(cam.getZoom()));
+        if (worldPx <= 1.0) return 1.0;
+        return (40075016.686 * Math.cos(latRad)) / worldPx;
     }
 
     public boolean is3dEnabled() {
@@ -1147,13 +1284,16 @@ public final class LiveMapTileRenderer {
         } catch (Throwable ignored) {}
     }
 
-    /** Raw Google tile endpoint bucket (0=m,traffic; 1=m; 2=y; 3=y,traffic). Shared on disk by Night & Day! */
+    /** Raw Google tile endpoint bucket (0=m,traffic; 1=m; 2=y; 3=y,traffic; 4=p; 5=p,traffic). */
     private static int layerToRawServerBucket(int layer) {
         switch (layer) {
-            case LAYER_GMAP_NIGHT:       return 1;
-            case LAYER_GMAP_SAT_TRAFFIC: return 3;
-            case LAYER_GMAP_SATELLITE:   return 2;
-            default:                     return 0; // Night+Traffic (0) & Day+Traffic (4) share m,traffic!
+            case LAYER_GMAP_NIGHT:
+            case LAYER_GMAP_DAY:             return 1;
+            case LAYER_GMAP_SAT_TRAFFIC:     return 3;
+            case LAYER_GMAP_SATELLITE:       return 2;
+            case LAYER_GMAP_TERRAIN_TRAFFIC: return 5;
+            case LAYER_GMAP_TERRAIN:         return 4;
+            default:                         return 0; // Night+Traffic (0) & Day+Traffic (4) share m,traffic!
         }
     }
 
@@ -1162,7 +1302,7 @@ public final class LiveMapTileRenderer {
     }
 
     private static boolean isTrafficServerBucket(int rawBucket) {
-        return rawBucket == 0 || rawBucket == 3;
+        return rawBucket == 0 || rawBucket == 3 || rawBucket == 5;
     }
 
     private static void buildViewMatrix(
@@ -1218,6 +1358,20 @@ public final class LiveMapTileRenderer {
 
         routeArrowHeadPaint.setStyle(Paint.Style.FILL);
         routeArrowHeadPaint.setColor(0xFFFFFFFF);
+
+        altRouteCasingPaint.setStyle(Paint.Style.STROKE);
+        altRouteCasingPaint.setStrokeCap(Paint.Cap.ROUND);
+        altRouteCasingPaint.setStrokeJoin(Paint.Join.ROUND);
+        altRouteCasingPaint.setColor(0xCC2C4974);
+
+        altRouteCorePaint.setStyle(Paint.Style.STROKE);
+        altRouteCorePaint.setStrokeCap(Paint.Cap.ROUND);
+        altRouteCorePaint.setStrokeJoin(Paint.Join.ROUND);
+        altRouteCorePaint.setColor(0xC893BDF6);
+
+        pillTextPaint.setColor(0xFFF6FAFF);
+        pillTextPaint.setTextAlign(Paint.Align.CENTER);
+        pillTextPaint.setTypeface(android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD));
     }
 
     public MapCamera getMiniCamera() {
@@ -1398,7 +1552,7 @@ public final class LiveMapTileRenderer {
             frostMat3d.reset();
         }
 
-        frostFillPaint.setColor(curLayer == LAYER_GMAP_DAY_TRAFFIC ? 0xFFE6ECF3 : 0xFF151E2B);
+        frostFillPaint.setColor(isLightMapLayer(curLayer) ? 0xFFE6ECF3 : 0xFF151E2B);
         fc.drawRect(bounds, frostFillPaint);
 
         float fracScale = (float) Math.pow(2.0, clampedZ - baseZ);
@@ -1759,7 +1913,7 @@ public final class LiveMapTileRenderer {
 
         // 1. Calm layer-matched seamless backdrop (zero flashing fallback grids!)
         fillPaint.setShader(null);
-        fillPaint.setColor(curLayer == LAYER_GMAP_DAY_TRAFFIC ? 0xFFE6ECF3 : 0xFF151E2B);
+        fillPaint.setColor(isLightMapLayer(curLayer) ? 0xFFE6ECF3 : 0xFF151E2B);
         canvas.drawRect(bounds, fillPaint);
 
         canvas.save();
@@ -1838,7 +1992,7 @@ public final class LiveMapTileRenderer {
             drawActiveRoutePolyline(canvas, bounds, activeRoute, n, fx, fy, pivotX, pivotY, tilePx, true);
         }
 
-        // 3. Live GPS Navigation Puck scaled cleanly by Navigation Arrow Size Setting
+        // 3. Live GPS Navigation Vehicle (3D Isometric Car in 3D Nav, Crisp Blue Puck otherwise)
         double gpsFx = lonToNormX(wrapLon(gpsLon)) * n;
         double gpsFy = latToNormY(clampLat(gpsLat)) * n;
         float puckX = pivotX + (float) ((gpsFx - fx) * tilePx);
@@ -1853,13 +2007,37 @@ public final class LiveMapTileRenderer {
                     ? (1.0f + (arrowSizeScale - 1.0f) * 0.62f)
                     : arrowSizeScale;
             float puckR = Math.max(9f, Math.min(minDim * 0.14f, baseR * effScale));
-            drawGpsNavigationPuck(canvas, puckX, puckY, puckR, gpsBearingDeg, hasGpsFix);
+            boolean use3dCar = (!isMini && tilted && activeRoute != null && activeRoute.navigatingStarted);
+            if (use3dCar) {
+                draw3dNavigationVehicle(canvas, puckX, puckY, puckR * 1.18f, gpsBearingDeg);
+            } else {
+                drawGpsNavigationPuck(canvas, puckX, puckY, puckR, gpsBearingDeg, hasGpsFix);
+            }
         }
 
         canvas.restore(); // End 3D + Heading-Up world plane transform
 
-        // 4. Upright Screen-Space 3D-Projected Pins: Route Warning Signs, Traffic Incident Badges & Destination Pin
+        // 4. Upright Screen-Space 3D-Projected Pins: Alternate Route Pills, Route Signs, Incidents & Destination/Inspect Pins
         float minSide = Math.min(bounds.width(), bounds.height());
+        if (activeRoute != null && activeRoute.altRoutes != null && !activeRoute.altRoutes.isEmpty()
+                && minSide >= 165f * density) {
+            List<NativeRouteManager.AltRoute> alts = activeRoute.altRoutes;
+            for (int i = 0; i < alts.size(); i++) {
+                NativeRouteManager.AltRoute alt = alts.get(i);
+                if (alt == null || alt.deltaLabelTh.isEmpty()) continue;
+                float wx = pivotX + (float) ((lonToNormX(wrapLon(alt.labelLon)) * n - fx) * tilePx);
+                float wy = pivotY + (float) ((latToNormY(clampLat(alt.labelLat)) * n - fy) * tilePx);
+                projPtBuf[0] = wx;
+                projPtBuf[1] = wy;
+                if (hasTransform) matrix3d.mapPoints(projPtBuf);
+                float sx = projPtBuf[0];
+                float sy = projPtBuf[1];
+                if (sx >= bounds.left + 32f && sx <= bounds.right - 32f
+                        && sy >= bounds.top + 48f && sy <= bounds.bottom - 52f) {
+                    drawAltRouteCalloutPill(canvas, sx, sy, alt.deltaLabelTh);
+                }
+            }
+        }
         int drawnSignCount = 0;
         if (activeRoute != null && activeRoute.roadSigns != null && !activeRoute.roadSigns.isEmpty()) {
             List<NativeRouteManager.RoadSign> rSigns = activeRoute.roadSigns;
@@ -1934,12 +2112,28 @@ public final class LiveMapTileRenderer {
                 drawUprightDestinationPin(canvas, sx, sy, pinR);
             }
         }
+        if (hasInspectedPin) {
+            float wx = pivotX + (float) ((lonToNormX(wrapLon(inspectedPinLon)) * n - fx) * tilePx);
+            float wy = pivotY + (float) ((latToNormY(clampLat(inspectedPinLat)) * n - fy) * tilePx);
+            projPtBuf[0] = wx;
+            projPtBuf[1] = wy;
+            if (hasTransform) {
+                matrix3d.mapPoints(projPtBuf);
+            }
+            float sx = projPtBuf[0];
+            float sy = projPtBuf[1];
+            float pinR = Math.max(9.5f * density, Math.min(15.0f * density, minSide * 0.045f));
+            if (sx >= bounds.left - pinR * 3f && sx <= bounds.right + pinR * 3f
+                    && sy >= bounds.top - pinR * 3f && sy <= bounds.bottom + pinR * 3f) {
+                drawUprightDestinationPin(canvas, sx, sy, pinR);
+            }
+        }
 
         // 5. Subtle 3D Horizon Fade + Gentle Top/Bottom Contrast Scrims
         ensureScrimShaders(bounds);
         if (tilted) {
             float horizonFrac = Math.min(1f, tiltDeg / 44f);
-            LinearGradient hGrad = (curLayer == LAYER_GMAP_DAY_TRAFFIC) ? horizonDayGrad : horizonNightGrad;
+            LinearGradient hGrad = isLightMapLayer(curLayer) ? horizonDayGrad : horizonNightGrad;
             if (hGrad != null) {
                 fillPaint.setShader(hGrad);
                 fillPaint.setAlpha(Math.round(horizonFrac * 215f));
@@ -2096,6 +2290,34 @@ public final class LiveMapTileRenderer {
         routeCasingPaint.setStrokeWidth(coreW * 1.48f);
         routeCorePaint.setStrokeWidth(coreW);
         routeDonePaint.setStrokeWidth(coreW * 0.90f);
+
+        // Draw Alternate Routes underneath primary route in Google-Maps translucent steel-blue!
+        if (drawTurnArrows && route.altRoutes != null && !route.altRoutes.isEmpty()) {
+            altRouteCasingPaint.setStrokeWidth(coreW * 1.25f);
+            altRouteCorePaint.setStrokeWidth(coreW * 0.84f);
+            List<NativeRouteManager.AltRoute> alts = route.altRoutes;
+            for (int a = 0; a < alts.size(); a++) {
+                NativeRouteManager.AltRoute alt = alts.get(a);
+                if (alt == null || alt.polyLats == null || alt.polyLats.length < 2) continue;
+                altRoutePath.reset();
+                boolean fAlt = true;
+                float aPrevX = 0f, aPrevY = 0f;
+                for (int i = 0; i < alt.polyLats.length; i++) {
+                    float px = pivotX + (float) ((lonToNormX(wrapLon(alt.polyLons[i])) * n - fx) * tilePx);
+                    float py = pivotY + (float) ((latToNormY(clampLat(alt.polyLats[i])) * n - fy) * tilePx);
+                    if (fAlt) {
+                        altRoutePath.moveTo(px, py);
+                        aPrevX = px; aPrevY = py; fAlt = false;
+                    } else if (i == alt.polyLats.length - 1
+                            || Math.abs(px - aPrevX) >= 1.5f || Math.abs(py - aPrevY) >= 1.5f) {
+                        altRoutePath.lineTo(px, py);
+                        aPrevX = px; aPrevY = py;
+                    }
+                }
+                c.drawPath(altRoutePath, altRouteCasingPaint);
+                c.drawPath(altRoutePath, altRouteCorePaint);
+            }
+        }
 
         if (splitIdx > 0) {
             routeDonePath.reset();
@@ -2336,6 +2558,71 @@ public final class LiveMapTileRenderer {
             c.drawPath(routeTurnHeadPath, routeArrowHeadPaint);
             drawn++;
         }
+    }
+
+    /**
+     * Hit-tests screen tap (sx, sy) against visible Alternate Route callout pills (returns alt index or -1).
+     */
+    public int findTappedAltRoute(
+            float tapX, float tapY, RectF bounds, MapCamera camera,
+            NativeRouteManager.ActiveRoute route) {
+        if (bounds == null || camera == null || route == null
+                || route.altRoutes == null || route.altRoutes.isEmpty()) return -1;
+        float clampedZ = clampZoom(camera.getZoom());
+        int baseZ = (camera.renderedBaseZ >= 11 && camera.renderedBaseZ <= 19)
+                ? camera.renderedBaseZ
+                : Math.max(11, Math.min(19, (int) Math.floor(clampedZ + 0.001f)));
+        float tilePx = baseTilePx * (float) Math.pow(2.0, clampedZ - baseZ);
+        int n = 1 << baseZ;
+        double fx = lonToNormX(wrapLon(camera.getCenterLon())) * n;
+        double fy = latToNormY(clampLat(camera.getCenterLat())) * n;
+        float pivotX = bounds.centerX();
+        float pivotY = bounds.top + bounds.height() * camera.getAnchorYFrac();
+        float rotDeg = camera.getDisplayBearingDeg();
+        float tiltDeg = camera.getTiltDeg();
+        boolean hasTransform = (tiltDeg > 0.25f) || (Math.abs(rotDeg) > 0.25f);
+        if (hasTransform) {
+            buildViewMatrix(hitMat3d, hitCam3d, bounds, pivotX, pivotY, rotDeg, tiltDeg);
+        }
+
+        List<NativeRouteManager.AltRoute> alts = route.altRoutes;
+        float halfW = Math.max(54f * density, 54f);
+        float halfH = Math.max(22f * density, 22f);
+        for (int i = 0; i < alts.size(); i++) {
+            NativeRouteManager.AltRoute alt = alts.get(i);
+            if (alt == null) continue;
+            float wx = pivotX + (float) ((lonToNormX(wrapLon(alt.labelLon)) * n - fx) * tilePx);
+            float wy = pivotY + (float) ((latToNormY(clampLat(alt.labelLat)) * n - fy) * tilePx);
+            hitPtBuf[0] = wx;
+            hitPtBuf[1] = wy;
+            if (hasTransform) hitMat3d.mapPoints(hitPtBuf);
+            if (Math.abs(tapX - hitPtBuf[0]) <= halfW && Math.abs(tapY - hitPtBuf[1]) <= halfH) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private void drawAltRouteCalloutPill(Canvas c, float cx, float cy, String label) {
+        float textSz = Math.max(10.5f * density, 11.5f * density);
+        pillTextPaint.setTextSize(textSz);
+        float tw = pillTextPaint.measureText(label);
+        float ph = Math.max(24f * density, textSz * 2.0f);
+        float pw = tw + Math.max(18f * density, ph * 0.72f);
+        float rad = ph * 0.34f;
+        altPillTmp.set(cx - pw * 0.5f, cy - ph * 0.5f, cx + pw * 0.5f, cy + ph * 0.5f);
+
+        fillPaint.setShader(null);
+        fillPaint.setColor(0xEB131B28);
+        c.drawRoundRect(altPillTmp, rad, rad, fillPaint);
+        strokePaint.setShader(null);
+        strokePaint.setColor(0xCC93BDF6);
+        strokePaint.setStrokeWidth(Math.max(1.2f, 1.3f * density));
+        c.drawRoundRect(altPillTmp, rad, rad, strokePaint);
+
+        Paint.FontMetrics fm = pillTextPaint.getFontMetrics();
+        float baseY = cy - (fm.ascent + fm.descent) * 0.5f;
+        c.drawText(label, cx, baseY, pillTextPaint);
     }
 
     /**
@@ -2826,6 +3113,81 @@ public final class LiveMapTileRenderer {
                 0xCCBFD6EC, 0x00BFD6EC, Shader.TileMode.CLAMP);
     }
 
+    /**
+     * Sleek Kenwood + Pioneer 3D Isometric Blue Car Icon drawn on the 3D navigation road plane
+     * (matches Google Maps' 3D car marker cleanly using bespoke vector geometry, zero bitmap bloat!).
+     */
+    private void draw3dNavigationVehicle(Canvas c, float cx, float cy, float r, float bearingDeg) {
+        c.save();
+        c.translate(cx, cy);
+        c.rotate(bearingDeg);
+
+        float carW = r * 0.94f;
+        float carL = r * 1.62f;
+
+        // Soft ambient ground shadow
+        fillPaint.setShader(null);
+        fillPaint.setColor(0x5A03070F);
+        tileDst.set(-carW * 0.68f, -carL * 0.50f, carW * 0.68f, carL * 0.58f);
+        c.drawRoundRect(tileDst, carW * 0.36f, carW * 0.36f, fillPaint);
+
+        // Subtle forward headlight beam glow
+        chevronPath.reset();
+        chevronPath.moveTo(-carW * 0.34f, -carL * 0.46f);
+        chevronPath.lineTo(-carW * 0.56f, -carL * 0.88f);
+        chevronPath.lineTo(carW * 0.56f, -carL * 0.88f);
+        chevronPath.lineTo(carW * 0.34f, -carL * 0.46f);
+        chevronPath.close();
+        fillPaint.setColor(0x28A8E2FF);
+        c.drawPath(chevronPath, fillPaint);
+
+        // Outer body shell (deep metallic cobalt)
+        tileDst.set(-carW * 0.54f, -carL * 0.52f, carW * 0.54f, carL * 0.50f);
+        fillPaint.setColor(0xFF1A78E8);
+        c.drawRoundRect(tileDst, carW * 0.28f, carW * 0.30f, fillPaint);
+
+        // Precision crisp white chassis rim
+        strokePaint.setShader(null);
+        strokePaint.setColor(0xE0D8F0FF);
+        strokePaint.setStrokeWidth(Math.max(1.3f, r * 0.085f));
+        c.drawRoundRect(tileDst, carW * 0.28f, carW * 0.30f, strokePaint);
+
+        // Tinted dark aerodynamic front windshield
+        chevronPath.reset();
+        chevronPath.moveTo(-carW * 0.38f, -carL * 0.26f);
+        chevronPath.lineTo(carW * 0.38f, -carL * 0.26f);
+        chevronPath.lineTo(carW * 0.32f, -carL * 0.04f);
+        chevronPath.lineTo(-carW * 0.32f, -carL * 0.04f);
+        chevronPath.close();
+        fillPaint.setColor(0xEE0B182C);
+        c.drawPath(chevronPath, fillPaint);
+
+        // Elevated metallic cabin roof
+        tileDst.set(-carW * 0.34f, -carL * 0.04f, carW * 0.34f, carL * 0.24f);
+        fillPaint.setColor(0xFF47B2FF);
+        c.drawRoundRect(tileDst, carW * 0.14f, carW * 0.14f, fillPaint);
+
+        // Tinted rear glass
+        chevronPath.reset();
+        chevronPath.moveTo(-carW * 0.32f, carL * 0.24f);
+        chevronPath.lineTo(carW * 0.32f, carL * 0.24f);
+        chevronPath.lineTo(carW * 0.37f, carL * 0.39f);
+        chevronPath.lineTo(-carW * 0.37f, carL * 0.39f);
+        chevronPath.close();
+        fillPaint.setColor(0xEE0B182C);
+        c.drawPath(chevronPath, fillPaint);
+
+        // Crisp LED headlights + brake taillights
+        fillPaint.setColor(0xFFF4FBFF);
+        c.drawRect(-carW * 0.40f, -carL * 0.50f, -carW * 0.16f, -carL * 0.43f, fillPaint);
+        c.drawRect(carW * 0.16f, -carL * 0.50f, carW * 0.40f, -carL * 0.43f, fillPaint);
+        fillPaint.setColor(0xFFEF4444);
+        c.drawRect(-carW * 0.40f, carL * 0.43f, -carW * 0.16f, carL * 0.49f, fillPaint);
+        c.drawRect(carW * 0.16f, carL * 0.43f, carW * 0.40f, carL * 0.49f, fillPaint);
+
+        c.restore();
+    }
+
     private void drawGpsNavigationPuck(
             Canvas c, float cx, float cy, float r, float bearingDeg, boolean hasFix) {
         fillPaint.setShader(null);
@@ -2964,7 +3326,11 @@ public final class LiveMapTileRenderer {
     private byte[] fetchGoogleOrFallbackTileBytes(int rawBucket, int z, int x, int y) {
         int shard = (x + y) & 3;
         String lyrs;
-        if (rawBucket == 3) {
+        if (rawBucket == 5) {
+            lyrs = "p,traffic";
+        } else if (rawBucket == 4) {
+            lyrs = "p";
+        } else if (rawBucket == 3) {
             lyrs = "y,traffic";
         } else if (rawBucket == 2) {
             lyrs = "y";
@@ -2988,7 +3354,14 @@ public final class LiveMapTileRenderer {
         } catch (Throwable ignored) {}
 
         if (z <= 18) {
-            String esriSvc = (rawBucket == 2 || rawBucket == 3) ? "World_Imagery" : "World_Street_Map";
+            String esriSvc;
+            if (rawBucket == 2 || rawBucket == 3) {
+                esriSvc = "World_Imagery";
+            } else if (rawBucket == 4 || rawBucket == 5) {
+                esriSvc = "World_Topo_Map";
+            } else {
+                esriSvc = "World_Street_Map";
+            }
             String esriHttps = "https://server.arcgisonline.com/ArcGIS/rest/services/"
                     + esriSvc + "/MapServer/tile/" + z + "/" + y + "/" + x;
             try {

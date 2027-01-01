@@ -27,7 +27,7 @@ import android.widget.TextView;
 import java.util.List;
 
 /**
- * Kenwood + Pioneer Frosted-Matte Traffic Reporting Cockpit (beta gmap 17).
+ * Kenwood + Pioneer Frosted-Matte Traffic Reporting Cockpit (beta gmap 18).
  * - Matches Driver-OS Home Widgets & Settings Cockpit 1:1 (neutral frosted-matte glass,
  *   crisp 1px hairline borders, etched dividers, custom automotive vector icons, zero AI slop)
  * - Live Traffic toggle switch + 4-step traffic flow legend bar

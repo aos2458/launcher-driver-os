@@ -67,6 +67,8 @@ public final class NativeRouteManager {
         public final double lon;
         public final float distanceMeters;
         public final boolean isPoiPin;
+        public final String plusCode;
+        public final String[] photoUrls;
 
         public PlaceDetails(
                 String name,
@@ -80,6 +82,24 @@ public final class NativeRouteManager {
                 double lon,
                 float distanceMeters,
                 boolean isPoiPin) {
+            this(name, category, address, rating, reviewCount, openStatus, phone,
+                    lat, lon, distanceMeters, isPoiPin, "", new String[0]);
+        }
+
+        public PlaceDetails(
+                String name,
+                String category,
+                String address,
+                float rating,
+                int reviewCount,
+                String openStatus,
+                String phone,
+                double lat,
+                double lon,
+                float distanceMeters,
+                boolean isPoiPin,
+                String plusCode,
+                String[] photoUrls) {
             this.name = name != null ? name : "";
             this.category = category != null ? category : "";
             this.address = address != null ? address : "";
@@ -91,6 +111,12 @@ public final class NativeRouteManager {
             this.lon = lon;
             this.distanceMeters = distanceMeters;
             this.isPoiPin = isPoiPin;
+            this.plusCode = plusCode != null ? plusCode : "";
+            this.photoUrls = photoUrls != null ? photoUrls : new String[0];
+        }
+
+        public int getEstDriveMinutes() {
+            return Math.max(1, Math.round(distanceMeters / 720f));
         }
     }
 
@@ -106,9 +132,11 @@ public final class NativeRouteManager {
         public final double lon;
         public final float distanceMeters;
         public final boolean isQuerySuggestion;
+        public final String plusCode;
+        public final String[] photoUrls;
 
         public SearchResult(String name, String subtitle, double lat, double lon, float distanceMeters) {
-            this(name, subtitle, "", 0f, 0, "", "", lat, lon, distanceMeters, false);
+            this(name, subtitle, "", 0f, 0, "", "", lat, lon, distanceMeters, false, "", new String[0]);
         }
 
         public SearchResult(
@@ -123,6 +151,24 @@ public final class NativeRouteManager {
                 double lon,
                 float distanceMeters,
                 boolean isQuerySuggestion) {
+            this(name, subtitle, category, rating, reviewCount, phone, openStatus,
+                    lat, lon, distanceMeters, isQuerySuggestion, "", new String[0]);
+        }
+
+        public SearchResult(
+                String name,
+                String subtitle,
+                String category,
+                float rating,
+                int reviewCount,
+                String phone,
+                String openStatus,
+                double lat,
+                double lon,
+                float distanceMeters,
+                boolean isQuerySuggestion,
+                String plusCode,
+                String[] photoUrls) {
             this.name = name != null ? name : "";
             this.subtitle = subtitle != null ? subtitle : "";
             this.category = category != null ? category : "";
@@ -134,6 +180,8 @@ public final class NativeRouteManager {
             this.lon = lon;
             this.distanceMeters = distanceMeters;
             this.isQuerySuggestion = isQuerySuggestion;
+            this.plusCode = plusCode != null ? plusCode : "";
+            this.photoUrls = photoUrls != null ? photoUrls : new String[0];
         }
     }
 
@@ -177,10 +225,41 @@ public final class NativeRouteManager {
         }
     }
 
+    public static final class AltRoute {
+        public final double[] polyLats;
+        public final double[] polyLons;
+        public final RouteStep[] steps;
+        public final double totalDistanceMeters;
+        public final double totalDurationSec;
+        public final String deltaLabelTh;
+        public final double labelLat;
+        public final double labelLon;
+
+        public AltRoute(
+                double[] polyLats,
+                double[] polyLons,
+                RouteStep[] steps,
+                double totalDistanceMeters,
+                double totalDurationSec,
+                String deltaLabelTh,
+                double labelLat,
+                double labelLon) {
+            this.polyLats = polyLats;
+            this.polyLons = polyLons;
+            this.steps = steps;
+            this.totalDistanceMeters = Math.max(1.0, totalDistanceMeters);
+            this.totalDurationSec = Math.max(1.0, totalDurationSec);
+            this.deltaLabelTh = deltaLabelTh != null ? deltaLabelTh : "";
+            this.labelLat = labelLat;
+            this.labelLon = labelLon;
+        }
+    }
+
     public static final class RouteStep {
         public final int arrowKind;
         public final String instruction;
         public final String roadName;
+        public final String highwayRef;
         public final double distanceMeters;
         public final double durationSec;
         public final double lat;
@@ -195,13 +274,39 @@ public final class NativeRouteManager {
                 double durationSec,
                 double lat,
                 double lon) {
+            this(arrowKind, instruction, roadName, "", distanceMeters, durationSec, lat, lon);
+        }
+
+        public RouteStep(
+                int arrowKind,
+                String instruction,
+                String roadName,
+                String highwayRef,
+                double distanceMeters,
+                double durationSec,
+                double lat,
+                double lon) {
             this.arrowKind = arrowKind;
             this.instruction = instruction;
-            this.roadName = roadName;
+            this.roadName = roadName != null ? roadName : "";
+            this.highwayRef = (highwayRef != null && !highwayRef.isEmpty())
+                    ? highwayRef : extractHighwayRefFromRoad(this.roadName);
             this.distanceMeters = distanceMeters;
             this.durationSec = durationSec;
             this.lat = lat;
             this.lon = lon;
+        }
+
+        private static String extractHighwayRefFromRoad(String road) {
+            if (road == null || road.isEmpty()) return "";
+            String[] toks = road.split("[\\s,/]+");
+            for (int i = 0; i < toks.length; i++) {
+                String t = toks[i].trim();
+                if (t.matches("\\d{1,4}") || t.matches("[ก-ฮ]{1,3}\\.\\d{3,4}")) {
+                    return t;
+                }
+            }
+            return "";
         }
 
         public String getShortActionLabel() {
@@ -231,6 +336,9 @@ public final class NativeRouteManager {
         public final double totalDistanceMeters;
         public final double totalDurationSec;
         public volatile List<RoadSign> roadSigns = new ArrayList<>();
+        public volatile List<AltRoute> altRoutes = new ArrayList<>();
+        public volatile String destOpenStatus = "";
+        public volatile boolean closedWarningDismissed = false;
 
         // Live driving progress fields (updated smoothly on GPS fixes)
         public volatile boolean navigatingStarted = false;
@@ -330,6 +438,40 @@ public final class NativeRouteManager {
             return formatDistanceUnit(nextTurnMeters, globalUseMiles);
         }
 
+        public String getDisplayHighwayRef() {
+            if (arrived) return "";
+            RouteStep s = getDisplayStep();
+            return (s != null && s.highwayRef != null) ? s.highwayRef : "";
+        }
+
+        public String getCurrentRoadName() {
+            if (steps == null || steps.length == 0) return "";
+            int idx = Math.max(0, Math.min(steps.length - 1, currentStepIndex - 1));
+            RouteStep prev = steps[idx];
+            if (prev != null) {
+                if (prev.roadName != null && !prev.roadName.isEmpty()) return prev.roadName;
+                if (prev.highwayRef != null && !prev.highwayRef.isEmpty()) return "ทางหลวง " + prev.highwayRef;
+            }
+            RouteStep cur = getDisplayStep();
+            if (cur != null) {
+                if (cur.roadName != null && !cur.roadName.isEmpty()) return cur.roadName;
+                if (cur.highwayRef != null && !cur.highwayRef.isEmpty()) return "ทางหลวง " + cur.highwayRef;
+            }
+            return "";
+        }
+
+        public boolean shouldShowClosedArrivalWarning() {
+            if (closedWarningDismissed || arrived || destOpenStatus == null || destOpenStatus.isEmpty()) {
+                return false;
+            }
+            return destOpenStatus.startsWith("ปิด") || destOpenStatus.startsWith("Closed");
+        }
+
+        public String getArrivalClockOnly() {
+            long arriveEpoch = System.currentTimeMillis() + Math.round(remainingSec * 1000.0);
+            return new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(arriveEpoch)) + " น.";
+        }
+
         public String getEtaDurationLabel() {
             if (arrived) return "ถึงแล้ว";
             int mins = Math.max(1, (int) Math.round(remainingSec / 60.0));
@@ -371,9 +513,9 @@ public final class NativeRouteManager {
     private static final long REROUTE_COOLDOWN_MS = 14_000L;
     private static final double OFF_ROUTE_THRESHOLD_M = 85.0;
     private static final String USER_AGENT =
-            "DriveOS-Launcher/beta-gmap-17 (Android Automotive; https://github.com/aos2458/launcher-driver-os)";
+            "DriveOS-Launcher/beta-gmap-18 (Android Automotive; https://github.com/aos2458/launcher-driver-os)";
     private static final String GMAP_WEB_UA =
-            "Mozilla/5.0 (Linux; Android 11; DriveOS beta-gmap-17) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
+            "Mozilla/5.0 (Linux; Android 11; DriveOS beta-gmap-18) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
 
     private final Context appCtx;
     private final RouteListener listener;
@@ -695,6 +837,102 @@ public final class NativeRouteManager {
         });
     }
 
+    public interface PhotoCallback {
+        void onPhotoLoaded(android.graphics.Bitmap bitmap);
+    }
+
+    public void loadPlacePhotoAsync(final String photoUrl, final PhotoCallback cb) {
+        if (cb == null || photoUrl == null || photoUrl.trim().isEmpty()) return;
+        netExec.execute(() -> {
+            if (destroyed) return;
+            android.graphics.Bitmap bmp = null;
+            HttpURLConnection conn = null;
+            try {
+                String u = photoUrl.trim();
+                if (u.startsWith("//")) u = "https:" + u;
+                conn = (HttpURLConnection) new URL(u).openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+                conn.setReadTimeout(READ_TIMEOUT_MS);
+                conn.setRequestProperty("User-Agent", GMAP_WEB_UA);
+                if (conn.getResponseCode() == 200) {
+                    InputStream in = conn.getInputStream();
+                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                    byte[] buf = new byte[4096];
+                    int r;
+                    int total = 0;
+                    while ((r = in.read(buf)) > 0 && total < 320 * 1024) {
+                        baos.write(buf, 0, r);
+                        total += r;
+                    }
+                    in.close();
+                    byte[] bytes = baos.toByteArray();
+                    android.graphics.BitmapFactory.Options opts = new android.graphics.BitmapFactory.Options();
+                    opts.inPreferredConfig = android.graphics.Bitmap.Config.RGB_565;
+                    bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (conn != null) {
+                    try { conn.disconnect(); } catch (Throwable ignored) {}
+                }
+            }
+            final android.graphics.Bitmap finalBmp = bmp;
+            mainHandler.post(() -> {
+                if (!destroyed) cb.onPhotoLoaded(finalBmp);
+            });
+        });
+    }
+
+    public void dismissClosedArrivalWarning() {
+        ActiveRoute r = activeRoute;
+        if (r != null) {
+            r.closedWarningDismissed = true;
+            notifyListener();
+        }
+    }
+
+    /** Promotes an Alternate Route (from map callout pill tap) to the Primary Active Route seamlessly! */
+    public boolean selectAlternateRoute(int altIndex) {
+        ActiveRoute cur = activeRoute;
+        if (cur == null || cur.altRoutes == null || altIndex < 0 || altIndex >= cur.altRoutes.size()) {
+            return false;
+        }
+        AltRoute chosen = cur.altRoutes.get(altIndex);
+        ActiveRoute next = new ActiveRoute(
+                cur.destName, cur.destLat, cur.destLon,
+                chosen.polyLats, chosen.polyLons, chosen.steps,
+                chosen.totalDistanceMeters, chosen.totalDurationSec);
+        next.navigatingStarted = cur.navigatingStarted;
+        next.destOpenStatus = cur.destOpenStatus;
+        next.closedWarningDismissed = cur.closedWarningDismissed;
+
+        // Rebuild alternate list containing the previous primary + remaining alternates with fresh delta labels!
+        ArrayList<AltRoute> newAlts = new ArrayList<>();
+        double[] prevPt = findBestAltLabelPoint(cur.polyLats, cur.polyLons, chosen.polyLats, chosen.polyLons);
+        newAlts.add(new AltRoute(
+                cur.polyLats, cur.polyLons, cur.steps,
+                cur.totalDistanceMeters, cur.totalDurationSec,
+                formatAltDeltaTh(cur.totalDurationSec - chosen.totalDurationSec),
+                prevPt[0], prevPt[1]));
+        for (int i = 0; i < cur.altRoutes.size(); i++) {
+            if (i == altIndex) continue;
+            AltRoute other = cur.altRoutes.get(i);
+            double[] pt = findBestAltLabelPoint(other.polyLats, other.polyLons, chosen.polyLats, chosen.polyLons);
+            newAlts.add(new AltRoute(
+                    other.polyLats, other.polyLons, other.steps,
+                    other.totalDistanceMeters, other.totalDurationSec,
+                    formatAltDeltaTh(other.totalDurationSec - chosen.totalDurationSec),
+                    pt[0], pt[1]));
+        }
+        next.altRoutes = newAlts;
+        activeRoute = next;
+        voiceGuide.resetRouteTracking();
+        notifyListener();
+        fetchRouteRoadSignsAsync(next, routeRequestGen);
+        return true;
+    }
+
     public void navigateToPlace(
             final double fromLat,
             final double fromLon,
@@ -703,13 +941,26 @@ public final class NativeRouteManager {
             final String destName,
             final String destSubtitle,
             final boolean saveToRecents) {
+        navigateToPlace(fromLat, fromLon, toLat, toLon, destName, destSubtitle, saveToRecents, "", false);
+    }
+
+    public void navigateToPlace(
+            final double fromLat,
+            final double fromLon,
+            final double toLat,
+            final double toLon,
+            final String destName,
+            final String destSubtitle,
+            final boolean saveToRecents,
+            final String destOpenStatus,
+            final boolean startNavImmediately) {
         final String label = (destName != null && !destName.trim().isEmpty())
                 ? destName.trim()
                 : String.format(Locale.US, "%.4f, %.4f", toLat, toLon);
         if (saveToRecents) {
             saveRecentDestination(label, destSubtitle, toLat, toLon);
         }
-        requestOsrmRoute(fromLat, fromLon, toLat, toLon, label, false);
+        requestOsrmRoute(fromLat, fromLon, toLat, toLon, label, false, destOpenStatus, startNavImmediately);
     }
 
     public void navigateToPinnedLocation(
@@ -764,6 +1015,18 @@ public final class NativeRouteManager {
             final double toLon,
             final String destName,
             final boolean isReroute) {
+        return requestOsrmRoute(fromLat, fromLon, toLat, toLon, destName, isReroute, "", isReroute);
+    }
+
+    private int requestOsrmRoute(
+            final double fromLat,
+            final double fromLon,
+            final double toLat,
+            final double toLon,
+            final String destName,
+            final boolean isReroute,
+            final String destOpenStatus,
+            final boolean autoStartNav) {
         final int gen = ++routeRequestGen;
         routingInProgress = true;
         routingStatusLabel = isReroute ? "กำลังคำนวณเส้นทางใหม่..." : ("กำลังคำนวณเส้นทางไป " + destName + "...");
@@ -774,7 +1037,7 @@ public final class NativeRouteManager {
             ActiveRoute built = null;
             try {
                 String baseUrl = String.format(Locale.US,
-                        "https://router.project-osrm.org/route/v1/driving/%.6f,%.6f;%.6f,%.6f?overview=full&geometries=geojson&steps=true",
+                        "https://router.project-osrm.org/route/v1/driving/%.6f,%.6f;%.6f,%.6f?overview=full&geometries=geojson&steps=true&alternatives=true",
                         fromLon, fromLat, toLon, toLat);
                 String excludeParam = buildOsrmExcludeParam();
                 if (!excludeParam.isEmpty()) {
@@ -809,7 +1072,10 @@ public final class NativeRouteManager {
             }
 
             if (destroyed || gen != routeRequestGen) return;
-            if (isReroute) {
+            if (destOpenStatus != null && !destOpenStatus.isEmpty()) {
+                built.destOpenStatus = destOpenStatus;
+            }
+            if (isReroute || autoStartNav) {
                 built.navigatingStarted = true;
             }
             activeRoute = built;
@@ -818,6 +1084,9 @@ public final class NativeRouteManager {
             offRouteSinceMs = 0L;
             if (!isReroute) {
                 voiceGuide.resetRouteTracking();
+                if (autoStartNav) {
+                    voiceGuide.announceNavigationStart(built.destName, built.getEtaDurationLabel());
+                }
             }
             notifyListener();
             fetchRouteRoadSignsAsync(built, gen);
@@ -1282,8 +1551,24 @@ public final class NativeRouteManager {
         int reviews = 0;
         String phone = "";
         String hours = "";
+        String plusCode = "";
+        ArrayList<String> photos = new ArrayList<>();
 
-        // Enrich real Google Maps POI pin with rating, reviews, live open/closed hours, and phone number!
+        // Extract Plus Code from rev[9][1][0] and real Google Street View HD thumbnail from rev[2][37]
+        if (root.length() > 9) {
+            JSONArray r9 = root.optJSONArray(9);
+            if (r9 != null && r9.length() > 1) {
+                JSONArray r91 = r9.optJSONArray(1);
+                if (r91 != null && r91.length() > 0) {
+                    plusCode = r91.optString(0, "").trim();
+                }
+            }
+        }
+        if (p != null) {
+            extractPhotoUrlsFromPlaceArray(p, photos);
+        }
+
+        // Enrich real Google Maps POI pin with rating, reviews, live open/closed hours, Plus Code, photos & phone!
         if (!name.isEmpty()) {
             try {
                 ArrayList<SearchResult> enriched = new ArrayList<>();
@@ -1305,6 +1590,12 @@ public final class NativeRouteManager {
                         }
                         if (!cand.phone.isEmpty()) phone = cand.phone;
                         if (!cand.openStatus.isEmpty()) hours = cand.openStatus;
+                        if (plusCode.isEmpty() && !cand.plusCode.isEmpty()) plusCode = cand.plusCode;
+                        if (cand.photoUrls != null) {
+                            for (int pi = 0; pi < cand.photoUrls.length && photos.size() < 4; pi++) {
+                                if (!photos.contains(cand.photoUrls[pi])) photos.add(cand.photoUrls[pi]);
+                            }
+                        }
                         snappedLat = cand.lat;
                         snappedLon = cand.lon;
                         break;
@@ -1318,7 +1609,10 @@ public final class NativeRouteManager {
         }
         float[] distBuf = new float[1];
         Location.distanceBetween(carLat, carLon, snappedLat, snappedLon, distBuf);
-        return new PlaceDetails(name, cat, addr, rating, reviews, hours, phone, snappedLat, snappedLon, distBuf[0], isPoiPin);
+        return new PlaceDetails(
+                name, cat, addr, rating, reviews, hours, phone,
+                snappedLat, snappedLon, distBuf[0], isPoiPin,
+                plusCode, photos.toArray(new String[0]));
     }
 
     private PlaceDetails fetchNominatimReversePlace(
@@ -1443,8 +1737,82 @@ public final class NativeRouteManager {
             hours = findOpenStatusText(p.optJSONArray(203));
         }
 
+        String plusCode = "";
+        if (p.length() > 183) {
+            JSONArray pcWrap = p.optJSONArray(183);
+            if (pcWrap != null && pcWrap.length() > 2) {
+                JSONArray pc2 = pcWrap.optJSONArray(2);
+                if (pc2 != null && pc2.length() > 1) {
+                    JSONArray pc1 = pc2.optJSONArray(1);
+                    if (pc1 != null && pc1.length() > 0) {
+                        plusCode = pc1.optString(0, "").trim();
+                    }
+                }
+            }
+        }
+
+        ArrayList<String> photoList = new ArrayList<>();
+        extractPhotoUrlsFromPlaceArray(p, photoList);
+
         Location.distanceBetween(nearLat, nearLon, lat, lon, distBuf);
-        return new SearchResult(name, addr, cat, rating, reviews, phone, hours, lat, lon, distBuf[0], false);
+        return new SearchResult(
+                name, addr, cat, rating, reviews, phone, hours,
+                lat, lon, distBuf[0], false, plusCode, photoList.toArray(new String[0]));
+    }
+
+    private static void extractPhotoUrlsFromPlaceArray(JSONArray p, List<String> out) {
+        if (p == null || out == null) return;
+        // 1. Real Google Street View HD thumbnail (rev[2][37][0][i][6][0])
+        if (p.length() > 37) {
+            JSONArray p37 = p.optJSONArray(37);
+            if (p37 != null && p37.length() > 0) {
+                JSONArray items = p37.optJSONArray(0);
+                if (items != null) {
+                    for (int i = 0; i < items.length() && out.size() < 4; i++) {
+                        JSONArray entry = items.optJSONArray(i);
+                        JSONArray uArr = (entry != null && entry.length() > 6) ? entry.optJSONArray(6) : null;
+                        String u = (uArr != null && uArr.length() > 0) ? uArr.optString(0, "").trim() : "";
+                        u = upgradeGooglePhotoSize(u);
+                        if (!u.isEmpty() && !out.contains(u)) out.add(u);
+                    }
+                }
+            }
+        }
+        // 2. Real Google Maps storefront photos (p[204][0][i][1][2][0][0])
+        if (p.length() > 204) {
+            JSONArray p204 = p.optJSONArray(204);
+            if (p204 != null && p204.length() > 0) {
+                JSONArray grp = p204.optJSONArray(0);
+                if (grp != null) {
+                    for (int i = 0; i < grp.length() && out.size() < 4; i++) {
+                        JSONArray item = grp.optJSONArray(i);
+                        JSONArray a1 = (item != null && item.length() > 1) ? item.optJSONArray(1) : null;
+                        JSONArray a2 = (a1 != null && a1.length() > 2) ? a1.optJSONArray(2) : null;
+                        JSONArray a0 = (a2 != null && a2.length() > 0) ? a2.optJSONArray(0) : null;
+                        String u = (a0 != null && a0.length() > 0) ? a0.optString(0, "").trim() : "";
+                        u = upgradeGooglePhotoSize(u);
+                        if (!u.isEmpty() && !out.contains(u)) out.add(u);
+                    }
+                }
+            }
+        }
+    }
+
+    private static String upgradeGooglePhotoSize(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        if (raw.contains("AAAAAAAAAAI") || raw.contains("/a-/") || raw.contains("/a/")) return "";
+        String u = raw.startsWith("//") ? ("https:" + raw) : raw;
+        if (u.contains("streetviewpixels-pa.googleapis.com")) {
+            u = u.replaceAll("w=\\d+", "w=440").replaceAll("h=\\d+", "h=220");
+            return u;
+        }
+        if (u.contains("googleusercontent.com")) {
+            if (!u.contains("=w") && !u.contains("=s")) {
+                u = u + "=w440-h240-k-no";
+            }
+            return u;
+        }
+        return "";
     }
 
     private static String findOpenStatusText(JSONArray arr) {
@@ -1583,9 +1951,30 @@ public final class NativeRouteManager {
         if (!"Ok".equalsIgnoreCase(root.optString("code", ""))) return null;
         JSONArray routes = root.optJSONArray("routes");
         if (routes == null || routes.length() == 0) return null;
-        JSONObject rt = routes.optJSONObject(0);
-        if (rt == null) return null;
 
+        ActiveRoute primary = parseSingleOsrmRoute(routes.optJSONObject(0), destName, destLat, destLon);
+        if (primary == null) return null;
+
+        // Parse up to 2 real Alternate Routes (e.g. "ช้ากว่า 1 นาที" / "เร็วกว่า 2 นาที")
+        ArrayList<AltRoute> alts = new ArrayList<>();
+        for (int rIdx = 1; rIdx < routes.length() && alts.size() < 2; rIdx++) {
+            ActiveRoute altBuilt = parseSingleOsrmRoute(routes.optJSONObject(rIdx), destName, destLat, destLon);
+            if (altBuilt == null) continue;
+            double[] lblPt = findBestAltLabelPoint(
+                    altBuilt.polyLats, altBuilt.polyLons, primary.polyLats, primary.polyLons);
+            String deltaTxt = formatAltDeltaTh(altBuilt.totalDurationSec - primary.totalDurationSec);
+            alts.add(new AltRoute(
+                    altBuilt.polyLats, altBuilt.polyLons, altBuilt.steps,
+                    altBuilt.totalDistanceMeters, altBuilt.totalDurationSec,
+                    deltaTxt, lblPt[0], lblPt[1]));
+        }
+        primary.altRoutes = alts;
+        return primary;
+    }
+
+    private static ActiveRoute parseSingleOsrmRoute(
+            JSONObject rt, String destName, double destLat, double destLon) {
+        if (rt == null) return null;
         double totalDist = rt.optDouble("distance", 0.0);
         double totalDur = rt.optDouble("duration", 0.0);
         JSONObject geom = rt.optJSONObject("geometry");
@@ -1615,6 +2004,7 @@ public final class NativeRouteManager {
                     String type = (man != null) ? man.optString("type", "") : "";
                     String mod = (man != null) ? man.optString("modifier", "") : "";
                     String road = st.optString("name", "").trim();
+                    String ref = st.optString("ref", "").trim();
                     double sDist = st.optDouble("distance", 0.0);
                     double sDur = st.optDouble("duration", 0.0);
                     double sLat = destLat;
@@ -1625,14 +2015,49 @@ public final class NativeRouteManager {
                         sLat = loc.optDouble(1, destLat);
                     }
                     int arrow = classifyArrow(type, mod);
-                    String instr = formatThaiInstruction(type, mod, road, destName);
-                    stepList.add(new RouteStep(arrow, instr, road, sDist, sDur, sLat, sLon));
+                    String instr = formatThaiInstruction(type, mod, road.isEmpty() ? ref : road, destName);
+                    stepList.add(new RouteStep(arrow, instr, road, ref, sDist, sDur, sLat, sLon));
                 }
             }
         }
         return new ActiveRoute(
                 destName, destLat, destLon, lats, lons,
                 stepList.toArray(new RouteStep[0]), totalDist, totalDur);
+    }
+
+    private static double[] findBestAltLabelPoint(
+            double[] altLats, double[] altLons, double[] priLats, double[] priLons) {
+        if (altLats == null || altLats.length == 0) return new double[]{0.0, 0.0};
+        int n = altLats.length;
+        int bestIdx = n / 2;
+        double bestSep2 = -1.0;
+        int start = Math.max(1, n / 6);
+        int end = Math.min(n - 2, (n * 5) / 6);
+        int strideAlt = Math.max(1, (end - start) / 28);
+        int stridePri = Math.max(1, priLats.length / 40);
+        for (int i = start; i <= end; i += strideAlt) {
+            double la = altLats[i];
+            double lo = altLons[i];
+            double minD2 = Double.MAX_VALUE;
+            for (int k = 0; k < priLats.length; k += stridePri) {
+                double dLa = la - priLats[k];
+                double dLo = lo - priLons[k];
+                double d2 = dLa * dLa + dLo * dLo;
+                if (d2 < minD2) minD2 = d2;
+            }
+            if (minD2 > bestSep2) {
+                bestSep2 = minD2;
+                bestIdx = i;
+            }
+        }
+        return new double[]{altLats[bestIdx], altLons[bestIdx]};
+    }
+
+    private static String formatAltDeltaTh(double deltaSec) {
+        int mins = (int) Math.round(deltaSec / 60.0);
+        if (mins == 0) return "เวลาใกล้เคียงกัน";
+        if (mins > 0) return "ช้ากว่า " + mins + " นาที";
+        return "เร็วกว่า " + Math.abs(mins) + " นาที";
     }
 
     private static int classifyArrow(String type, String modifier) {

@@ -7,19 +7,19 @@ case "$EDITION" in
         IS_CAR_STEREO="true"
         OTA_SECTION_KEY="launcher"
         EDITION_BADGE_PREFIX="Car Stereo "
-        OTA_USER_AGENT="DriveOS-OTA/beta-gmap-17 (Android; CarStereo)"
-        VERSION_CODE=63
-        VERSION_NAME="beta gmap 17-CarStereo"
-        APK_FILENAME="DriveOS-Launcher-CarStereo-beta-gmap-17-android7.1+.apk"
+        OTA_USER_AGENT="DriveOS-OTA/beta-gmap-18 (Android; CarStereo)"
+        VERSION_CODE=64
+        VERSION_NAME="beta gmap 18-CarStereo"
+        APK_FILENAME="DriveOS-Launcher-CarStereo-beta-gmap-18-android7.1+.apk"
         ;;
     standard)
         IS_CAR_STEREO="false"
         OTA_SECTION_KEY="standard"
         EDITION_BADGE_PREFIX="Standard "
-        OTA_USER_AGENT="DriveOS-OTA/beta-gmap-17 (Android; Standard)"
-        VERSION_CODE=61
-        VERSION_NAME="beta gmap 17-Standard"
-        APK_FILENAME="DriveOS-Launcher-Standard-beta-gmap-17-android7.1+.apk"
+        OTA_USER_AGENT="DriveOS-OTA/beta-gmap-18 (Android; Standard)"
+        VERSION_CODE=62
+        VERSION_NAME="beta gmap 18-Standard"
+        APK_FILENAME="DriveOS-Launcher-Standard-beta-gmap-18-android7.1+.apk"
         ;;
     *)
         echo "Usage: $0 [car-stereo|standard]"
