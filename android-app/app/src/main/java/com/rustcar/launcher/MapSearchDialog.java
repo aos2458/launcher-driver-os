@@ -35,7 +35,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Kenwood + Pioneer Frosted-Matte Google Maps Search Cockpit (beta gmap 18).
+ * Kenwood + Pioneer Frosted-Matte Google Maps Search Cockpit (beta gmap 19).
  * - Real-time Google Maps type-ahead autocomplete (260ms debounce) + full Google Maps place search
  * - Handles Thai typos, abbreviations (ปตท, รพ, มข, บขส, เซเว่น), local shops, English/Thai mix & lat,lon
  * - Displays real Google Maps category, star rating, review count, live open/closed hours & distance

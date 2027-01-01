@@ -127,7 +127,7 @@ impl Default for OtaState {
         Self {
             status: ota_status::IDLE,
             progress: 0,
-            current_version: "beta gmap 18".to_string(),
+            current_version: "beta gmap 19".to_string(),
             latest_version: String::new(),
             message: "Beta GMap 18 | Full Clip Parity: Left Place Sheet + Photos, Terrain Layers Sheet, 3D Car, Alt Routes, Scale Bar & Weather".to_string(),
         }

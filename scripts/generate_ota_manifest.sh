@@ -3,14 +3,14 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${OTA_REPO_SLUG:-aos2458/launcher-driver-os}"
-RELEASE_TAG="${OTA_RELEASE_TAG:-beta-gmap-18}"
-LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-beta-gmap-18-android7.1+.apk}"
-STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-beta-gmap-18-android7.1+.apk}"
+RELEASE_TAG="${OTA_RELEASE_TAG:-beta-gmap-19}"
+LAUNCHER_APK="${1:-$ROOT_DIR/DriveOS-Launcher-CarStereo-beta-gmap-19-android7.1+.apk}"
+STANDARD_APK="${2:-$ROOT_DIR/DriveOS-Launcher-Standard-beta-gmap-19-android7.1+.apk}"
 BRIDGE_APK="${3:-$ROOT_DIR/DriveOS-Phone-Bridge-v1.3-android7.1+.apk}"
 OUT_JSON="${4:-$ROOT_DIR/ota.json}"
 
-LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta gmap 18 (Car Stereo Edition): Left-Docked Place Sheet with Real Street View/Storefront Photos & Plus Code, Map Layers Sheet (Night/Day/Satellite/Terrain + Live Traffic/3D), 3D Isometric Car Marker, Alternate Routes with Tap-to-Switch Pills, Closed-on-Arrival Warning, Dynamic Scale Bar, Quick Chips, Two-Finger Tilt/Rotate & Live Local Weather Chip}"
-STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta gmap 18 (Standard Edition): Left-Docked Place Sheet with Real Street View/Storefront Photos & Plus Code, Map Layers Sheet (Night/Day/Satellite/Terrain + Live Traffic/3D), 3D Isometric Car Marker, Alternate Routes with Tap-to-Switch Pills, Closed-on-Arrival Warning, Dynamic Scale Bar, Quick Chips, Two-Finger Tilt/Rotate & Live Local Weather Chip}"
+LAUNCHER_CHANGELOG="${OTA_LAUNCHER_CHANGELOG:-beta gmap 19 (Car Stereo Edition): Restored clean beta gmap 17 UI/UX keeping only the upgraded Google Maps live search + quick category chips (Fuel/Food/Cafe/Hotel), plus label-free Google Maps tiles with upright screen-space rotating Thai/English place labels that always face the driver at any bearing or 3D tilt}"
+STANDARD_CHANGELOG="${OTA_STANDARD_CHANGELOG:-beta gmap 19 (Standard Edition): Restored clean beta gmap 17 UI/UX keeping only the upgraded Google Maps live search + quick category chips (Fuel/Food/Cafe/Hotel), plus label-free Google Maps tiles with upright screen-space rotating Thai/English place labels that always face the driver at any bearing or 3D tilt}"
 BRIDGE_CHANGELOG="${OTA_BRIDGE_CHANGELOG:-v1.3.H16: อ่านแบตตรงจาก BatteryManager.BATTERY_PROPERTY_CAPACITY 1:1 กับแถบสถานะมือถือ + ส่งข้อมูลไวขึ้น (150ms debounce / 12s keepalive) เพื่อแสดงแบต Realtime บนจอติดรถ}"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"

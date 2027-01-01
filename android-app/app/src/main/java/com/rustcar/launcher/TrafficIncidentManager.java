@@ -15,7 +15,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Built-in Google-Maps-Style Traffic Incident, Road Sign & Ahead Verification Manager (beta gmap 18).
+ * Built-in Google-Maps-Style Traffic Incident, Road Sign & Ahead Verification Manager (beta gmap 19).
  * - 8 automotive warning categories (Jam, Crash, Police, Roadwork, Hazard, Flood, Speed Camera, Lane Closed)
  * - Rich Thai congestion cause messages ("จราจรข้างหน้าติดขัด" + exact reason)
  * - 1,000m ahead proximity detection along active route & forward heading cone
