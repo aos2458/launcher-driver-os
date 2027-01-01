@@ -129,7 +129,7 @@ impl Default for OtaState {
             progress: 0,
             current_version: "beta gmap 19".to_string(),
             latest_version: String::new(),
-            message: "Beta GMap 18 | Full Clip Parity: Left Place Sheet + Photos, Terrain Layers Sheet, 3D Car, Alt Routes, Scale Bar & Weather".to_string(),
+            message: "Beta GMap 19 | Clean v17 Base, Upgraded Google Search + Quick Chips & Upright Rotating Place Labels".to_string(),
         }
     }
 }

@@ -102,6 +102,10 @@ public final class LiveMapTileRenderer {
     private static final int LABEL_CACHE_SLOTS = 32;
     private static final int LABEL_MAX_DRAWN = 16;
     private static final long LABEL_FAIL_COOLDOWN_MS = 45_000L;
+    private static final String[] LABEL_OVERPASS_ENDPOINTS = {
+            "https://overpass-api.de/api/interpreter",
+            "https://lz4.overpass-api.de/api/interpreter"
+    };
     private static final String[] LABEL_GOOGLE_QUERIES = {"วัด", "ปั๊มน้ำมัน", "ร้านอาหาร", "ร้านค้า"};
 
     private static final class PlaceLabel {
@@ -901,6 +905,7 @@ public final class LiveMapTileRenderer {
     private final float[] labelBoxT = new float[LABEL_MAX_DRAWN];
     private final float[] labelBoxR = new float[LABEL_MAX_DRAWN];
     private final float[] labelBoxB = new float[LABEL_MAX_DRAWN];
+    private final float[] labelMatVals = new float[9];
 
     private final Matrix hitMat3d = new Matrix();
     private final Camera hitCam3d = new Camera();
@@ -3302,12 +3307,13 @@ public final class LiveMapTileRenderer {
         int maxLabels = isMini ? 5 : 14;
         int maxPriority = isMini ? 1 : (baseZ >= 15 ? 2 : (baseZ >= 13 ? 1 : 0));
 
-        // Ensure center cell is fetched first; if cached & zoomed out, gently warm cardinal neighbors.
+        // Ensure center cell is fetched first; once cached, gently warm cardinal neighbors at all zoom levels
+        // so 3D look-ahead ahead of the car near grid borders never goes blank even at Z16-Z19.
         if (allowFetch) {
             long centerKey = packLabelCellKey(centerCy, centerCx);
             if (getCachedLabels(centerKey, nowMs) == null) {
                 enqueueLabelCellFetch(centerCy, centerCx, centerKey, nowMs);
-            } else if (!isMini && baseZ <= 15) {
+            } else if (!isMini) {
                 for (int d = 0; d < 4; d++) {
                     int ncy = centerCy + (d == 0 ? -1 : (d == 1 ? 1 : 0));
                     int ncx = centerCx + (d == 2 ? -1 : (d == 3 ? 1 : 0));
@@ -3342,6 +3348,10 @@ public final class LiveMapTileRenderer {
         labelDotRingPaint.setColor(dotRingColor);
         labelDotRingPaint.setStrokeWidth(Math.max(1.0f, 1.25f * density));
 
+        if (hasTransform) {
+            matrix3d.getValues(labelMatVals);
+        }
+
         int cellRadius = isMini ? 0 : 1;
         int drawn = 0;
 
@@ -3370,10 +3380,15 @@ public final class LiveMapTileRenderer {
 
                         float wx = pivotX + (float) ((lonToNormX(wrapLon(lbl.lon)) * n - fx) * tilePx);
                         float wy = pivotY + (float) ((latToNormY(clampLat(lbl.lat)) * n - fy) * tilePx);
-                        projPtBuf[0] = wx;
-                        projPtBuf[1] = wy;
                         if (hasTransform) {
+                            float w = labelMatVals[6] * wx + labelMatVals[7] * wy + labelMatVals[8];
+                            if (w <= 0.12f) continue;
+                            projPtBuf[0] = wx;
+                            projPtBuf[1] = wy;
                             matrix3d.mapPoints(projPtBuf);
+                        } else {
+                            projPtBuf[0] = wx;
+                            projPtBuf[1] = wy;
                         }
                         float sx = projPtBuf[0];
                         float sy = projPtBuf[1];
@@ -3449,13 +3464,11 @@ public final class LiveMapTileRenderer {
                 boolean ok = false;
                 try {
                     if (destroyed || paused) return;
-                    List<PlaceLabel> merged = fetchCellLabels(cy, cx);
+                    List<PlaceLabel> merged = fetchCellLabels(cy, cx, key);
                     if (merged != null) {
                         ok = true;
                         putCachedLabels(key, merged, SystemClock.uptimeMillis());
-                        if (!merged.isEmpty()) {
-                            postTileReady();
-                        }
+                        postTileReady();
                     }
                 } catch (Throwable ignored) {
                 } finally {
@@ -3479,7 +3492,20 @@ public final class LiveMapTileRenderer {
         }
     }
 
-    private List<PlaceLabel> fetchCellLabels(int cy, int cx) {
+    private void publishLabelSnapshot(long key, ArrayList<PlaceLabel> merged) {
+        if (merged == null || merged.isEmpty() || destroyed || paused) return;
+        ArrayList<PlaceLabel> copy = new ArrayList<PlaceLabel>(merged);
+        Collections.sort(copy, new Comparator<PlaceLabel>() {
+            @Override
+            public int compare(PlaceLabel a, PlaceLabel b) {
+                return Integer.compare(a.priority, b.priority);
+            }
+        });
+        putCachedLabels(key, Collections.unmodifiableList(copy), SystemClock.uptimeMillis());
+        postTileReady();
+    }
+
+    private List<PlaceLabel> fetchCellLabels(int cy, int cx, long key) {
         double south = cy / LABEL_GRID_SCALE;
         double west = cx / LABEL_GRID_SCALE;
         double north = (cy + 1) / LABEL_GRID_SCALE;
@@ -3494,6 +3520,16 @@ public final class LiveMapTileRenderer {
             if (fetchOverpassPlaceLabels(south, west, north, east, merged)) {
                 anyOk = true;
             }
+            // If Overpass returned no town/village nodes (e.g., 429 or sparse OSM area),
+            // query Google Maps for local villages at priority 0 so Z11-Z12 never goes blank.
+            if (merged.isEmpty() && !destroyed && !paused) {
+                if (fetchGooglePlaceLabels("หมู่บ้าน", centerLat, centerLon, 0, 0xFFE2E8F0, merged)) {
+                    anyOk = true;
+                }
+            }
+            if (!merged.isEmpty()) {
+                publishLabelSnapshot(key, merged);
+            }
         }
 
         for (int qi = 0; qi < LABEL_GOOGLE_QUERIES.length; qi++) {
@@ -3501,8 +3537,12 @@ public final class LiveMapTileRenderer {
             String kw = LABEL_GOOGLE_QUERIES[qi];
             int defaultPrio = (qi <= 1) ? 1 : 2;
             int defaultDot = (qi == 1) ? 0xFFF59E0B : (qi == 0 ? 0xFFCBD5E1 : 0xFF38BDF8);
+            int before = merged.size();
             if (fetchGooglePlaceLabels(kw, centerLat, centerLon, defaultPrio, defaultDot, merged)) {
                 anyOk = true;
+                if (merged.size() > before && (qi == 0 || qi == 1)) {
+                    publishLabelSnapshot(key, merged);
+                }
             }
         }
 
@@ -3523,44 +3563,53 @@ public final class LiveMapTileRenderer {
 
     private boolean fetchOverpassPlaceLabels(
             double south, double west, double north, double east, List<PlaceLabel> out) {
-        HttpURLConnection conn = null;
-        InputStream in = null;
+        String q = String.format(Locale.US,
+                "[out:json][timeout:4];node[\"place\"~\"^(city|town|village|hamlet|suburb|neighbourhood|quarter)$\"](%.4f,%.4f,%.4f,%.4f);out 35;",
+                south, west, north, east);
+        String encodedQ;
         try {
-            String q = String.format(Locale.US,
-                    "[out:json][timeout:5];node[\"place\"~\"^(city|town|village|hamlet|suburb|neighbourhood|quarter)$\"](%.4f,%.4f,%.4f,%.4f);out 35;",
-                    south, west, north, east);
-            String urlStr = "https://overpass-api.de/api/interpreter?data=" + URLEncoder.encode(q, "UTF-8");
-            conn = (HttpURLConnection) new URL(urlStr).openConnection();
-            conn.setConnectTimeout(4000);
-            conn.setReadTimeout(5500);
-            conn.setRequestProperty("User-Agent", "DriveOS-Launcher/beta-gmap-19");
-            conn.setRequestProperty("Accept", "application/json, */*");
-            if (conn.getResponseCode() != 200) return false;
-            in = conn.getInputStream();
-            String body = readUtf8Limited(in, 256 * 1024);
-            if (body == null || body.isEmpty()) return false;
-            JSONObject root = new JSONObject(body);
-            JSONArray els = root.optJSONArray("elements");
-            if (els == null) return true;
-            for (int i = 0; i < els.length(); i++) {
-                JSONObject el = els.optJSONObject(i);
-                if (el == null) continue;
-                JSONObject tags = el.optJSONObject("tags");
-                if (tags == null) continue;
-                String name = tags.optString("name", "").trim();
-                if (name.isEmpty()) continue;
-                double lat = el.optDouble("lat", Double.NaN);
-                double lon = el.optDouble("lon", Double.NaN);
-                if (Double.isNaN(lat) || Double.isNaN(lon)) continue;
-                addDedupedLabel(out, truncateLabel(name, 22), lat, lon, 0, 0xFFE2E8F0);
-            }
-            return true;
+            encodedQ = URLEncoder.encode(q, "UTF-8");
         } catch (Throwable ignored) {
             return false;
-        } finally {
-            if (in != null) try { in.close(); } catch (Throwable ignored) {}
-            if (conn != null) try { conn.disconnect(); } catch (Throwable ignored) {}
         }
+        for (int ei = 0; ei < LABEL_OVERPASS_ENDPOINTS.length; ei++) {
+            if (destroyed || paused) return false;
+            HttpURLConnection conn = null;
+            InputStream in = null;
+            try {
+                String urlStr = LABEL_OVERPASS_ENDPOINTS[ei] + "?data=" + encodedQ;
+                conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                conn.setConnectTimeout(3000);
+                conn.setReadTimeout(4200);
+                conn.setRequestProperty("User-Agent", "DriveOS-Launcher/beta-gmap-19");
+                conn.setRequestProperty("Accept", "application/json, */*");
+                if (conn.getResponseCode() != 200) continue;
+                in = conn.getInputStream();
+                String body = readUtf8Limited(in, 256 * 1024);
+                if (body == null || body.isEmpty()) continue;
+                JSONObject root = new JSONObject(body);
+                JSONArray els = root.optJSONArray("elements");
+                if (els == null) return true;
+                for (int i = 0; i < els.length(); i++) {
+                    JSONObject el = els.optJSONObject(i);
+                    if (el == null) continue;
+                    JSONObject tags = el.optJSONObject("tags");
+                    if (tags == null) continue;
+                    String name = tags.optString("name", "").trim();
+                    if (name.isEmpty()) continue;
+                    double lat = el.optDouble("lat", Double.NaN);
+                    double lon = el.optDouble("lon", Double.NaN);
+                    if (Double.isNaN(lat) || Double.isNaN(lon)) continue;
+                    addDedupedLabel(out, truncateLabel(name, 22), lat, lon, 0, 0xFFE2E8F0);
+                }
+                return true;
+            } catch (Throwable ignored) {
+            } finally {
+                if (in != null) try { in.close(); } catch (Throwable ignored) {}
+                if (conn != null) try { conn.disconnect(); } catch (Throwable ignored) {}
+            }
+        }
+        return false;
     }
 
     private boolean fetchGooglePlaceLabels(
